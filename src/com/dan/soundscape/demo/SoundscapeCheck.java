@@ -279,6 +279,7 @@ public final class SoundscapeCheck {
         brocken(sr);
         coast(sr);
         bucht(sr);
+        hufe(sr);
         // seit Brocken Phase 5: Wind von außen – am Ohr auf dem Gipfel laut, im Lee leise
         double[] lf = new double[2];
         for (int k = 0; k < 2; k++) {
@@ -945,6 +946,44 @@ public final class SoundscapeCheck {
         return Analysis.spectrum(env, 1024);
     }
     /** Seit Timmendorf Phase 15: die Bucht (Boote, Hafen, Regatta, Feuerwerk, Fähre, Promenade). */
+    /** Seit HalligHooge K4: Hufschlag auf drei Belägen und rollende Räder. */
+    private void hufe(int sr) {
+        lines.add("Hufe und Räder (seit HalligHooge K4)");
+        double worst = 0;
+        String worstK = "";
+        double[] cen = new double[3];
+        String[] namen = {"Asphalt", "Pflaster", "weich"};
+        for (int b = 0; b < 3; b++) {
+            Soundscape q = quiet();
+            q.render(0.05);
+            q.event(Soundscape.Kind.HUF, 0, 2, -10, 1, b);
+            float[] o = q.render(1);
+            double dev = max100(o, sr) - (Soundscape.hufLevel(b) - 23);
+            if (Math.abs(dev) > Math.abs(worst)) { worst = dev; worstK = namen[b]; }
+            double on = Analysis.onset(o, sr, 0, Dsp.amp(10));
+            if (Double.isNaN(on)) on = 0;
+            double[] sp = Analysis.spectrum(Analysis.mono(o, sr, Math.max(0, on - 0.01), 0.5), 16384);
+            cen[b] = Analysis.centroid(sp, sr, 16384);
+        }
+        check(Math.abs(worst) < 2.5, f("Hufschlag in 10 m auf Asphalt, Pflaster und weichem Weg: lauteste 100 ms wie angegeben (größte Abweichung %+.1f dB, %s)", worst, worstK));
+        check(cen[1] > cen[0] && cen[0] > cen[2], f("Pflaster heller als Asphalt, weicher Weg am dumpfsten (Schwerpunkt %.0f, %.0f, %.0f Hz)", cen[1], cen[0], cen[2]));
+        double[] lr = new double[3];
+        for (int b = 0; b < 3; b++) {
+            Soundscape q = quiet();
+            com.dan.soundscape.Roll r = new com.dan.soundscape.Roll("Bus", 0, 1, -10);
+            r.speed = 1.6;
+            r.belag = b;
+            q.rolls.add(r);
+            q.render(0.5);
+            float[] o = q.render(2);
+            double e = 0;
+            for (int i = 0; i < o.length / 2; i++) e += 0.5 * (o[2 * i] * o[2 * i] + o[2 * i + 1] * o[2 * i + 1]);
+            lr[b] = db(Math.sqrt(e / (o.length / 2.0)));
+        }
+        double soll = com.dan.soundscape.Roll.level(0, 1.6) - 20 * Math.log10(Math.hypot(10, 1));
+        check(Math.abs(lr[0] - soll) < 4 && lr[1] > lr[0] && lr[1] > lr[2], f("Rollen in 10 m bei 1,6 m/s: Asphalt %.1f dB (gerechnet %.1f ± 4), Pflaster %.1f, weich %.1f (Pflaster am lautesten)", lr[0], soll, lr[1], lr[2]));
+    }
+
     private void bucht(int sr) {
         lines.add("Bucht (seit Timmendorf Phase 15)");
         Soundscape.Kind[] ks = {Soundscape.Kind.FALL, Soundscape.Kind.FALL, Soundscape.Kind.SEGEL, Soundscape.Kind.WINSCH, Soundscape.Kind.SIGNALHORN,

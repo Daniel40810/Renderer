@@ -28,6 +28,8 @@ public final class Szenario {
     public boolean sediment;
     /** Seit S7b-2 (Seegang Werkbuch 88): die Schwimmer des Szenarios (leer: keine). */
     public java.util.List<Schwimmerangabe> schwimmer = java.util.List.of();
+    /** Seit K3 (Werkbuch HalligHooge 181): die Pferdebusse ({@code kutschen.*} der Szenendatei); null: keine. */
+    public Kutschenangabe kutschen;
     /**
      * Seit S7d4 (Seegang Werkbuch 92, SF121 A): Mitte der Körperfläche (UTM Ost, Nord) aus {@code seegang.koerper} der
      * Szenendatei oder {@code szenario.<name>.koerper}; null: aus den Plätzen der Schwimmer (Flotte.koerpermitte).

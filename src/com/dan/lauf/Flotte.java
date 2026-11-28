@@ -195,6 +195,21 @@ public final class Flotte implements AutoCloseable {
 
         /** Der Lotse dieses Schwimmers (null: keiner), für Prüfungen. */
         public String phase() { return lotse == null ? null : lotsePhase; }
+
+        /**
+         * Seit K3 (Werkbuch HalligHooge 181): die Umläufe nach Fahrplan {Ankunft, Abfahrt} (ms, UTC) mit der Ankunft zwischen
+         * von und bis; leer ohne Lotsen.
+         */
+        public java.util.List<double[]> umlaeufe(double von, double bis) { return lotse == null ? java.util.List.of() : lotse.umlaeufe(von, bis); }
+
+        /** Seit K3: liegt sie nach Fahrplan am Anleger, bei gutem Wetter (ohne Grund)? */
+        public boolean liegtNachPlan() {
+            String ph = lotsePhase, g = lotseGrund;
+            return lotse != null && ph != null && ph.startsWith("LIEGT") && (g == null || g.isEmpty());
+        }
+
+        /** Seit K3: ist das Wetter für sie gut (kein Grund, der sie liegen oder wegbleiben lässt)? */
+        public boolean wetterGut() { String g = lotseGrund; return lotse != null && (g == null || g.isEmpty() || g.contains("Hochwasser")); }
         /** Seit S7d8 (SF142 A): wie viele Leinen am Anleger fest sind (für Prüfungen; 4, wenn fest). */
         public int leinen() { return ringe.size(); }
         /** Seit S7d6 (SF136 A): Abstand vom Anleger längs des Wegs des Lotsen (m) zum Ort (x, y); NaN ohne Lotsen. */

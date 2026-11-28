@@ -173,3 +173,11 @@ Erzeugt und nach Gehör und Beschreibungen gebaut [G], keine Aufnahmen (`Bay`, `
 - `Kind.bay()`; `Kind.coast()` gilt jetzt nur bis `RIESELN`.
 - Prüfung (`SoundscapeCheck`, „Bucht“): Pegel der neun Klänge, Fall hell und dumpf, Segel im Takt und nach Größe, Winsch, Signalhorn, Abschuss und Knistern, Fährhorn nach KVR, Laufzeit und Pegel des Feuerwerks aus 700 m, 150 mm gegen 75 mm, Strandflagge, Hafen mit 100 Masten, Schritte auf Pflaster und Holz, Rechenzeit.
 - Grenzen: Die Echos der Zerlegung sind gewürfelt, nicht aus dem Gelände gerechnet. Kein Pfeifen der Bomben, kein Knattern einer Batterie. Die Schritte gehen um das Ohr, nicht mit den Figuren der Szene.
+
+## Hufe und Räder (seit HalligHooge K4)
+
+Erzeugt und nach Gehör gebaut [G], keine Aufnahmen (`Hufe`, `Roll`).
+
+- **Hufschlag** (`HUF`, tone = Belag): Asphalt (auch Beton) dumpf um 180 Hz mit einem kurzen Klick um 1,6 kHz, 84 dB in 1 m; Pflaster (Klinker, Betonstein) heller, das Eisen klingt auf dem Stein (3,4 und 5,2 kHz), ein zweiter, leiser Anschlag 15 bis 30 ms später, 88 dB; weicher Weg fast nur ein Stoß um 110 Hz, 70 dB. Stärke mit 6 · lg(Stärke).
+- **Rollen** (`rolls`, `Roll`): Gummireifen als dauernde Quelle; die App setzt Ort, Fahrt und Belag je Bild. Asphalt rauscht um 900 Hz, Pflaster rumpelt im Takt der Fugen (Fahrt / 0,2 m), weich knirscht es. 60, 68 und 62 dB in 1 m bei 1,6 m/s, mit 20 · lg(Fahrt / 1,6).
+- Prüfung (`SoundscapeCheck`, Hufe und Räder): Pegel in 10 m, Pflaster heller als Asphalt, weich am dumpfsten; Rollen in 10 m gegen die Rechnung.

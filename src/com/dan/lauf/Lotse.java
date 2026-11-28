@@ -165,6 +165,34 @@ final class Lotse {
      */
     double[] umlauf(double ms) {
         double dauer = planZeitI(laenge), vor = 1000 * dauer, nach = 1000 * (planZeitI(laengeAb) + ABLEGEN_S + 60);  // seit S7d5 nach FAHRT_PLAN, seit S7d7 mit BREMS_AB, seit S7d8 mit ABLEGEN_S, seit S7e2 je Schiff
+        java.util.List<double[]> kandidaten = kandidaten(ms);
+        if (kandidaten == null) return null;
+        for (double[] k : kandidaten) if (ms >= k[0] - vor && ms < k[1] + nach) return k;
+        return null;
+    }
+
+    /**
+     * Seit K3 (Werkbuch HalligHooge 181): alle Umläufe {Ankunft, Abfahrt} (ms, UTC) mit der Ankunft zwischen von und bis,
+     * aufsteigend; für den Fahrplan der Pferdebusse. Ohne Wetter: Kommt sie, hängt am Tag selbst (Wind, Pegel).
+     */
+    java.util.List<double[]> umlaeufe(double von, double bis) {
+        java.util.List<double[]> l = new java.util.ArrayList<>();
+        for (double m = von; m < bis + 86400e3; m += 86400e3) {
+            java.util.List<double[]> k = kandidaten(m);
+            if (k == null) continue;
+            for (double[] u : k) {
+                if (u[0] < von || u[0] >= bis) continue;
+                boolean doppelt = false;
+                for (double[] x : l) doppelt |= Math.abs(x[0] - u[0]) < 1000;
+                if (!doppelt) l.add(u);
+            }
+        }
+        l.sort((a, b) -> Double.compare(a[0], b[0]));
+        return l;
+    }
+
+    /** Die Umläufe um die Zeit ms (Vortag, Tag, Folgetag); null nach der Tide ohne Hochwasser. */
+    private java.util.List<double[]> kandidaten(double ms) {
         java.util.List<double[]> kandidaten = new java.util.ArrayList<>();
         if (!nachTide && zone != null) {                                       // seit S7e2: in der Ortszeit
             java.time.LocalDate d0 = java.time.Instant.ofEpochMilli((long) ms).atZone(zone).toLocalDate();
@@ -189,8 +217,7 @@ final class Lotse {
                 kandidaten.add(new double[] {a0, a1});
             }
         }
-        for (double[] k : kandidaten) if (ms >= k[0] - vor && ms < k[1] + nach) return k;
-        return null;
+        return kandidaten;
     }
 
     /** Die Phase nach Fahrplan zur Zeit ms (UTC); ohne gutes Wetter liegt sie. */

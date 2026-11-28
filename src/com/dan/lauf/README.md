@@ -742,3 +742,16 @@ zusätzlich Kohärenz fein in den geraden Stücken ≥ 0,8 [G].
   die Gischt bleibt. Vorher: Kacheln in den ersten rund 30 s nach dem Öffnen.
 - Prüfung: `demo.BrandungBildCheck --teil anlauf` (Prüfstein 21a Gegenprobe ohne Warten, 21b mit Warten, 21c nach der
   Fläche; Attest `docs/status/S9f_Brandung_Anlauf.md`).
+
+## Pferdebusse (seit K3, Werkbuch HalligHooge 181)
+
+| Klasse | Aufgabe |
+|---|---|
+| `Kutschenangabe` | was die Szenendatei nennt (`kutschen.datei`, `.gespanne`, `.faehren`, `.saison`, `.zone`, `.abfahrt`, `.zurueck`); `Szenario.kutschen` (aus mit `szenario.<k>.kutschen = aus`) |
+| `Kutschen` (0.1) | drei Gespanne (`physics.gespann`) auf den Strecken der Datei (`--kutschen` im Steuerhaus): der Plan des Tags (Fahrten zu den Ankünften der Fähren, aufgeteilt, wenn sich Runden überschneiden; Anfahrt, Runden, Heimfahrt als ein Fahrweg, um 1,2 m nach rechts versetzt), bis 4-fach Schritt für Schritt nach der Physik, sonst nach dem Plan; Regel für Wasser (vor der Abfahrt die ganze Strecke, unterwegs 60 m voraus); in engen Bögen langsamer; Plätze vor einem Halt nicht in Bögen. Figuren für `render.gespann.Gespannbild` |
+| `Kutschblick` (0.1) | Kamera auf dem Bock (`ansicht.<n>.kutsche = <Nummer>`): fest am Kasten, ohne Wiegen, die Maus dreht frei, die Richtung dreht mit dem Kasten |
+| `Buehne` | `kutschenNeu` / `kutschenBild` / `kutschenStand` / `kutschenWeg` wie bei der Flotte; das Gespannbild nach den Schwimmern; `bordKamera` setzt den Kutschblick; `-Dlauf.kutschen=aus` |
+| `Flotte.Schwimmer.umlaeufe`, `.liegtNachPlan`, `.wetterGut` | Fahrplan und Wetter der Fähren für die Pferdebusse (`Lotse.umlaeufe`) |
+| `demo.GespanneCheck` | Prüfsteine K3: Strecken, ein Tag nach der Physik (gedachte Welt), Wasser, Saison, Sturm; auf Hooge mit Bühne, Bildern und Vorschau. Attest `docs/status/K3_Kutschen.md` |
+| `Kutschen` (0.2, seit K4) | Belag je Meter aus der Datei (`strecke.<n>.belag`, aus OSM); jeder Tritt als Ereignis „Huf Asphalt“, „Huf Pflaster“, „Huf weich“ an `Buehne.tonEreignisse` (nur Schritt für Schritt), rollende Wagen (`Buehne.rollen`); Halteplätze eben (Längsneigung ≤ 3°); für den Rundgang `abfahrt`, `stehtAn`; für die Ausgabe `stellen`, `setze` |
+| `Buehne` (seit K4) | `kutscheAb`, `kutscheSteht`, `kutscheAbstand` (Befehle `kutsche`, `warte kutsche` im Regiebuch); `kutschenStellen`, `kutschenSetze` (Ausgabe `--gespanne`); ein Standbild nimmt laufende Gespanne, wie sie fahren |

@@ -1,0 +1,13 @@
+#version 460
+// probe.comp – render.gespann (K1): die Lage jedes Scheitels einer Figur so, wie gespann.vert sie rechnet (ohne Wehen und
+// ohne Erdkrümmung), für die Prüfung gegen Skelett.haut in Java. Push: Figur, Zahl, erster Scheitel.
+#include "/com/dan/render/gespann/gespann.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 5, std430) writeonly buffer Aus { vec4 aus[]; };
+layout(push_constant) uniform Push { int figur; int zahl; int erster; };
+void main() {
+    int i = int(gl_GlobalInvocationID.x);
+    if (i >= zahl) return;
+    vec3 n;
+    aus[i] = vec4(gespannHaut(erster + i, figur, n), 0.0);
+}
