@@ -50,7 +50,9 @@ public final class Soundscape {
         /** Seit Sylt Phase 14: die Sandküste an der offenen See ({@link Coast}). */
         SCHWALLBRECHER, STURZBRECHER, SCHWALL, SANDERLING, ABBRUCH, ERDBROCKEN, RIESELN,
         /** Seit Timmendorf Phase 15: Bucht, Boote, Hafen, Regatta, Feuerwerk und Fähre ({@link Bay}). */
-        FALL, SEGEL, WINSCH, SIGNALHORN, STARTSCHUSS, ABSCHUSS, ZERLEGUNG, KNISTERN, FAEHRHORN;
+        FALL, SEGEL, WINSCH, SIGNALHORN, STARTSCHUSS, ABSCHUSS, ZERLEGUNG, KNISTERN, FAEHRHORN,
+        /** Seit HalligHooge K4: Hufschlag eines Pferds mit Eisen, tone = Belag ({@link Hufe}). */
+        HUF;
         /** Ein Ruf eines Tiers (aus {@link Calls})? */
         public boolean animal() { return ordinal() >= KRAEHE.ordinal() && ordinal() <= HUND.ordinal(); }
         /** Ein Klang eines Gewerks oder Schiffs (aus {@link Crafts})? */
@@ -64,7 +66,9 @@ public final class Soundscape {
         /** Seit Sylt Phase 14: ein Klang der Küste (aus {@link Coast})? */
         public boolean coast() { return ordinal() >= SCHWALLBRECHER.ordinal() && ordinal() <= RIESELN.ordinal(); }
         /** Seit Timmendorf Phase 15: ein Klang der Bucht (aus {@link Bay}; das Fährhorn rechnet {@link #horn})? */
-        public boolean bay() { return ordinal() >= FALL.ordinal(); }
+        public boolean bay() { return ordinal() >= FALL.ordinal() && ordinal() <= FAEHRHORN.ordinal(); }
+        /** Seit HalligHooge K4: Hufschlag ({@link Hufe})? */
+        public boolean huf() { return this == HUF; }
         /** Seit Brocken Phase 15: ein Vogel des Gebirges? */
         public boolean bird() { return ordinal() >= KOLKRABE.ordinal() && ordinal() <= RAUFUSSKAUZ.ordinal(); }
     }
@@ -115,6 +119,8 @@ public final class Soundscape {
     /** Körper, an denen der Wind singt, und dauernde Quellen (Schiffsdiesel). */
     public final List<Aeolian> bodies = new CopyOnWriteArrayList<>();
     public final List<Hum> hums = new CopyOnWriteArrayList<>();
+    /** Seit HalligHooge K4: rollende Räder ({@link Roll}); die App setzt Ort, Fahrt und Belag je Bild. */
+    public final List<Roll> rolls = new CopyOnWriteArrayList<>();
     // ---------------- seit Haithabu Phase 14: eine Siedlung
     /** Feuer (Herd, Esse, Fackel, Brand), Werkstätten, die von selbst arbeiten, Mengen, die reden. */
     public final List<Blaze> blazes = new CopyOnWriteArrayList<>();
@@ -321,6 +327,7 @@ public final class Soundscape {
             case SIGNALHORN -> event(k, x, y, z, strength, 1);
             case ABSCHUSS, ZERLEGUNG -> event(k, x, y, z, strength, 75);
             case KNISTERN -> event(k, x, y, z, strength, 100);
+            case HUF -> event(k, x, y, z, strength, Hufe.ASPHALT);
             default -> event(k, x, y, z, strength, k == Kind.RUDER ? 10 : k == Kind.AUFSCHLAG ? 1000 : 0.5);
         }
     }
@@ -331,10 +338,10 @@ public final class Soundscape {
      */
     public void event(Kind k, double x, double y, double z, double strength, double tone) {
         if (k == Kind.FAEHRHORN) { horn(k, x, y, z, strength, tone > 0.2 ? tone : 6.0); return; }
-        if (!k.animal() && !k.craft() && !k.glacial() && !k.wadden() && !k.highland() && !k.coast() && !k.bay()) { event(k, x, y, z, strength); return; }
+        if (!k.animal() && !k.craft() && !k.glacial() && !k.wadden() && !k.highland() && !k.coast() && !k.bay() && !k.huf()) { event(k, x, y, z, strength); return; }
         int sr = sampleRate();
         long sd = nextSeed();
-        Calls.Made m = k.animal() ? Calls.make(k, strength, sd, sr) : k.glacial() ? Glacial.make(k, strength, tone, sd, sr) : k.bay() ? Bay.make(k, strength, tone, sd, sr)
+        Calls.Made m = k.huf() ? Hufe.make(k, strength, tone, sd, sr) : k.animal() ? Calls.make(k, strength, sd, sr) : k.glacial() ? Glacial.make(k, strength, tone, sd, sr) : k.bay() ? Bay.make(k, strength, tone, sd, sr)
                 : k.wadden() ? Wadden.make(k, strength, tone, sd, sr) : k.highland() ? Highland.make(k, strength, tone, sd, sr)
                 : k.coast() ? Coast.make(k, strength, tone, sd, sr) : Crafts.make(k, strength, tone, sd, sr);
         enqueue(new Voice.Buffered(m.name(), x, y, z, m.level1m(), m.data(), false));
@@ -684,6 +691,16 @@ public final class Soundscape {
             }
         }
 
+        // ---------------- seit HalligHooge K4: rollende Räder (zum Teil der Maschinen)
+        for (Roll ro : rolls) {
+            double lv = Roll.level(ro.belag, ro.speed);
+            if (Double.isInfinite(lv)) continue;
+            double d = Math.max(1, Math.sqrt(sq(ro.x - ex) + sq(ro.y - ey) + sq(ro.z - ez)));
+            float a = (float) Dsp.amp(lv - 20 * Math.log10(d) - 0.004 * d);
+            if (a < 1e-6) continue;
+            e[6] += ro.render(oL, oR, n, sr, a, pan(ro.x, ro.z, ex, ez, yaw));
+        }
+
         settlement(n, dt, e, ex, ey, ez, yaw, ins, c);
         mountain(n, dt, e, ex, ey, ez, yaw);
         // ---------------- seit Sylt Phase 14: ferne Brandung, Flugsand, Strandhafer
@@ -810,6 +827,9 @@ public final class Soundscape {
     public long footsteps() { return bayBed.steps; }
     /** Seit Timmendorf Phase 15: Pegel eines Klangs der Bucht in 1 m (lauteste 100 ms) bei Stärke 1. */
     public static double bayLevel(Kind k, double tone) { return Bay.level(k, tone); }
+
+    /** Seit HalligHooge K4: Pegel des Hufschlags in 1 m (dB, lauteste 100 ms) je Belag (0 Asphalt, 1 Pflaster, 2 weich). */
+    public static double hufLevel(int belag) { return Hufe.level(belag); }
 
     /** Seit Sylt Phase 14: Schallleistung je m Küste (W/m) aus der Leistung, die je m Küste in der Brandung vergeht (W/m). */
     public static double surfAcousticPower(double dissipatedWattsPerMetre) { return Coast.acoustic(dissipatedWattsPerMetre); }

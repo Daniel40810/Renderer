@@ -46,6 +46,12 @@ public final class Ansicht {
      */
     public String bord;
     public double[] bordAuge;
+    /**
+     * Seit K3 (Werkbuch HalligHooge 181, F298 A): auf dem Bock eines Pferdebusses ({@code ansicht.<name>.kutsche = <Nummer>},
+     * 1 … Zahl der Gespanne); null: nicht. Die Bühne setzt dann einen {@link Kutschblick}: Richtung und Neigung gelten gegen die
+     * Fahrtrichtung, die Maus dreht frei, ohne Wiegen (F290 B).
+     */
+    public String kutsche;
 
     public Ansicht(String schluessel, String name, double ost, double nord, double hoehe, boolean ueberBoden, double richtung, double neigung, double bildwinkel) {
         this.schluessel = schluessel;

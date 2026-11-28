@@ -374,6 +374,7 @@ public final class Buehne implements AutoCloseable {
         Flaechenwart fw = flaechenwart;
         if (fw != null) fw.szenario(null, null);                           // seit S3d: die Fläche des Seegangs weg
         flotteWeg();                                                        // seit S7b-2: die Schwimmer weg
+        kutschenWeg();                                                      // seit K3: die Pferdebusse weg
         Foto f = foto;
         if (f != null) f.abbrechen();
         Lauf l = lauf;
@@ -465,6 +466,7 @@ public final class Buehne implements AutoCloseable {
         // seit S3d: die neue Fläche des Seegangs in der Anwendung (nur aus einem Archiv; die Bildschleife baut sie)
         wart().szenario(s.live() ? null : s.archiv.toPath(), bild.seegang(), raffer);   // seit S3d-2 mit dem Zeitraffer (SF39 A)
         flotteNeu(s);                                                       // seit S7b-2: die Schwimmer des Szenarios
+        kutschenNeu(s);                                                     // seit K3: die Pferdebusse (nach den Fähren)
         if (lauf != null) lauf.takt.laufen(uhr);
     }
 
@@ -598,6 +600,7 @@ public final class Buehne implements AutoCloseable {
                 }
                 // seit S7c: die Schwimmer vor der Kamera (eine Bordkamera sitzt am Rumpf, wie er in diesem Bild gezeichnet wird)
                 flotteBild(ts, lauf != null ? gewollt : uhr.zeitraffer, dt);   // seit S7b-2: die Schwimmer
+                kutschenBild(ts, lauf != null ? gewollt : uhr.zeitraffer, dt);  // seit K3: die Pferdebusse (vor der Kamera: Kutschblick)
                 // seit W3: eine Kamera-Quelle bestimmt den Blick dieses Bilds; die Steuerung folgt ihr
                 final Blick bk = kameraBlick(bk0, dt, ts);
                 z.blick = bk;
@@ -779,6 +782,7 @@ public final class Buehne implements AutoCloseable {
             if (fl != null && lbi != null) lbi.lichter(fl.lichter(t, fl.lagen()));
             com.dan.render.schwimmer.Gischtbild gbi = gischtbild;              // seit S8a
             if (fl != null && gbi != null) gbi.buendel(fl.gischt.buendel(t));
+            kutschenStand(t);                                                   // seit K3: die Pferdebusse nach dem Plan
             for (int i = 0; i < 12; i++) {
                 rahmen.belichtung.sofort();
                 bild.zu(t, b.ost, b.nord);
@@ -1004,6 +1008,9 @@ public final class Buehne implements AutoCloseable {
         // seit S7b-3: die Schwimmer nach Häusern und Bewuchs (zeichnen sich in die Karte des Schattens), vor dem Wasser
         com.dan.render.schwimmer.Schwimmerbild sb = schwimmerbild;
         if (sb != null) l.add(sb);
+        // seit K3 (Werkbuch HalligHooge 181): die Pferdebusse wie die Schwimmer (zeichnen sich in die Karte des Schattens)
+        com.dan.render.gespann.Gespannbild gsb = gespannbild;
+        if (gsb != null) l.add(gsb);
         // seit P13c: die Brandung nach dem Wasser (dessen Tiefe verdeckt die Brecher unter der Fläche), vor dem Himmel
         l.add(gelaendebild);
         if (seegangTeil != null) l.add(seegangTeil);                        // seit S3c: die Clipmap des Seegangs vor dem Wasser
@@ -1296,6 +1303,20 @@ public final class Buehne implements AutoCloseable {
      * {@link Schwimmerblick}, sonst eine {@link Bordkamera}. Null ohne Ansicht an Bord oder ohne den Schwimmer.
      */
     public Kamera bordKamera(Ansicht a) {
+        if (a != null && a.kutsche != null) {                               // seit K3: auf dem Bock eines Pferdebusses
+            bordAnsicht = a;
+            Kutschen k = kutschen;
+            if (k == null) { fehler = "Kutschblick: keine Pferdebusse im Szenario"; bordKam = null; return null; }
+            int nr;
+            try { nr = Integer.parseInt(a.kutsche.strip()) - 1; } catch (NumberFormatException e) { nr = -1; }
+            if (nr < 0 || nr >= k.gespanne.length) { fehler = "Kutschblick: Gespann „" + a.kutsche + "“ fehlt"; bordKam = null; return null; }
+            Kutschblick kb = new Kutschblick(k, nr);
+            kb.richtung = Double.isNaN(a.richtung) ? 0 : a.richtung;
+            kb.neigung = a.neigung;
+            kb.bildwinkel = a.bildwinkel;
+            bordKam = kb;
+            return kb;
+        }
         if (a == null || a.bord == null) {
             bordAnsicht = null;
             bordKam = null;
@@ -1323,6 +1344,181 @@ public final class Buehne implements AutoCloseable {
             }
         fehler = "Bordkamera: Schwimmer „" + a.bord + "“ fehlt";
         return null;
+    }
+
+    // ------------------------------------------------------------------ seit K3: die Pferdebusse
+
+    private volatile Kutschen kutschen;
+    private volatile com.dan.render.gespann.Gespannbild gespannbild;
+    private com.dan.core.gitter.Gelaende.Abfrage kutschenBoden;
+
+    /** Seit K3 (Werkbuch HalligHooge 181): die Pferdebusse des Szenarios (null: keine). */
+    public Kutschen kutschen() { return kutschen; }
+
+    /** Seit K3: das Bild der Gespanne (null: keine). */
+    public com.dan.render.gespann.Gespannbild gespannbild() { return gespannbild; }
+
+    /** Seit K3: die Pferdebusse eines Szenarios neu; -Dlauf.kutschen=aus: keine. Ohne die Datei der Strecken: keine (mit Fehler). */
+    private void kutschenNeu(Szenario s) {
+        kutschenWeg();
+        if (s == null || s.kutschen == null || "aus".equalsIgnoreCase(System.getProperty("lauf.kutschen", "an"))) return;
+        try {
+            Kutschen k = new Kutschen(s.kutschen);
+            com.dan.physics.gespann.Gespannbau.Netz pf = com.dan.physics.gespann.Gespannbau.pferd(k.koerper, 3, true);
+            com.dan.physics.gespann.Gespannbau.Netz wl = com.dan.physics.gespann.Gespannbau.wagen(com.dan.physics.gespann.Gespann.Bauart.lang());
+            com.dan.physics.gespann.Gespannbau.Netz wk = com.dan.physics.gespann.Gespannbau.wagen(com.dan.physics.gespann.Gespann.Bauart.kurz());
+            com.dan.render.gespann.Gespannbild gb = new com.dan.render.gespann.Gespannbild(g, konto, java.util.List.of(
+                    new com.dan.render.gespann.Gespannbild.Teil("Pferd", pf.scheitel, pf.material, pf.knochen),
+                    new com.dan.render.gespann.Gespannbild.Teil("Pferdebus lang", wl.scheitel, wl.material, wl.knochen),
+                    new com.dan.render.gespann.Gespannbild.Teil("Pferdebus kurz", wk.scheitel, wk.material, wk.knochen)));
+            gb.kruemmung = gelaendebild.hoehe.curvatureRadius;
+            kutschenBoden = gelaende != null ? gelaende.abfrage() : null;
+            kutschen = k;
+            gespannbild = gb;
+            if (bordAnsicht != null && bordAnsicht.kutsche != null) bordKamera(bordAnsicht);
+        } catch (Exception e) {
+            fehler = "Kutschen: " + e.getMessage();
+            System.out.println("Kutschen: " + e);
+        }
+    }
+
+    private void kutschenWeg() {
+        com.dan.render.gespann.Gespannbild gb = gespannbild;
+        kutschen = null;
+        gespannbild = null;
+        if (gb != null) {
+            g.ruhe();
+            gb.close();
+        }
+    }
+
+    /** Seit K3: die Welt der Pferdebusse (Wasser und Boden aus dem Bild, Fähren aus der Flotte). */
+    private Kutschen.Umwelt kutschenUmwelt() {
+        Flotte f = flotte;
+        Kutschen k = kutschen;
+        com.dan.core.gitter.Gelaende.Abfrage ga = kutschenBoden;
+        return new Kutschen.Umwelt() {
+            @Override public boolean nass(double ost, double nord) { return !Double.isNaN(wasserUndSeegang(ost, nord)[0]); }
+
+            @Override public double boden(double ost, double nord) {
+                if (ga == null) return 0;
+                float h = ga.hoehe(ost, nord, 1);
+                return Float.isNaN(h) ? 0 : h;
+            }
+
+            @Override public java.util.List<double[]> umlaeufe(double von, double bis) {
+                java.util.List<double[]> l = new java.util.ArrayList<>();
+                if (f == null || k == null) return l;
+                for (int i = 0; i < f.schwimmer.size(); i++) {
+                    Flotte.Schwimmer s = f.schwimmer.get(i);
+                    if (!k.angabe.faehren.isEmpty() && !k.angabe.faehren.contains(s.angabe.name)) continue;
+                    for (double[] u : s.umlaeufe(von, bis)) l.add(new double[] {u[0], u[1], i});
+                }
+                l.sort((a, b) -> Double.compare(a[0], b[0]));
+                return l;
+            }
+
+            @Override public boolean faehreDa(int i) { return f != null && i < f.schwimmer.size() && f.schwimmer.get(i).liegtNachPlan(); }
+
+            @Override public boolean wetterGut(int i) { return f != null && i < f.schwimmer.size() && f.schwimmer.get(i).wetterGut(); }
+        };
+    }
+
+    /** Seit K3: je Bild die Pferdebusse (Schritt oder Plan) und ihre Figuren ans Bild. Prüfungen dürfen es ebenso rufen. */
+    public void kutschenBild(double ts, double zeitraffer, double dtUhr) {
+        Kutschen k = kutschen;
+        com.dan.render.gespann.Gespannbild gb = gespannbild;
+        Uhr u = uhr;
+        if (k == null || gb == null || u == null) return;
+        try {
+            k.bild(u.start.toEpochMilli() + 1000 * ts, ts, zeitraffer, dtUhr, kutschenUmwelt());
+            kutschenFiguren(k, gb, ts);
+            // seit K4 (F302 A): jeder Tritt als Ereignis für den Ton, mit dem Belag in der Art („Huf Asphalt“ …)
+            for (double[] x : k.tritte()) tonEreignisse.melde("Huf " + Kutschen.BELAG[(int) x[3]], x[0], x[1], x[2], x[4], ts);
+        } catch (RuntimeException e) {
+            fehler = "Kutschen: " + e;
+        }
+    }
+
+    /** Seit K3: für ein Standbild die Pferdebusse nach dem Plan zur Zeit t. */
+    public void kutschenStand(double t) {
+        Kutschen k = kutschen;
+        com.dan.render.gespann.Gespannbild gb = gespannbild;
+        Uhr u = uhr;
+        if (k == null || gb == null || u == null) return;
+        try {
+            // seit K4 (F303 A): laufen die Kutschen gerade Schritt für Schritt, nimmt das Standbild sie, wie sie fahren
+            if (!k.laeuft(t)) k.stand(u.start.toEpochMilli() + 1000 * t, kutschenUmwelt());
+            kutschenFiguren(k, gb, t);
+        } catch (RuntimeException e) {
+            fehler = "Kutschen: " + e;
+        }
+    }
+
+    /**
+     * Seit K4 (F303 A): die Stellen der Pferdebusse für die Ausgabe ({@code --gespanne "s1 s2 s3"}, „-“: nicht im Bild);
+     * null ohne Kutschen.
+     */
+    public String kutschenStellen() {
+        Kutschen k = kutschen;
+        if (k == null) return null;
+        StringBuilder b = new StringBuilder();
+        for (double x : k.stellen()) b.append(b.isEmpty() ? "" : " ").append(Double.isNaN(x) ? "-" : String.format(java.util.Locale.ROOT, "%.3f", x));
+        return b.toString();
+    }
+
+    /** Seit K4: die Pferdebusse an die Stellen aus {@link #kutschenStellen} zur Zeit t (Ausgabe vor dem Standbild). */
+    public void kutschenSetze(double t, String stellen) {
+        Kutschen k = kutschen;
+        Uhr u = uhr;
+        if (k == null || u == null || stellen == null || stellen.isBlank()) return;
+        String[] w = stellen.strip().split("\\s+");
+        double[] s = new double[w.length];
+        for (int i = 0; i < w.length; i++) s[i] = w[i].equals("-") ? Double.NaN : Double.parseDouble(w[i]);
+        k.setze(u.start.toEpochMilli() + 1000 * t, t, s, kutschenUmwelt());
+    }
+
+    /** Seit K4 (F302 A): die rollenden Wagen {Ost, Nord, Höhe, Fahrt, Belag, Gespann} je Wagen (wie {@link #maschinen}); leer ohne. */
+    public double[] rollen() {
+        Kutschen k = kutschen;
+        return k == null ? new double[0] : k.rollen();
+    }
+
+    /**
+     * Seit K4 (Rundgang „Mit dem Pferdebus“): die Abfahrt von Gespann nr (1 …) nach dem Plan vom ersten Halt dieses Namens,
+     * als Szenenzeit (s); NaN ohne Kutschen oder Halt.
+     */
+    public double kutscheAb(int nr, String halt) {
+        Kutschen k = kutschen;
+        Uhr u = uhr;
+        if (k == null || u == null) return Double.NaN;
+        double now = u.start.toEpochMilli() + 1000 * u.sekunden();
+        double ms = k.abfahrt(nr - 1, halt, now, kutschenUmwelt());
+        return Double.isNaN(ms) ? Double.NaN : (ms - u.start.toEpochMilli()) / 1000;
+    }
+
+    /** Seit K4: Steht Gespann nr (1 …) an einem Halt dieses Namens? */
+    public boolean kutscheSteht(int nr, String halt) {
+        Kutschen k = kutschen;
+        return k != null && k.stehtAn(nr - 1, halt);
+    }
+
+    /** Seit K4: Abstand der Deichselspitze von Gespann nr (1 …) zum Ort (m); NaN, wenn es nicht im Bild ist. */
+    public double kutscheAbstand(int nr, double ost, double nord) {
+        Kutschen k = kutschen;
+        if (k == null || nr < 1 || nr > k.gespanne.length || !k.sichtbar(nr - 1)) return Double.NaN;
+        double[] sp = k.gespanne[nr - 1].spitze;
+        return Math.hypot(sp[0] - ost, sp[1] - nord);
+    }
+
+    private void kutschenFiguren(Kutschen k, com.dan.render.gespann.Gespannbild gb, double ts) {
+        Bild bi = bild;
+        gb.windOst = bi != null ? bi.windU : 0;
+        gb.windNord = bi != null ? bi.windV : 0;
+        gb.zeit = ts;
+        Object[] f = k.figuren(new int[] {gb.knochen(0), gb.knochen(1), gb.knochen(2)});
+        if (f == null) gb.figuren(null, null, null, null);
+        else gb.figuren((int[]) f[0], (double[]) f[1], (double[]) f[2], (float[]) f[3]);
     }
 
     private void flotteWeg() {
@@ -1559,6 +1755,7 @@ public final class Buehne implements AutoCloseable {
         filmUhrNs += Math.round(dt * 1e9);
         // seit S8e2 (Befund L6c2): die Schwimmer vor der Kamera, wie in der Bildschleife (eine Bordkamera sitzt am Rumpf)
         flotteBild(ts, uhr.zeitraffer, dt);
+        kutschenBild(ts, uhr.zeitraffer, dt);                               // seit K3
         Blick bk = kameraBlick(bk0, dt, ts);
         bk.groesse(breite, hoehe);
         Instant jetzt = uhr.bei(ts);

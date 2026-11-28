@@ -126,6 +126,7 @@ public final class Szenen {
         a.fein = fein;
         a.ueberWasser = zahl(v + "wasser", Ansicht.UEBER_WASSER);       // seit S3c-5 (SF29 A): Mindesthöhe über dem Wasser
         if (!(a.ueberWasser >= 0)) throw new IOException(datei + ": " + v + "wasser = Meter über dem Wasser (≥ 0) erwartet");
+        a.kutsche = text(v + "kutsche", null);                              // seit K3: auf dem Bock eines Pferdebusses
         String bord = text(v + "bord", null);                               // seit S7c: an Bord eines Schwimmers
         if (bord != null) {
             String[] t = bord.strip().split("\\s+");
@@ -160,6 +161,8 @@ public final class Szenen {
             for (String n : sw.split("[\\s;]+")) if (!n.isEmpty()) l.addAll(schwimmer(n));
             sz.schwimmer = java.util.Collections.unmodifiableList(l);
         }
+        // seit K3 (Werkbuch HalligHooge 181): die Pferdebusse, für alle Szenarien; szenario.<k>.kutschen = aus: keine
+        if (!"aus".equalsIgnoreCase(text(v + "kutschen", "an").strip())) sz.kutschen = kutschen();
         // seit S7d4 (SF121 A): die Mitte der Körperfläche, je Szenario oder für alle
         double[] km = zahlen(v + "koerper");
         if (km == null) km = zahlen("seegang.koerper");
@@ -327,6 +330,39 @@ public final class Szenen {
         if (w == null) return null;
         File f = new File(w);
         return f.isAbsolute() ? f : new File(datei.getParentFile(), w);
+    }
+
+    private Kutschenangabe kutschen;
+    private boolean kutschenGelesen;
+
+    /**
+     * Seit K3 (Werkbuch HalligHooge 181): die Pferdebusse ({@code kutschen.datei}, {@code kutschen.gespanne},
+     * {@code kutschen.faehren}, {@code kutschen.saison}, {@code kutschen.zone}, {@code kutschen.abfahrt},
+     * {@code kutschen.zurueck}); null ohne {@code kutschen.datei}.
+     */
+    public synchronized Kutschenangabe kutschen() throws IOException {
+        if (kutschenGelesen) return kutschen;
+        kutschenGelesen = true;
+        File d = pfad("kutschen.datei");
+        if (d == null) return null;
+        Kutschenangabe k = new Kutschenangabe(d);
+        String g = text("kutschen.gespanne", "lang fuchs rotschimmel; lang brauner hellfuchs; kurz fuchs brauner");
+        for (String t : g.split(";")) {
+            String[] w = t.strip().split("\\s+");
+            if (t.isBlank()) continue;
+            if (w.length != 3) throw new IOException(datei + ": kutschen.gespanne = Bauart Fell Fell; … erwartet");
+            k.gespanne.add(w);
+        }
+        for (String f : text("kutschen.faehren", "").split("[\\s,;]+")) if (!f.isEmpty()) k.faehren.add(f);
+        String[] sa = text("kutschen.saison", "04-01 10-31").strip().split("\\s+");
+        if (sa.length != 2) throw new IOException(datei + ": kutschen.saison = MM-TT MM-TT erwartet");
+        k.saisonVon = java.time.MonthDay.parse("--" + sa[0]);
+        k.saisonBis = java.time.MonthDay.parse("--" + sa[1]);
+        k.zone = java.time.ZoneId.of(text("kutschen.zone", "Europe/Berlin").strip());
+        k.abfahrt = 60 * zahl("kutschen.abfahrt", 10);
+        k.zurueck = 60 * zahl("kutschen.zurueck", 15);
+        kutschen = k;
+        return k;
     }
 
     /** Der Ordner des Gebiets ({@code gebiet = …}). */

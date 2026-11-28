@@ -59,7 +59,13 @@ public final class Wegenetz {
     }
 
     /** Die Wege ({@code highway}) aus OSM, die das Rechteck {Ost, Nord, Ost, Nord} berühren. */
-    public static Wegenetz aus(Osm osm, double[] rechteck) {
+    public static Wegenetz aus(Osm osm, double[] rechteck) { return aus(osm, rechteck, (Set<String>) null); }
+
+    /**
+     * Seit K3 (Werkbuch HalligHooge 181): nur die Wege dieser Arten ({@code highway=…}; null: alle außer {@link #OHNE}),
+     * etwa die fahrbaren Wege für die Pferdebusse.
+     */
+    public static Wegenetz aus(Osm osm, double[] rechteck, Set<String> arten) {
         Map<Long, Integer> index = new HashMap<>();
         List<double[]> punkte = new ArrayList<>();
         List<List<int[]>> kanten = new ArrayList<>();
@@ -67,6 +73,7 @@ public final class Wegenetz {
         for (Osm.Weg w : osm.wege) {
             String h = w.tags().get("highway");
             if (h == null || OHNE.contains(h) || w.ost().length < 2) continue;
+            if (arten != null && !arten.contains(h)) continue;                 // seit K3
             if (!beruehrt(w, rechteck)) continue;
             wege++;
             int vorher = -1;
@@ -109,7 +116,12 @@ public final class Wegenetz {
 
     /** Wie {@link #aus(Osm, double[])}, dazu das Gelände aus {@code <gebiet>/gelaende} für die Profile. */
     public static Wegenetz aus(Osm osm, double[] rechteck, java.io.File gebiet) throws java.io.IOException {
-        Wegenetz w = aus(osm, rechteck);
+        return aus(osm, rechteck, gebiet, null);
+    }
+
+    /** Seit K3: wie {@link #aus(Osm, double[], Set)}, dazu das Gelände aus {@code <gebiet>/gelaende}. */
+    public static Wegenetz aus(Osm osm, double[] rechteck, java.io.File gebiet, Set<String> arten) throws java.io.IOException {
+        Wegenetz w = aus(osm, rechteck, arten);
         java.io.File g = new java.io.File(gebiet, "gelaende");
         if (g.isDirectory()) w.gelaende = Gelaende.ordner(g);
         return w;
@@ -129,6 +141,30 @@ public final class Wegenetz {
         for (int i = 0; i < w.ost().length; i++)
             if (w.ost()[i] >= r[0] && w.ost()[i] <= r[2] && w.nord()[i] >= r[1] && w.nord()[i] <= r[3]) return true;
         return false;
+    }
+
+    /** Seit K3: Höhe des Bodens am Ort (m NHN; NaN ohne Gelände). */
+    public double boden(double o, double n) {
+        if (gelaende == null) return Double.NaN;
+        if (abfrage == null) abfrage = gelaende.abfrage();
+        float h = abfrage.hoehe(o, n, 1.0);
+        return Float.isNaN(h) ? Double.NaN : h;
+    }
+
+    private Gelaende.Abfrage abfrage;
+
+    /** Seit K3: Ost und Nord des Knotens i. */
+    public double[] knoten(int i) { return new double[] {ost[i], nord[i]}; }
+
+    /**
+     * Seit K3: der kürzeste Weg vom Knoten nächst (o1, n1) zum Knoten nächst (o2, n2), ganz auf dem Netz (ohne die geraden
+     * Stücke von den Orten); null ohne Anschluss oder Verbindung.
+     */
+    public Strecke wegAufNetz(double o1, double n1, double o2, double n2) {
+        int a = naechster(o1, n1), b = naechster(o2, n2);
+        if (a < 0 || b < 0) return null;
+        Strecke st = weg(ost[a], nord[a], ost[b], nord[b]);
+        return st.verbunden() ? st : null;
     }
 
     /** Der Knoten am nächsten bei (ost, nord); -1: keiner in {@link #ANSCHLUSS} m. */
