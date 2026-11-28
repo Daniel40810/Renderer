@@ -678,6 +678,25 @@ public final class Kutschen {
         return Math.toDegrees(Math.atan(steigung(p, s)));
     }
 
+    /**
+     * Seit K5: die Höhe des Wegs (m NHN, wie Räder und Hufe sie spüren) für Gespann k an der Stelle s seines Wegs und der Ort
+     * dazu: {Ost, Nord, Höhe}; null im Stall.
+     */
+    public double[] wegHoehe(int k, double s) {
+        Tag t = tag;
+        Plan p = t != null ? t.plaene[k] : null;
+        if (p == null || p.hoehe == null) return null;
+        double[] q = p.weg.bei(s);
+        return new double[] {q[0], q[1], hoehe(p.hoehe, s)};
+    }
+
+    /** Seit K5: Länge des Wegs von Gespann k heute (m); 0 im Stall. */
+    public double weglaenge(int k) {
+        Tag t = tag;
+        Plan p = t != null ? t.plaene[k] : null;
+        return p == null ? 0 : p.weg.laenge;
+    }
+
     /** Seit K4: der Belag unter Gespann k (Deichselspitze); −1 im Stall. */
     public int belag(int k) {
         Tag t = tag;

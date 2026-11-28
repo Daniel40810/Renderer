@@ -35,6 +35,10 @@ import java.util.regex.Pattern;
  * <li><b>Namen und Prüfstein 1:</b> Jedes Gebäude der OSM ({@code building=*}) im Gebiet bekommt das LoD2-Haus, dessen
  * Grundfläche seine Mitte enthält (sonst das nächste bis {@link #fang} m); sein Name (oder {@code amenity}) geht auf
  * das Haus.</li>
+ * <li><b>Brücken</b> (seit K5, Werkbuch HalligHooge 184): Das LoD2 führt Brücken als Bauwerk (ein flacher Block vom
+ * Wasser bis zur Fahrbahn, im Bild ein Backsteinhaus mit Fenster). Ein Objekt, dessen Grundriss-Mitte höchstens
+ * {@link #brueckeFang} m von einer Brücke der OSM ({@code highway} mit {@code bridge}) liegt, wird ausgelassen; die
+ * Brücke zeichnet der Schritt {@code gestalt} als Deck.</li>
  * </ol>
  * Ablage {@code bau/gebaeude.bin} ({@link Bauten}) und {@code bau/gebaeude.txt} (Bericht, je Haus eine Zeile). Raum wie
  * die Clipmap des Geländes: Ursprung an der Nordwestecke der Stufe 1 m.
@@ -72,6 +76,9 @@ public final class Gebaeude {
     public Bauten bauten;
     public final StringBuilder bericht = new StringBuilder();
     public int haeuser, verworfen, osmGesamt, osmTreffer, rotNachFarbe, ohneMessung, flachDach;
+    /** Seit K5: Abstand der Mitte eines LoD2-Objekts von einer Brücke der OSM, bis zu dem es als Brücke gilt (m) [G]; ausgelassen. */
+    public double brueckeFang = 4;
+    public final List<String> brueckenAusgelassen = new ArrayList<>();
     public double eckeMax, eckeMittel;
     public final List<String> zeilen = new ArrayList<>();
 
@@ -103,6 +110,24 @@ public final class Gebaeude {
         for (CityGml.Haus h : gml.haeuser) {
             double[] m = h.mitte();
             if (m[0] >= gebiet[0] && m[0] < gebiet[2] && m[1] >= gebiet[1] && m[1] < gebiet[3]) l.add(h);
+        }
+        // ---- seit K5: Brücken des LoD2 auslassen (die Gestalt zeichnet sie als Deck)
+        if (osm != null) {
+            List<Osm.Weg> br = new ArrayList<>();
+            for (Osm.Weg w : osm.wege) {
+                String b = w.tags().get("bridge");
+                if (w.tags().get("highway") != null && b != null && !"no".equals(b)) br.add(w);
+            }
+            l.removeIf(h -> {
+                double[] m = h.mitte();
+                for (Osm.Weg w : br)
+                    for (int i = 0; i + 1 < w.ost().length; i++) {
+                        double ax = w.ost()[i], ay = w.nord()[i], dx = w.ost()[i + 1] - ax, dy = w.nord()[i + 1] - ay, l2 = dx * dx + dy * dy;
+                        double t = l2 > 0 ? Math.max(0, Math.min(1, ((m[0] - ax) * dx + (m[1] - ay) * dy) / l2)) : 0;
+                        if (Math.hypot(ax + t * dx - m[0], ay + t * dy - m[1]) <= brueckeFang) { brueckenAusgelassen.add(h.id + " (" + w.name() + ")"); return true; }
+                    }
+                return false;
+            });
         }
         // ---- OSM: Namen und Prüfstein 1
         Map<CityGml.Haus, String> namen = new HashMap<>();
@@ -247,8 +272,9 @@ public final class Gebaeude {
         eckeMittel = nEcke > 0 ? sumEcke / nEcke : Double.NaN;
         bericht.append(String.format(Locale.ROOT, "%d Häuser aus %d Dateien (%d im Gebiet gelesen), %d Dreiecke, %d Flächen verworfen, %d innere Ringe weggelassen; "
                         + "OSM: %d von %d Gebäuden getroffen; Ecken gegen Gelände: Mittel %.2f m, größte %.2f m; Dächer: %d flach, %d Reet ohne Messung (Vorgabe), "
-                        + "%d der Farbe nach Ziegel (%s); %d Zwerchgiebel", haeuser, gml.dateien, l.size(), bauten.dreiecke(), verworfen, gml.innereRinge, osmTreffer, osmGesamt,
-                eckeMittel, eckeMax, flachDach, ohneMessung, rotNachFarbe, ausnahmen.equals("farbe") ? "als Ziegel geführt" : "als Reet geführt, Daniel 19.11.", zwerchGebaut));
+                        + "%d der Farbe nach Ziegel (%s); %d Zwerchgiebel; Brücken des LoD2 ausgelassen (K5): %s", haeuser, gml.dateien, l.size(), bauten.dreiecke(), verworfen, gml.innereRinge, osmTreffer, osmGesamt,
+                eckeMittel, eckeMax, flachDach, ohneMessung, rotNachFarbe, ausnahmen.equals("farbe") ? "als Ziegel geführt" : "als Reet geführt, Daniel 19.11.", zwerchGebaut,
+                brueckenAusgelassen.isEmpty() ? "keine" : brueckenAusgelassen.size() + " " + brueckenAusgelassen));
     }
 
     /** Sucht die Traufe für den Zwerchgiebel und baut ihn (F129 A); false, wenn das Haus keine passende hat. */

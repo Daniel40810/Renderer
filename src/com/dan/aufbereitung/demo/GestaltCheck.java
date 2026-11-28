@@ -153,6 +153,34 @@ public final class GestaltCheck {
         List<String> tief = new ArrayList<>();
         for (Bauten.Gebaeude b : k.gebaeude) if (b.boden < -3 || b.first > 6) tief.add(b.kennung);
         A.pruefe(tief.isEmpty(), "Körper in plausibler Höhe (Boden ≥ −3 m, oben ≤ 6 m NHN)", tief.isEmpty() ? "alle" : tief.size() + " nicht: " + tief.get(0), "alle");
+        // seit K5 (Werkbuch HalligHooge 184): die Decks der Brücken
+        com.dan.core.szene.Bruecken br = com.dan.core.szene.Bruecken.lies(new File(gb, "gestalt"));
+        A.pruefe(br != null && !br.decks.isEmpty(), "Decks der Brücken (gestalt/bruecken.txt, K5)", br == null ? "fehlt (Schritt gestalt neu laufen lassen)" : br.decks.size() + " Decks", "vorhanden, ≥ 1");
+        if (br == null) return;
+        int koerper = 0;
+        for (Bauten.Gebaeude b : k.gebaeude) if (b.kennung.startsWith("Brücke ")) koerper++;
+        A.pruefe(koerper == br.decks.size(), "Je Deck ein Körper (Beton oder Holz)", f("%d Körper „Brücke …“, %d Decks", koerper, br.decks.size()), "gleich");
+        com.dan.core.gitter.Gelaende gel = com.dan.core.gitter.Gelaende.ordner(new File(gb, "gelaende"));
+        double stufe = 0, senke = 0, steil = 0;
+        String stufeWo = "", steilWo = "";
+        for (com.dan.core.szene.Bruecken.Deck d : br.decks) {
+            int n = d.ost().length;
+            for (int e : new int[] {0, n - 1}) {
+                double ge = gel.hoehe(d.ost()[e], d.nord()[e], 1), st = Math.abs(d.hoehe()[e] - ge);
+                if (st > stufe) { stufe = st; stufeWo = d.name(); }
+            }
+            for (int i = 0; i + 1 < n; i++) {
+                double dl = Math.hypot(d.ost()[i + 1] - d.ost()[i], d.nord()[i + 1] - d.nord()[i]);
+                for (double u = 0; u <= dl; u += 0.5) {
+                    double f = dl > 0 ? u / dl : 0, gu = gel.hoehe(d.ost()[i] + f * (d.ost()[i + 1] - d.ost()[i]), d.nord()[i] + f * (d.nord()[i + 1] - d.nord()[i]), 1);
+                    if (!Double.isNaN(gu)) senke = Math.max(senke, d.hoehe()[i] + f * (d.hoehe()[i + 1] - d.hoehe()[i]) - gu);
+                }
+            }
+            double ne = Math.abs(d.hoehe()[n - 1] - d.hoehe()[0]) / Math.max(1, d.laenge());
+            if (ne > steil) { steil = ne; steilWo = d.name(); }
+        }
+        A.pruefe(stufe <= 0.01, "Decks enden auf dem Gelände (keine Stufe an der Rampe)", f("größte Stufe %.3f m (%s)", stufe, stufeWo), "≤ 0,01 m");
+        A.info("Decks über dem Grund", f("tiefste Senke unter einem Deck %.2f m; steilstes Deck %.1f %% (%s)", senke, 100 * steil, steilWo));
     }
 
     static double zahl(Map<String, String> w, String s) {

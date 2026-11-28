@@ -401,6 +401,8 @@ public final class GespanneCheck {
                         if (ne > nMax) { nMax = ne; nWo = f("Gespann %d bei s = %.0f m", g + 1, x[0]); }
                     }
             A.pruefe(nMax <= Kutschen.EBEN + 0.05, "Halteplätze im Gelände eben (F305 A)", f("größte Längsneigung unter dem Wagen %.2f° (%s)", nMax, nWo), "≤ 3° [G]");
+            // seit K5 (Werkbuch HalligHooge 184): über die Brücken, nicht durch den Graben
+            brueckenPruefen(b, sz, k, start, breite, hoehe);
             // Zeiten für die Bilder aus dem Plan von Gespann 1
             List<double[]> h = k.halte(0);
             double warten = Double.NaN, hans = Double.NaN, fahrt = Double.NaN;
@@ -471,6 +473,76 @@ public final class GespanneCheck {
         } finally {
             b.close();
         }
+    }
+
+    /**
+     * Seit K5: Gespann 1 fährt über die Decks der Brücken ({@code gestalt/bruecken.txt}); die Höhe seines Wegs ist dort die
+     * des Decks. Zwei Bilder an der ersten Brücke der Runde: vom Bock davor und von der Seite, der Wagen auf dem Deck.
+     */
+    static void brueckenPruefen(Buehne b, Szenen sz, Kutschen k, double start, int breite, int hoehe) throws Exception {
+        com.dan.core.szene.Bruecken br = b.bruecken;
+        A.pruefe(br != null && !br.decks.isEmpty(), "Decks der Brücken (gestalt/bruecken.txt, K5)", br == null ? "keine Datei" : br.decks.size() + " Decks", "da, ≥ 1");
+        if (br == null || br.decks.isEmpty()) return;
+        double lg = k.weglaenge(0);
+        double abw = 0, abwS = Double.NaN, tief = 0;
+        int ueber = 0;
+        java.util.Map<String, Integer> namen = new java.util.LinkedHashMap<>();
+        String vorher = null;
+        double s0 = Double.NaN, s1 = Double.NaN;
+        com.dan.core.szene.Bruecken.Deck erste = null;
+        for (double s = 0; s <= lg; s += 0.5) {
+            double[] q = k.wegHoehe(0, s);
+            if (q == null) break;
+            com.dan.core.szene.Bruecken.Deck d = br.bei(q[0], q[1]);
+            String n = d == null ? null : d.name();
+            if (n != null && !n.equals(vorher)) { ueber++; namen.merge(n, 1, Integer::sum); }
+            if (d != null) {
+                double z = br.deck(q[0], q[1]);
+                double gel = b.gelaendeHoehe(q[0], q[1]);
+                tief = Math.max(tief, z - gel);
+                // über der Senke (Gelände mehr als 0,3 m unter dem Deck) zählt die Abweichung; an den Rampen glättet der Weg (±3 m)
+                if (z - gel > 0.3 && Math.abs(q[2] - z) > abw) { abw = Math.abs(q[2] - z); abwS = s; }
+                if (erste == null) { erste = d; s0 = s; }
+                if (d == erste && (Double.isNaN(s1) || s - s1 < 1.0)) s1 = s;
+            }
+            vorher = n;
+        }
+        StringBuilder sb = new StringBuilder();
+        namen.forEach((n, z) -> sb.append(n).append(" ×").append(z).append("; "));
+        A.pruefe(ueber >= 1, "Gespann 1 fährt über Brücken (K5)", f("%d Überfahrten auf %.0f m: %s Graben bis %.2f m unter dem Deck", ueber, lg, sb, tief), "≥ 1");
+        A.pruefe(abw <= 0.05, "Räder und Hufe auf dem Deck, nicht im Graben (K5)", f("größte Abweichung des Wegs vom Deck über der Senke %.3f m (bei s = %.0f m)", abw, abwS), "≤ 0,05 m [G]");
+        if (erste == null) return;
+        // Zeiten: die Deichselspitze 6 m vor dem Deck (Blick vom Bock) und 6 m hinter der Mitte (Wagen auf dem Deck)
+        double sm = 0.5 * (s0 + s1);
+        double tVor = zeitBei(b, k, start, s0 - 6), tAuf = zeitBei(b, k, start, sm + 6);
+        A.info("Erste Brücke der Runde", f("%s, %.0f m lang, auf dem Weg s = %.0f … %.0f m; vom Bock %s, von der Seite %s UTC", erste.name(), erste.laenge(), s0, s1,
+                Double.isNaN(tVor) ? "–" : uhr(start + 1000 * tVor), Double.isNaN(tAuf) ? "–" : uhr(start + 1000 * tAuf)));
+        if (!Double.isNaN(tVor)) bild(b, sz, "bock", tVor, breite, hoehe, "K5_Bruecke_Bock.png", k, 1);
+        if (!Double.isNaN(tAuf)) {
+            b.kutschenStand(tAuf);
+            double[] m = k.wegHoehe(0, sm), m2 = k.wegHoehe(0, sm + 2);
+            double kurs = Math.atan2(m2[0] - m[0], m2[1] - m[1]);
+            // 18 m links der Fahrt, 2 m über dem Deck, Blick auf die Mitte
+            double ox = m[0] - 18 * Math.cos(kurs), oy = m[1] + 18 * Math.sin(kurs);
+            Blick bl = new Blick(ox, oy, m[2] + 2.0, Math.toDegrees(Math.atan2(m[0] - ox, m[1] - oy)), -5, 45);
+            bl.groesse(breite, hoehe);
+            float[] px = b.standbild(bl, tAuf);
+            javax.imageio.ImageIO.write(SeegangBilder.bild(px, breite, hoehe), "png", Path.of("docs", "status", "K5_Bruecke_Seite.png").toFile());
+            double[] g = k.wegHoehe(0, k.gespanne[0].s);
+            A.pruefe(k.sichtbar(0) && Math.abs(k.gespanne[0].s - (sm + 6)) < 3, "Bild K5_Bruecke_Seite.png (Gespann 1 auf der Brücke, " + uhr(start + 1000 * tAuf) + " UTC)",
+                    f("Deichselspitze bei s = %.1f m, Weg dort %.2f m NHN, Deck %.2f m NHN", k.gespanne[0].s, g == null ? Double.NaN : g[2], br.deck(m[0], m[1])), "Gespann im Bild, Sichtprüfung");
+        }
+    }
+
+    /** Die erste Zeit (s der Szene, im Abstand von 1 s), zu der die Deichselspitze von Gespann 1 bei s ist; NaN, wenn nie. */
+    static double zeitBei(Buehne b, Kutschen k, double start, double s) {
+        List<double[]> h = k.halte(0);
+        double t0 = h.isEmpty() ? 0 : (h.get(0)[1] - start) / 1000 - 60;
+        for (double t = t0; t < t0 + 6 * 3600; t += 1) {
+            b.kutschenStand(t);
+            if (k.sichtbar(0) && k.gespanne[0].s >= s) return t;
+        }
+        return Double.NaN;
     }
 
     /** Wie viel der Runde ist nass (Proben alle 10 m auf dem Weg von Gespann 1, sonst der Runde)? {nass, Proben}. */

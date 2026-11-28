@@ -124,14 +124,21 @@ public final class Wegenetz {
         Wegenetz w = aus(osm, rechteck, arten);
         java.io.File g = new java.io.File(gebiet, "gelaende");
         if (g.isDirectory()) w.gelaende = Gelaende.ordner(g);
+        w.bruecken = com.dan.core.szene.Bruecken.lies(new java.io.File(gebiet, "gestalt"));     // seit K5b, null ohne
         return w;
     }
+
+    /** Seit K5 (Werkbuch HalligHooge 186): die Decks der Brücken ({@code gestalt/bruecken.txt}); null ohne. */
+    private com.dan.core.szene.Bruecken bruecken;
+
+    /** Seit K5: Zahl der Decks, über die die Profile gehen (0 ohne {@code gestalt/bruecken.txt}). */
+    public int brueckenZahl() { return bruecken == null ? 0 : bruecken.decks.size(); }
 
     /** Hat das Netz ein Gelände (für die Profile)? */
     public boolean mitGelaende() { return gelaende != null; }
 
     /** {@link #profil(Strecke, Gelaende, double, double)} mit dem Gelände des Netzes. */
-    public Profil profil(Strecke st, double schritt, double glaetten) { return profil(st, gelaende, schritt, glaetten); }
+    public Profil profil(Strecke st, double schritt, double glaetten) { return profil(st, gelaende, bruecken, schritt, glaetten); }
 
     private static long schluessel(double ost, double nord) {
         return Math.round(ost * 100) * 2_000_000_000L + Math.round(nord * 100) % 2_000_000_000L;
@@ -148,7 +155,9 @@ public final class Wegenetz {
         if (gelaende == null) return Double.NaN;
         if (abfrage == null) abfrage = gelaende.abfrage();
         float h = abfrage.hoehe(o, n, 1.0);
-        return Float.isNaN(h) ? Double.NaN : h;
+        if (Float.isNaN(h)) return Double.NaN;
+        double d = bruecken != null ? bruecken.deck(o, n) : Double.NaN;      // seit K5: auf einer Brücke das Deck
+        return Double.isNaN(d) ? h : Math.max(h, d);
     }
 
     private Gelaende.Abfrage abfrage;
@@ -237,7 +246,13 @@ public final class Wegenetz {
      * ({@code gel} null: NaN). Der Boden wird über ±{@code glaetten} m gemittelt, damit ein Graben neben dem Weg die
      * Augenhöhe nicht springen lässt.
      */
-    public static Profil profil(Strecke st, Gelaende gel, double schritt, double glaetten) {
+    public static Profil profil(Strecke st, Gelaende gel, double schritt, double glaetten) { return profil(st, gel, null, schritt, glaetten); }
+
+    /**
+     * Seit K5 (Werkbuch HalligHooge 186): wie {@link #profil(Strecke, Gelaende, double, double)}, auf einer Brücke aber das
+     * Deck ({@code br}, null: keine), nicht der Graben darunter, den das DGM1 hat.
+     */
+    public static Profil profil(Strecke st, Gelaende gel, com.dan.core.szene.Bruecken br, double schritt, double glaetten) {
         double[] so = st.ost(), sn = st.nord();
         double[] cum = new double[so.length];
         for (int i = 1; i < so.length; i++) cum[i] = cum[i - 1] + Math.hypot(so[i] - so[i - 1], sn[i] - sn[i - 1]);
@@ -254,6 +269,8 @@ public final class Wegenetz {
             no[k] = sn[seg] + f * (sn[seg + 1] - sn[seg]);
             s[k] = d;
             roh[k] = q == null ? Double.NaN : q.hoehe(o[k], no[k], 1.0);
+            double dk = br != null && !Double.isNaN(roh[k]) ? br.deck(o[k], no[k]) : Double.NaN;
+            if (!Double.isNaN(dk)) roh[k] = Math.max(roh[k], dk);
         }
         double[] boden = new double[n];
         int r = Math.max(0, (int) Math.round(glaetten / Math.max(1e-6, L / (n - 1))));

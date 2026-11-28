@@ -28,7 +28,7 @@ import static org.lwjgl.vulkan.VK13.*;
  * Gehölze und Schwimmer und mit deren Schatten; Mähne und Schweif wehen im Wind.
  * <ul>
  * <li><b>Teile</b> kommen als Zahlen ({@code physics.gespann.Gespannbau}, die Anwendung reicht sie herein): je Scheitel
- * {@link #FLOATS} float (Lage in Ruhe und Material; Normale und Haar; vier Knochen; vier Gewichte), Materialien zu
+ * {@link #FLOATS} float (Lage in Ruhe und Material; Normale und Haar; vier Knochen; vier Gewichte; seit A31 die Haarkarte), Materialien zu
  * {@link #MAT} float, die Zahl der Knochen.</li>
  * <li><b>Figuren</b> ({@link #figuren}) setzt die Anwendung je Bild: welcher Teil, die Lage des Körpers (16 double, Spalten,
  * Körper → Welt; x Ost, y Nord, z oben, UTM und NHN), die Haltung (je Knochen 12 double: die Spalten einer 3 × 4-Matrix,
@@ -41,7 +41,7 @@ import static org.lwjgl.vulkan.VK13.*;
  */
 public final class Gespannbild implements Bildteil {
     public static final String VERSION = "0.1";
-    public static final int FLOATS = 16, MAT = 8, FIGUR = 16;
+    public static final int FLOATS = 20, MAT = 8, FIGUR = 16;
     /** Bytes des Kopfs: vp, augeHi, augeLo, wind. */
     static final int KOPF = 64 + 3 * 16;
 
