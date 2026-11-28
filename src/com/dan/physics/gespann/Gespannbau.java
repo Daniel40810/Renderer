@@ -5,32 +5,33 @@ import java.util.Random;
 
 /**
  * Netze des Gespanns als Zahlen für das Bild (HalligHooge Werkbuch 179, K1; F284, F285 A): das Pferd aus
- * {@link Pferdekoerper} mit Mähne, Schopf und Schweif als Bänder, die im Wind wehen, und dem Geschirr eines Zugpferds
+ * {@link Pferdekoerper} mit Mähne, Schopf und Schweif als Haarkarten (seit A31; vorher Bänder), die im Wind wehen, und dem Geschirr eines Zugpferds
  * (Kumt mit Bügeln, Zaum mit Scheuklappen, Rückengurt mit Kammdeckel, Umgang) nach den Fotos in
  * {@code HalligHooge\docs\img\Kutsche1–6} [G]. Der Wagen folgt in K2.
  * <p>
  * <b>Ablage</b> je Scheitel {@link #FLOATS} Werte: Lage in Ruhe (Raum des Körpers) und Material; Normale und Haar (0 fest,
- * sonst der Anteil vom Ansatz zur Spitze, für das Wehen); vier Knochen (als Zahl) und vier Gewichte (Summe 1). Je drei
+ * sonst der Anteil vom Ansatz zur Spitze, für das Wehen); vier Knochen (als Zahl) und vier Gewichte (Summe 1); seit A31 die
+ * Haarkarte: quer (−1 … 1 über die Karte), Startwert der Karte (0 … 1), Tiefe im Haar (0 außen … 1 innen), 1 = Haarkarte. Je drei
  * Scheitel ein Dreieck; Bänder sind beidseitig. Materialien je {@link #MAT} Werte: Albedo (linear) R, G, B, Art; Glanz und drei
  * Werte je Art (Fell: Höhe bis zum Huf, Höhe bis zum Ende des Behangs, x des Mauls).
  * <p>
  * Das Package kennt kein Bild; die Farben von Fell und Haar je Pferd setzt die Anwendung ({@link Fell}).
  */
 public final class Gespannbau {
-    public static final String VERSION = "0.1";
-    public static final int FLOATS = 16, MAT = 8;
+    public static final String VERSION = "0.2";
+    public static final int FLOATS = 20, MAT = 8;
     public static final int FELL = 0, HAAR = 1, LEDER = 2, METALL = 3, LACK = 4, GLAS = 5, GUMMI = 6, HOLZ = 7, STOFF = 8, BODEN = 9;
 
     /** Farben eines Pferds (linear): Fell, Haar (Mähne, Schweif), Anteil weißer Haare (Schimmel), Behang weiß 0 … 1. */
     public record Fell(String name, double r, double g, double b, double hr, double hg, double hb, double schimmel, double behang) {
         /** Fuchs mit heller Mähne (Bild 2, 6) [G]. */
-        public static Fell fuchs() { return new Fell("Fuchs", 0.30, 0.12, 0.045, 0.62, 0.50, 0.33, 0.0, 0.75); }
+        public static Fell fuchs() { return new Fell("Fuchs", 0.30, 0.12, 0.045, 0.24, 0.175, 0.10, 0.0, 0.75); }   // Mähne seit A31 dunkler (Flachs statt fast weiß)
         /** Rotschimmel (Bild 6) [G]. */
-        public static Fell rotschimmel() { return new Fell("Rotschimmel", 0.30, 0.17, 0.11, 0.20, 0.10, 0.05, 0.45, 0.85); }
+        public static Fell rotschimmel() { return new Fell("Rotschimmel", 0.30, 0.17, 0.11, 0.075, 0.045, 0.028, 0.45, 0.85); }   // seit A31: Mähne und Schweif dunkelbraun (Kutsche6)
         /** Brauner (Bild 3) [G]. */
         public static Fell brauner() { return new Fell("Brauner", 0.17, 0.075, 0.035, 0.02, 0.016, 0.014, 0.0, 0.45); }
         /** Hellfuchs (Bild 4, 5) [G]. */
-        public static Fell hellfuchs() { return new Fell("Hellfuchs", 0.42, 0.20, 0.08, 0.72, 0.62, 0.45, 0.0, 0.9); }
+        public static Fell hellfuchs() { return new Fell("Hellfuchs", 0.42, 0.20, 0.08, 0.30, 0.23, 0.14, 0.0, 0.9); }   // seit A31 dunkler
     }
 
     /** Länge der Leinen und Zugstränge in Ruhe (m); das Gespann streckt sie auf die wirkliche Strecke. */
@@ -127,13 +128,18 @@ public final class Gespannbau {
         return matZahl++;
     }
 
-    private void scheitel(double[] p, int m, double[] nrm, double haar, int[] b, float[] w) {
+    private void scheitel(double[] p, int m, double[] nrm, double haar, int[] b, float[] w) { scheitel(p, m, nrm, haar, b, w, null); }
+
+    /** karte: null (kein Haar) oder {quer, Startwert, Tiefe} einer Haarkarte (seit A31). */
+    private void scheitel(double[] p, int m, double[] nrm, double haar, int[] b, float[] w, double[] karte) {
         if (n + FLOATS > s.length) s = Arrays.copyOf(s, 2 * s.length);
         double l = Math.sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
         if (l < 1e-12) l = 1;
         s[n] = (float) p[0]; s[n + 1] = (float) p[1]; s[n + 2] = (float) p[2]; s[n + 3] = m;
         s[n + 4] = (float) (nrm[0] / l); s[n + 5] = (float) (nrm[1] / l); s[n + 6] = (float) (nrm[2] / l); s[n + 7] = (float) haar;
         for (int j = 0; j < 4; j++) { s[n + 8 + j] = b[j]; s[n + 12 + j] = w[j]; }
+        if (karte != null) { s[n + 16] = (float) karte[0]; s[n + 17] = (float) karte[1]; s[n + 18] = (float) karte[2]; s[n + 19] = 1; }
+        else { s[n + 16] = 0; s[n + 17] = 0; s[n + 18] = 0; s[n + 19] = 0; }
         n += FLOATS;
     }
 
@@ -420,11 +426,16 @@ public final class Gespannbau {
         return netz("Pferd", k.knochen);
     }
 
-    /** Mähne am Kamm des Halses, nach links fallend, dazu der Schopf [G]. */
+    /**
+     * Mähne am Kamm des Halses als Haarkarten (seit A31) [G]: je Station des Kamms zwei Karten links außen (gegeneinander
+     * versetzt), eine kürzere links innen dicht am Hals und an jeder zweiten Station eine auf der rechten Seite (die dichte
+     * Mähne des Kaltbluts fällt zum Teil auf beide Seiten, Kutsche2). Dazu der Schopf. Länge nach der Lage am Hals, am
+     * längsten in der Mitte.
+     */
     private void maehne(int m) {
         int a = k.index("neck"), z = k.index("head");
         // Kamm: Polylinie über die Köpfe von neck … head, je Station der höchste Punkt des Körpers nahe der Mittelebene
-        int st = 34;
+        int st = 40;
         double[][] kamm = new double[st][];
         double[] von = k.kopf[a], bis = k.kopf[z];
         for (int i = 0; i < st; i++) {
@@ -438,22 +449,25 @@ public final class Gespannbau {
         for (int i = 0; i < st; i++) {
             if (kamm[i] == null) continue;
             double t = (i + 0.5) / st;
-            double laenge = (0.18 + 0.16 * Math.sin(Math.PI * Math.min(1, t * 1.15))) * (0.85 + 0.3 * zufall.nextDouble());   // [G]
+            double basis = 0.20 + 0.16 * Math.sin(Math.PI * Math.min(1, t * 1.15));                    // [G]
             double[] c = kamm[i];
-            double[] quer = querschnitt(c[0], c[2] - 0.32, 0.03);       // Mitte (z) und Halbachsen (y, z) des Halses dort
-            strangAmHals(c, quer, laenge, 0.05, m, i % 2 == 0 ? 1 : 1);
+            for (int j = 0; j < 2; j++)
+                karteAmHals(c, 1, basis * (0.85 + 0.35 * zufall.nextDouble()), 0.075, 0.022 + 0.010 * j, (j - 0.5) * 0.012, 0.15 * j, m);
+            karteAmHals(c, 1, basis * (0.55 + 0.25 * zufall.nextDouble()), 0.06, 0.008, 0, 0.9, m);
+            if (i % 2 == 0) karteAmHals(c, -1, basis * (0.40 + 0.30 * zufall.nextDouble()), 0.065, 0.014, 0, 0.45, m);
         }
-        // Schopf: wenige Stränge von der Stirn nach vorn und unten
+        // Schopf: Karten von der Stirn nach vorn und unten
         double[] gen = k.kopf[z];
-        for (int i = 0; i < 6; i++) {
-            double y = -0.03 + 0.012 * i;
+        for (int i = 0; i < 12; i++) {
+            double y = -0.04 + 0.08 * i / 11.0;
             double[] a0 = {gen[0] + 0.02, y, gen[2] + 0.02};
-            double[][] pts = new double[5][];
-            for (int j = 0; j < 5; j++) {
-                double u = j / 4.0;
-                pts[j] = new double[] {a0[0] + 0.07 * u, y + 0.01 * (i - 2.5) * u, a0[2] + 0.02 - 0.17 * u * u - 0.03 * u};
+            double lang = 0.8 + 0.4 * zufall.nextDouble();
+            double[][] pts = new double[6][];
+            for (int j = 0; j < 6; j++) {
+                double u = j / 5.0;
+                pts[j] = new double[] {a0[0] + 0.07 * u * lang, y * (1 + 0.6 * u), a0[2] + 0.02 - (0.17 * u * u + 0.03 * u) * lang};
             }
-            band(pts, new double[] {0, 1, 0}, 0.03, m, gewichte(a0), true);
+            karte(pts, new double[] {0, 1, 0}, 0.045, m, gewichte(a0), zufall.nextDouble(), i % 2 == 0 ? 0.0 : 0.5);
         }
     }
 
@@ -471,28 +485,31 @@ public final class Gespannbau {
         return new double[] {0.5 * (zmin + zmax), ymax, 0.5 * (zmax - zmin)};
     }
 
-    /** Ein Strang vom Kamm über die linke Seite des Halses nach unten, 1,5 cm über der Kontur des Halses. */
-    private void strangAmHals(double[] c, double[] quer, double laenge, double breite, int m, int seite) {
+    /**
+     * Eine Haarkarte vom Kamm über eine Seite des Halses (seite 1 links, −1 rechts) nach unten, abstand m über der Kontur
+     * des Halses, um dx längs des Halses versetzt; zur Spitze hin etwas vom Hals ab (Fülle).
+     */
+    private void karteAmHals(double[] c, int seite, double laenge, double breite, double abstand, double dx, double tiefe, int m) {
         boolean[] hals = new boolean[k.knochen];
         for (String nm : new String[] {"neck", "neck.001", "neck.002", "neck.003", "head"}) hals[k.index(nm)] = true;
+        double cx = c[0] + dx;
         // Mitte des Halsquerschnitts aus den Ecken des Halses
         double zmin = 9, zmax = -9;
         for (int e = 0; e < k.ecken; e++)
-            if (hals[k.knochenEcke[4 * e]] && Math.abs(k.lage[3 * e] - c[0]) < 0.03) { zmin = Math.min(zmin, k.lage[3 * e + 2]); zmax = Math.max(zmax, k.lage[3 * e + 2]); }
+            if (hals[k.knochenEcke[4 * e]] && Math.abs(k.lage[3 * e] - cx) < 0.03) { zmin = Math.min(zmin, k.lage[3 * e + 2]); zmax = Math.max(zmax, k.lage[3 * e + 2]); }
         if (zmax < zmin) return;
         double zc = 0.5 * (zmin + zmax);
         int bins = 72;
-        double[] r = kontur(new double[] {c[0], 0, zc}, new double[] {1, 0, 0}, new double[] {0, 1, 0}, new double[] {0, 0, 1}, 0.03, bins, -9, hals);
+        double[] r = kontur(new double[] {cx, 0, zc}, new double[] {1, 0, 0}, new double[] {0, 1, 0}, new double[] {0, 0, 1}, 0.03, bins, -9, hals);
         int teile = 7;
-        // Bogenlänge über den Winkel aufsummieren, dann gleich teilen
         int fein = 200;
         double[][] bahn = new double[fein + 1][];
         double[] bogen = new double[fein + 1];
         for (int i = 0; i <= fein; i++) {
-            double w = Math.PI / 2 - Math.PI * i / fein;                     // von oben über links bis unten
+            double w = Math.PI / 2 - Math.PI * i / fein;                     // von oben über die Seite bis unten
             double f = w / (2 * Math.PI) * bins, rr0 = r[((int) Math.floor(f) % bins + bins) % bins], rr1 = r[((int) Math.floor(f) + 1) % bins + (Math.floor(f) + 1 < 0 ? bins : 0)];
-            double rr = rr0 + (rr1 - rr0) * (f - Math.floor(f)) + 0.015;
-            bahn[i] = new double[] {c[0], seite * rr * Math.cos(w), zc + rr * Math.sin(w)};
+            double rr = rr0 + (rr1 - rr0) * (f - Math.floor(f)) + abstand;
+            bahn[i] = new double[] {cx, seite * rr * Math.cos(w), zc + rr * Math.sin(w)};
             if (i > 0) bogen[i] = bogen[i - 1] + Pferdekoerper.abstand(bahn[i - 1], bahn[i]);
         }
         double[][] pts = new double[teile + 1][];
@@ -503,38 +520,44 @@ public final class Gespannbau {
             double[] p = bahn[Math.min(i, fein)].clone();
             double u = j / (double) teile;
             p[0] -= 0.015 * u;                                              // leicht nach hinten [G]
-            p[1] += seite * 0.012 * u;                                      // und vom Hals ab
+            p[1] += seite * (0.012 + 0.02 * (1 - tiefe)) * u;               // und vom Hals ab, außen mehr [G]
             pts[j] = p;
         }
         pts[0][2] = Math.max(pts[0][2], c[2]);
-        band(pts, new double[] {1, 0, 0}, breite, m, gewichte(c), true);
+        karte(pts, new double[] {1, 0, 0}, breite, m, gewichte(c), zufall.nextDouble(), tiefe);
     }
 
-    /** Schweif: Stränge entlang der Kette der Schweifknochen, unten breiter [G]. */
+    /**
+     * Schweif als Haarkarten (seit A31) [G]: drei Ringe um die Kette der Schweifknochen (innen 10, Mitte 16, außen 22
+     * Karten), jede mit eigenem Ansatz längs der Rübe; nach unten fächern sie auf und hängen bis über das Sprunggelenk
+     * hinab. Quer liegen die Karten tangential zum Ring, so hat der Schweif von hinten und von der Seite Fülle.
+     */
     private void schweif(int m) {
         int[] kette = {k.index("tail"), k.index("tail.001"), k.index("tail.002"), k.index("tail.003")};
         double[][] achse = new double[5][];
         achse[0] = k.kopf[kette[0]];
         for (int i = 0; i < 4; i++) achse[i + 1] = k.spitze[kette[i]];
-        // die Achse noch ein Stück verlängern bis über das Sprunggelenk hinab [G]
-        int strang = 18, teile = 8;
         double[] ende = achse[4];
-        double zEnde = Math.max(0.42, ende[2] - 0.25);
-        for (int i = 0; i < strang; i++) {
-            double wi = 2 * Math.PI * i / strang;
-            double[][] pts = new double[teile + 1][];
-            double lang = 0.85 + 0.3 * zufall.nextDouble();
-            for (int j = 0; j <= teile; j++) {
-                double u = j / (double) teile;
-                double[] a = punktAuf(achse, Math.min(1, 0.12 + u * 0.9 * lang));
-                if (u * lang > 1) a = new double[] {ende[0] - 0.05 * (u * lang - 1), ende[1], ende[2] + (zEnde - ende[2]) * (u * lang - 1) / 0.25};
-                double rr = 0.025 + 0.11 * u * u;                            // Fächer nach unten [G]
-                pts[j] = new double[] {a[0] + 0.6 * rr * Math.cos(wi) - 0.02, a[1] + rr * Math.sin(wi), a[2] - 0.02 * u};
+        int[] zahl = {10, 16, 22};
+        double[] weite = {0.45, 0.75, 1.0}, tiefe = {1.0, 0.5, 0.0};
+        int teile = 9;
+        for (int ring = 0; ring < 3; ring++)
+            for (int i = 0; i < zahl[ring]; i++) {
+                double wi = 2 * Math.PI * (i + 0.37 * ring) / zahl[ring];
+                double ansatz = 0.03 + 0.25 * zufall.nextDouble();
+                double zEnde = Math.max(0.40, ende[2] - 0.22) - 0.10 * zufall.nextDouble();
+                double[][] bahn = new double[achse.length + 1][];
+                System.arraycopy(achse, 0, bahn, 0, achse.length);
+                bahn[achse.length] = new double[] {ende[0] - 0.05, ende[1], zEnde};
+                double[][] pts = new double[teile + 1][];
+                for (int j = 0; j <= teile; j++) {
+                    double u = j / (double) teile;
+                    double[] a = punktAuf(bahn, ansatz + (1 - ansatz) * u);
+                    double rr = (0.035 + 0.12 * Math.pow(u, 1.2)) * weite[ring];  // Fächer nach unten [G]
+                    pts[j] = new double[] {a[0] + 0.6 * rr * Math.cos(wi) - 0.02, a[1] + rr * Math.sin(wi), a[2] - 0.02 * u};
+                }
+                karteKette(pts, new double[] {-0.6 * Math.sin(wi), Math.cos(wi), 0}, 0.10 + 0.01 * ring, m, kette, achse, zufall.nextDouble(), tiefe[ring]);
             }
-            double[] tang = {-Math.sin(wi), Math.cos(wi) * 0.2, 0};
-            // Gewichte je Punkt: der Knochen der Kette, über dem der Punkt liegt
-            bandKette(pts, new double[] {-Math.sin(wi) * 0.3, Math.cos(wi), 0}, 0.045, m, kette, achse);
-        }
     }
 
     private static double[] punktAuf(double[][] l, double t) {
@@ -850,6 +873,45 @@ public final class Gespannbau {
             double[] b1 = {b[0] - q[0] * h, b[1] - q[1] * h, b[2] - q[2] * h}, b2 = {b[0] + q[0] * h, b[1] + q[1] * h, b[2] + q[2] * h};
             scheitel(a1, m, nrm, ha, ba, wa); scheitel(b1, m, nrm, hb, bb, wb); scheitel(b2, m, nrm, hb, bb, wb);
             scheitel(a1, m, nrm, ha, ba, wa); scheitel(b2, m, nrm, hb, bb, wb); scheitel(a2, m, nrm, ha, ba, wa);
+        }
+    }
+
+    /**
+     * Haarkarte (seit A31): ein Band wie {@link #band}, dazu je Scheitel quer (−1 links, +1 rechts über die Karte), der
+     * Startwert der Karte und die Tiefe im Haar; das Bild zeichnet darauf einzelne Stränge mit Durchsicht.
+     */
+    private void karte(double[][] pts, double[] quer, double breite, int m, Object gew, double startwert, double tiefe) {
+        int[] kb = new int[4];
+        float[] kw = new float[4];
+        gewichtAus(gew, kb, kw);
+        karteMit(pts, quer, breite, m, startwert, tiefe, (p, b, w) -> { System.arraycopy(kb, 0, b, 0, 4); System.arraycopy(kw, 0, w, 0, 4); });
+    }
+
+    /** Haarkarte, deren Punkte je nach Lage entlang der Kette an deren Knochen hängen (Schweif). */
+    private void karteKette(double[][] pts, double[] quer, double breite, int m, int[] kette, double[][] achse, double startwert, double tiefe) {
+        karteMit(pts, quer, breite, m, startwert, tiefe, (p, b, w) -> ketteGewicht(p, kette, achse, b, w));
+    }
+
+    private interface Gewicht { void fuer(double[] p, int[] b, float[] w); }
+
+    private void karteMit(double[][] pts, double[] quer, double breite, int m, double startwert, double tiefe, Gewicht gw) {
+        double[] kl = {-1, startwert, tiefe}, kr = {1, startwert, tiefe};
+        for (int i = 0; i + 1 < pts.length; i++) {
+            double[] a = pts[i], b = pts[i + 1];
+            double[] t = norm(new double[] {b[0] - a[0], b[1] - a[1], b[2] - a[2]});
+            double[] q = norm(kreuz(kreuz(t, quer), t));
+            if (q[0] * quer[0] + q[1] * quer[1] + q[2] * quer[2] < 0) q = new double[] {-q[0], -q[1], -q[2]};
+            double[] nrm = norm(kreuz(t, q));
+            double h = 0.5 * breite;
+            double ha = i / (double) (pts.length - 1), hb = (i + 1) / (double) (pts.length - 1);
+            int[] ba = new int[4], bb = new int[4];
+            float[] wa = new float[4], wb = new float[4];
+            gw.fuer(a, ba, wa);
+            gw.fuer(b, bb, wb);
+            double[] a1 = {a[0] - q[0] * h, a[1] - q[1] * h, a[2] - q[2] * h}, a2 = {a[0] + q[0] * h, a[1] + q[1] * h, a[2] + q[2] * h};
+            double[] b1 = {b[0] - q[0] * h, b[1] - q[1] * h, b[2] - q[2] * h}, b2 = {b[0] + q[0] * h, b[1] + q[1] * h, b[2] + q[2] * h};
+            scheitel(a1, m, nrm, ha, ba, wa, kl); scheitel(b1, m, nrm, hb, bb, wb, kl); scheitel(b2, m, nrm, hb, bb, wb, kr);
+            scheitel(a1, m, nrm, ha, ba, wa, kl); scheitel(b2, m, nrm, hb, bb, wb, kr); scheitel(a2, m, nrm, ha, ba, wa, kr);
         }
     }
 

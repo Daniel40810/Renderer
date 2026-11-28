@@ -107,6 +107,8 @@ public final class Buehne implements AutoCloseable {
     public final File ordner;
     public final Gebiet gebiet;
     public final Gelaende gelaende;
+    /** Seit K5: die Decks der Brücken ({@code gestalt/bruecken.txt}); null ohne. Pferdebusse fahren über sie, nicht durch den Graben. */
+    public final com.dan.core.szene.Bruecken bruecken;
     public final Steuerung steuerung = new Steuerung();
     /** Name des Geräts und Treiber, für die Einblendung. */
     public final String geraet;
@@ -188,6 +190,7 @@ public final class Buehne implements AutoCloseable {
         ordner = gb;
         gebiet = Gebiet.lies(gb);
         gelaende = Gelaende.ordner(new File(gb, "gelaende"));
+        bruecken = com.dan.core.szene.Bruecken.lies(new File(gb, "gestalt"));
         Gitter fein = null;
         for (Gebiet.Eintrag e : gebiet.kette()) if (e.gitter().lage == Gitter.Lage.UTM && (fein == null || e.gitter().dx < fein.dx)) fein = e.gitter();
         utm = fein;
@@ -1175,6 +1178,15 @@ public final class Buehne implements AutoCloseable {
 
     /** Seit P13c: das Wasser (für Prüfungen der Brandung im Wasser). */
     public Wasserbild wasserbild() { return wasser; }
+
+    /**
+     * Seit A32 (Werkbuch HalligHooge 186): spiegelt das Wasser die Szene (an) oder nur den Himmel (aus)? So setzt die
+     * Anwendung die Stufe der Qualität, ohne {@code render.water} zu kennen (Importregel des Steuerhauses).
+     */
+    public void spiegeln(boolean an) {
+        Wasserbild w = wasser;
+        if (w != null) w.spiegeln = an;
+    }
     /** Seit S9d-1 (Seegang Werkbuch 109): der Himmel, für Prüfungen (wie oft die Ansicht neu war). */
     public Himmel himmel() { return himmel; }
 
@@ -1397,13 +1409,17 @@ public final class Buehne implements AutoCloseable {
         Flotte f = flotte;
         Kutschen k = kutschen;
         com.dan.core.gitter.Gelaende.Abfrage ga = kutschenBoden;
+        com.dan.core.szene.Bruecken br = bruecken;
         return new Kutschen.Umwelt() {
             @Override public boolean nass(double ost, double nord) { return !Double.isNaN(wasserUndSeegang(ost, nord)[0]); }
 
             @Override public double boden(double ost, double nord) {
                 if (ga == null) return 0;
                 float h = ga.hoehe(ost, nord, 1);
-                return Float.isNaN(h) ? 0 : h;
+                double b = Float.isNaN(h) ? 0 : h;
+                // seit K5: auf einer Brücke das Deck, nicht der Graben darunter (das DGM1 kennt keine Brücken)
+                double d = br != null ? br.deck(ost, nord) : Double.NaN;
+                return Double.isNaN(d) ? b : Math.max(b, d);
             }
 
             @Override public java.util.List<double[]> umlaeufe(double von, double bis) {

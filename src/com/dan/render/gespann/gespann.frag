@@ -4,7 +4,9 @@
 // HalligHooge\docs\img\Kutsche1–6]:
 //   Fell: Ton der Figur; Rotschimmel als weiße Haare im Fell (feines Muster, Kopf und Beine dunkler); unten an den Beinen
 //         der Behang (heller), darunter der Huf (Horn); am Maul dunkler.
-//   Haar: Ton der Figur, je Strang etwas heller oder dunkler, mit schwachem Glanz.
+//   Haar: Ton der Figur, je Strang etwas heller oder dunkler, mit schwachem Glanz. Seit A31 Haarkarten: einzelne Stränge
+//         mit Durchsicht (verworfen, wo die Karte nicht deckt), innen dunkler (Eigenschatten), Glanz längs der Stränge
+//         nach Kajiya und Kay (eine weiße und eine gefärbte, versetzte Spitze).
 //   Leder, Metall, Lack, Glas, Gummi, Holz, Stoff: Albedo des Materials, Glanz nach Schlick.
 //   Fensterband (seit K2): Pfosten und Rahmen in der Farbe des Materials, dazwischen Scheiben (Glas).
 // Ausgabe: Leuchtdichte (cd/m²) mal Vorbelichtung; die Luftperspektive legt der Himmel darüber.
@@ -23,6 +25,7 @@ layout(location = 1) in vec3 vN;
 layout(location = 2) in vec3 vRuhe;
 layout(location = 3) flat in int vMat;
 layout(location = 4) in float vHaar;
+layout(location = 5) in vec4 vKarte;
 layout(location = 0) out vec4 farbe;
 
 vec3 sonne(vec3 l, vec3 e, float h) {
@@ -59,6 +62,20 @@ void main() {
     vec3 a = m.a.rgb;
     float glanz = m.b.x;
     vec3 p = vRuhe;
+    // seit A31: Haarkarte – Deckung aus Strängen, Richtung der Stränge im Raum aus den Ableitungen von (quer, Haar)
+    bool karte = art == 1 && vKarte.w > 0.5;
+    vec3 strangT = vec3(0.0);
+    float strangId = 0.0;
+    if (karte) {
+        float dx = fwidth(vKarte.x) * 0.5 * HAAR_STRAENGE;
+        vec3 d = haarDeckung(vKarte.x, vHaar, vKarte.y, max(dx, 1e-4));
+        vec3 dp1 = dFdx(vRel), dp2 = dFdy(vRel);
+        vec2 du1 = dFdx(vec2(vKarte.x, vHaar)), du2 = dFdy(vec2(vKarte.x, vHaar));
+        vec3 bt = dp2 * du1.x - dp1 * du2.x;                  // Richtung, in der Haar wächst (bis auf den Maßstab)
+        strangT = dot(bt, bt) > 1e-20 ? normalize(bt) : vec3(0.0, -1.0, 0.0);
+        strangId = d.y;
+        if (d.x < 0.5) discard;
+    }
     if (art == 0) {
         // Fell
         a = fg.fell.rgb * (0.88 + 0.24 * rauschen(p * 9.0));
@@ -73,6 +90,10 @@ void main() {
         float beh = fg.haar.w * (1.0 - smoothstep(zh + 0.02, zb, p.z)) * (0.75 + 0.25 * rauschen(p * 30.0));
         a = mix(a, vec3(0.62, 0.58, 0.52), beh);
         if (p.z < zh) a = mix(vec3(0.05, 0.042, 0.035), vec3(0.22, 0.18, 0.13), fg.haar.w * 0.6);
+    } else if (art == 1 && karte) {
+        // Haarkarte (seit A31) [G]: je Strang heller oder dunkler, am Ansatz und innen dunkler (Eigenschatten im Haar)
+        float s = gespannHash(vec3(strangId, vKarte.y * 131.0, 11.0));
+        a = fg.haar.rgb * (0.70 + 0.55 * s) * mix(1.0, 0.5, vKarte.z) * (0.8 + 0.2 * smoothstep(0.0, 0.4, vHaar));
     } else if (art == 1) {
         // Haar: je Strang etwas anders [G]
         float s = gespannHash(floor(p * vec3(30.0, 30.0, 6.0)));
@@ -96,10 +117,22 @@ void main() {
     // Haar und Fell streuen auch etwas von hinten (Durchscheinen) [G]
     float um = art == 1 ? 0.35 : 0.0;
     vec3 E = Es * max(0.0, ls + um * max(0.0, -ls)) + Em * max(0.0, lm) + himmelE(n);
+    if (karte) {
+        // Kajiya und Kay: diffus nach dem Sinus zwischen Strang und Licht, halb mit der Fläche gemischt [G]
+        float sTL = sqrt(max(0.0, 1.0 - pow(dot(strangT, hw.sonne.xyz), 2.0)));
+        E = Es * (0.6 * max(0.0, ls + um * max(0.0, -ls)) + 0.4 * sTL) + Em * max(0.0, lm) + himmelE(n);
+    }
     vec3 L = a / L_PI * E;
+    if (karte) {
+        // Glanz längs der Stränge: weiße Spitze und eine gefärbte, zur Wurzel verschobene [G]
+        vec3 hv = normalize(hw.sonne.xyz + v);
+        float tH = dot(strangT, hv);
+        float s1 = pow(sqrt(max(0.0, 1.0 - (tH - 0.08) * (tH - 0.08))), 80.0), s2 = pow(sqrt(max(0.0, 1.0 - (tH + 0.12) * (tH + 0.12))), 18.0);
+        L += Es * (0.06 * s1 + 0.10 * s2 * a / max(0.01, max(a.r, max(a.g, a.b)))) / L_PI * (1.0 - 0.6 * vKarte.z);
+    }
     float c = clamp(dot(n, v), 0.0, 1.0);
     float F0 = art == 5 ? 0.043 : 0.04;
-    float F = (F0 + (1.0 - F0) * pow(1.0 - c, 5.0)) * (art == 5 ? 1.0 : glanz);
+    float F = karte ? 0.0 : (F0 + (1.0 - F0) * pow(1.0 - c, 5.0)) * (art == 5 ? 1.0 : glanz);
     if (F > 0.0) {
         vec3 r = reflect(-v, n);
         L += F * ansicht(ansichtT, normalize(vec3(r.x, max(r.y, 0.01), r.z)), hw.sonne.w);

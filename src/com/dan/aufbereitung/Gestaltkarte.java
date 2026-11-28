@@ -2,6 +2,7 @@ package com.dan.aufbereitung;
 
 import com.dan.core.gitter.Gelaende;
 import com.dan.core.szene.Bauten;
+import com.dan.core.szene.Bruecken;
 import com.dan.core.szene.Gestalt;
 
 import java.io.File;
@@ -29,6 +30,10 @@ import java.util.Map;
  * {@code material=boulder} = Steinbuhne (Schüttung 1,5 m breit, oben 0,6 m, 0,6 m hoch) [G]; {@code pier} als Fläche =
  * Anleger aus Beton (Deck auf {@link #anlegerHoehe} m NHN oder über dem Gelände, 1 m dick), als Linie = Steg aus Holz
  * (1,5 m breit, Deck {@link #stegHoehe} m NHN, Pfähle alle 3 m) [G].</li>
+ * <li><b>Brücken</b> (seit K5, Werkbuch HalligHooge 184): Das DGM1 hat unter einer Brücke den Graben. Jede Brücke aus OSM
+ * ({@code highway} mit {@code bridge}) über einer Senke von mindestens {@link #brueckeSenke} m bekommt ein Deck von Rand zu
+ * Rand der Rampen ({@link #bruecken}, Datei {@code gestalt/bruecken.txt}) und einen Körper (Beton, aus Holz bei
+ * {@code surface=wood} oder {@code bridge=boardwalk}). Die Wege der Karte bleiben, wie sie waren.</li>
  * </ol>
  */
 public final class Gestaltkarte {
@@ -37,12 +42,22 @@ public final class Gestaltkarte {
     public double grabenBreite = 2.0, prielBreite = 3.0, unterUfer = 0.3;
     public double anlegerHoehe = 2.6, stegHoehe = 2.2;
     public double pfahlAbstand = 0.8, pfahlUeber = 0.8, pfahlIn = 0.3, pfahl = 0.12, reihe = 0.25;
+    /**
+     * Seit K5: Brücken. Ein Deck nur über einer Senke ab {@code brueckeSenke} m unter der Linie [G]; der Rand der Rampe ist
+     * die erste Stelle bis {@code brueckeRampe} m vom Ende der Brücke, die höchstens {@code brueckeRand} m unter der
+     * höchsten liegt [G]; das Deck ist {@code brueckeZugabe} m breiter als der Weg (Bankette; ein Gespann fährt 1,2 m rechts
+     * der Mitte) und {@code brueckeDicke} m dick (Holz 0,3 m) [G].
+     */
+    public double brueckeSenke = 0.3, brueckeRampe = 15, brueckeRand = 0.15, brueckeZugabe = 1.5, brueckeDicke = 0.5;
 
     // Ergebnis
     public Gestalt gestalt;
     public Bauten koerper;
     public final StringBuilder bericht = new StringBuilder();
     public int fethinge, graeben, priele, wege, lahnungen, buhnen, anleger, pfaehle;
+    /** Seit K5: die Decks der Brücken (nie null nach {@link #bauen}); Zahl der Brücken in OSM im Gebiet. */
+    public Bruecken bruecken = new Bruecken(List.of());
+    public int brueckenOsm;
     /** Prüfsteine 7, 11, 14 (Werkbuch Datei 69). */
     public double lageGraben = Double.NaN, anteilFething = Double.NaN, fussPfahl = Double.NaN;
     public int fethingeUnter90;
@@ -138,12 +153,151 @@ public final class Gestaltkarte {
         gestalt = new Gestalt(zelle, n, kacheln.stream().map(k -> new Gestalt.Kachel(k.ost, k.nord, k.d)).toList());
         // ---- Prüfsteine 7 und 11
         pruefen(grabenLinien, teiche);
-        // ---- 4 Körper
+        // ---- 4 Körper (seit K5 mit den Decks der Brücken)
+        bruecken = bruecken(osm, ab, gebiet);
         koerper(osm, ab, gebiet, e0, n0);
         bericht.append(String.format(Locale.ROOT, "%d Kacheln zu %.0f m (%.1f MB), %d Fethinge, %d Gräben, %d Priele, %d Wege; Körper: %d Lahnungen (%d Pfähle), %d Steinbuhnen, "
-                        + "%d Anleger und Stege, %d Dreiecke; Prüfstein 7: Mittellinie der Gräben im Wasser %.1f %%; Prüfstein 11: Fethinge zu %.1f %% Wasser (unter 90 %%: %d); "
+                        + "%d Anleger und Stege, %d Brücken mit Deck (von %d in OSM), %d Dreiecke; Prüfstein 7: Mittellinie der Gräben im Wasser %.1f %%; Prüfstein 11: Fethinge zu %.1f %% Wasser (unter 90 %%: %d); "
                         + "Prüfstein 14: Fuß der Pfähle %.2f m unter dem Gelände", kacheln.size(), s, kacheln.size() * 2.0 * n * n / 1e6, fethinge, graeben, priele, wege, lahnungen, pfaehle,
-                buhnen, anleger, koerper.dreiecke(), 100 * lageGraben, 100 * anteilFething, fethingeUnter90, fussPfahl));
+                buhnen, anleger, bruecken.decks.size(), brueckenOsm, koerper.dreiecke(), 100 * lageGraben, 100 * anteilFething, fethingeUnter90, fussPfahl));
+    }
+
+    // ------------------------------------------------------------------ seit K5: Brücken
+
+    /**
+     * Die Decks der Brücken im Gebiet: je Weg mit {@code highway} und {@code bridge} (nicht {@code no}) die Linie vom Rand
+     * der einen Rampe über die Knoten bis zum Rand der anderen, die Höhe gerade dazwischen; nur wo das Gelände unter der
+     * Linie mindestens {@link #brueckeSenke} m tiefer liegt. Name {@code way/<id>}, mit {@code _holz} bei Holz.
+     */
+    Bruecken bruecken(Osm osm, Gelaende.Abfrage ab, double[] gebiet) {
+        List<Bruecken.Deck> l = new ArrayList<>();
+        brueckenOsm = 0;
+        for (Osm.Weg w : osm.wege) {
+            Map<String, String> t = w.tags();
+            String h = t.get("highway"), br = t.get("bridge");
+            if (h == null || br == null || "no".equals(br) || w.ost().length < 2) continue;
+            if (!imGebiet(new double[][] {w.ost(), w.nord()}, gebiet)) continue;
+            brueckenOsm++;
+            int n = w.ost().length;
+            // der Grund unter der Brücke (Graben, Fething): die tiefste Stelle längs ihrer Knoten
+            double grund = Double.POSITIVE_INFINITY;
+            for (int i = 0; i + 1 < n; i++) {
+                double dl = Math.hypot(w.ost()[i + 1] - w.ost()[i], w.nord()[i + 1] - w.nord()[i]);
+                for (double u = 0; u <= dl; u += 0.5) {
+                    double f = dl > 0 ? u / dl : 0, g = gel1(ab, w.ost()[i] + f * (w.ost()[i + 1] - w.ost()[i]), w.nord()[i] + f * (w.nord()[i + 1] - w.nord()[i]));
+                    if (!Double.isNaN(g)) grund = Math.min(grund, g);
+                }
+            }
+            if (grund == Double.POSITIVE_INFINITY) continue;
+            List<double[]> a = rampe(osm, w, w.ost()[0], w.nord()[0], w.ost()[1], w.nord()[1], grund, ab);
+            List<double[]> c = rampe(osm, w, w.ost()[n - 1], w.nord()[n - 1], w.ost()[n - 2], w.nord()[n - 2], grund, ab);
+            // Linie: Rampe A rückwärts (ohne das Ende der Brücke), die Knoten, Rampe B
+            List<double[]> p = new ArrayList<>();
+            for (int i = a.size() - 1; i >= 1; i--) p.add(a.get(i));
+            for (int i = 0; i < n; i++) p.add(new double[] {w.ost()[i], w.nord()[i], Double.NaN});
+            for (int i = 1; i < c.size(); i++) p.add(c.get(i));
+            double hA = a.get(a.size() - 1)[2], hB = c.get(c.size() - 1)[2];
+            // ohne Rand über dem Grund (ein Steg, der im Wasser endet) kein Deck
+            if (Double.isNaN(hA) || Double.isNaN(hB) || Math.min(hA, hB) < grund + brueckeSenke) continue;
+            double[] s = new double[p.size()];
+            for (int i = 1; i < p.size(); i++) s[i] = s[i - 1] + Math.hypot(p.get(i)[0] - p.get(i - 1)[0], p.get(i)[1] - p.get(i - 1)[1]);
+            double lg = s[s.length - 1];
+            if (lg < 1) continue;
+            double[] x = new double[p.size()], y = new double[p.size()], z = new double[p.size()];
+            for (int i = 0; i < p.size(); i++) { x[i] = p.get(i)[0]; y[i] = p.get(i)[1]; z[i] = hA + (hB - hA) * s[i] / lg; }
+            // Senke unter der Linie
+            double senke = 0;
+            for (int i = 0; i + 1 < x.length; i++) {
+                double dl = s[i + 1] - s[i];
+                for (double u = 0; u <= dl; u += 0.5) {
+                    double f = dl > 0 ? u / dl : 0;
+                    float g = ab.hoehe(x[i] + f * (x[i + 1] - x[i]), y[i] + f * (y[i + 1] - y[i]), 1);
+                    if (!Float.isNaN(g)) senke = Math.max(senke, z[i] + f * (z[i + 1] - z[i]) - g);
+                }
+            }
+            if (senke < brueckeSenke) continue;
+            boolean holz = "wood".equals(t.get("surface")) || "boardwalk".equals(br);
+            double bb = breite(t, wegBreite(h));
+            if (bb <= 0) bb = 1.5;
+            l.add(new Bruecken.Deck(w.name().replace("/", "") + (holz ? "_holz" : ""), bb + brueckeZugabe, holz ? 0.3 : brueckeDicke, x, y, z));
+        }
+        return new Bruecken(l);
+    }
+
+    /**
+     * Die Rampe an einem Ende (ex, ey) der Brücke w, nach außen (weg vom inneren Nachbarn ix, iy): dem anschließenden Weg
+     * entlang, sonst gerade weiter, in Schritten von 0,5 m bis {@link #brueckeRampe} m. Bis zum Rand: die erste Stelle
+     * mindestens 0,5 m über dem Grund unter der Brücke, hinter der das Gelände auf 1 m weniger als 10 cm steigt (oben auf der
+     * Böschung; eine Warft dahinter zählt nicht mehr) [G]; gibt es keine, die erste, die höchstens {@link #brueckeRand} m
+     * unter der höchsten liegt. Punkte {Ost, Nord, Höhe}; der erste ist das Ende selbst, der letzte trägt die Höhe (NaN: kein
+     * Rand).
+     */
+    List<double[]> rampe(Osm osm, Osm.Weg w, double ex, double ey, double ix, double iy, double grund, Gelaende.Abfrage ab) {
+        double ux = ex - ix, uy = ey - iy, ul = Math.hypot(ux, uy);
+        ux /= ul; uy /= ul;
+        // der anschließende Weg: ein Knoten am Ende, Richtung nach außen
+        double[][] weiter = null;
+        double besteRichtung = 0.3;                                          // höchstens rund 73° gegen die Brücke
+        for (Osm.Weg v : osm.wege) {
+            if (v == w || v.tags().get("highway") == null) continue;
+            double[] vx = v.ost(), vy = v.nord();
+            for (int i = 0; i < vx.length; i++) {
+                if (Math.abs(vx[i] - ex) > 0.05 || Math.abs(vy[i] - ey) > 0.05) continue;
+                for (int r = -1; r <= 1; r += 2) {
+                    int j = i + r;
+                    if (j < 0 || j >= vx.length) continue;
+                    double dx = vx[j] - ex, dy = vy[j] - ey, dl = Math.hypot(dx, dy);
+                    if (dl < 1e-6) continue;
+                    double c = (dx * ux + dy * uy) / dl;
+                    if (c > besteRichtung) {
+                        besteRichtung = c;
+                        List<double[]> q = new ArrayList<>();
+                        for (int k = i; k >= 0 && k < vx.length; k += r) q.add(new double[] {vx[k], vy[k]});
+                        weiter = q.toArray(new double[0][]);
+                    }
+                }
+            }
+        }
+        if (weiter == null) weiter = new double[][] {{ex, ey}, {ex + ux * brueckeRampe, ey + uy * brueckeRampe}};
+        // Proben alle 0,5 m längs des Wegs (hinter seinem Ende gerade weiter)
+        int m = (int) Math.round(2 * brueckeRampe);
+        double[][] pr = new double[m + 1][];
+        for (int k = 0; k <= m; k++) {
+            double[] q = bei(weiter, 0.5 * k, ux, uy);
+            pr[k] = new double[] {q[0], q[1], gel1(ab, q[0], q[1])};
+        }
+        double hmax = Double.NEGATIVE_INFINITY;
+        for (double[] q : pr) if (!Double.isNaN(q[2])) hmax = Math.max(hmax, q[2]);
+        List<double[]> out = new ArrayList<>();
+        out.add(new double[] {ex, ey, Double.NaN});
+        if (hmax == Double.NEGATIVE_INFINITY) return out;
+        int rand = -1;
+        for (int k = 0; k + 2 <= m && rand < 0; k++)
+            if (!Double.isNaN(pr[k][2]) && !Double.isNaN(pr[k + 2][2]) && pr[k][2] >= grund + 0.5 && pr[k + 2][2] - pr[k][2] < 0.10) rand = k;
+        for (int k = 0; k <= m && rand < 0; k++) if (!Double.isNaN(pr[k][2]) && pr[k][2] >= hmax - brueckeRand) rand = k;
+        if (rand == 0) { out.get(0)[2] = pr[0][2]; return out; }
+        for (int k = 1; k < rand; k++) if (k % 2 == 0) out.add(new double[] {pr[k][0], pr[k][1], Double.NaN});   // alle 1 m ein Punkt der Linie
+        out.add(pr[rand]);
+        return out;
+    }
+
+    /** Der Punkt im Abstand d längs der Linie p (hinter ihrem Ende gerade weiter, sonst in Richtung u). */
+    static double[] bei(double[][] p, double d, double ux, double uy) {
+        double rest = d;
+        for (int i = 0; i + 1 < p.length; i++) {
+            double dx = p[i + 1][0] - p[i][0], dy = p[i + 1][1] - p[i][1], l = Math.hypot(dx, dy);
+            if (l < 1e-9) continue;
+            if (rest <= l) return new double[] {p[i][0] + dx * rest / l, p[i][1] + dy * rest / l};
+            rest -= l;
+            if (i + 2 == p.length) { ux = dx / l; uy = dy / l; }
+        }
+        double[] e = p[p.length - 1];
+        return new double[] {e[0] + ux * rest, e[1] + uy * rest};
+    }
+
+    private static double gel1(Gelaende.Abfrage ab, double x, double y) {
+        float h = ab.hoehe(x, y, 1);
+        return Float.isNaN(h) ? Double.NaN : h;
     }
 
     // ------------------------------------------------------------------ Raster
@@ -457,6 +611,22 @@ public final class Gestaltkarte {
             b.fertig();
             anleger++;
         }
+        // seit K5: die Decks der Brücken als Strang (Oberkante auf dem Deck)
+        for (Bruecken.Deck d : bruecken.decks) {
+            boolean holz = d.name().endsWith("_holz");
+            int art = holz ? Bauten.HOLZ : Bauten.BETON;
+            Bauten.Gebaeude g = neu(b, "Brücke " + d.name(), art);
+            int k = d.ost().length;
+            double[] xs = new double[k], zs = new double[k], ys = new double[k];
+            double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
+            for (int i = 0; i < k; i++) {
+                xs[i] = d.ost()[i] - e0; zs[i] = n0 - d.nord()[i]; ys[i] = d.hoehe()[i] - d.dicke();
+                lo = Math.min(lo, ys[i]); hi = Math.max(hi, d.hoehe()[i]);
+            }
+            g.boden = (float) lo; g.traufe = g.first = (float) hi;
+            b.strang(art, xs, zs, ys, d.breite(), d.breite(), d.dicke());
+            b.fertig();
+        }
         // Pfähle der Lahnungen zuletzt, je Lahnung eine Gruppe „Pfähle …“
         for (Object[] o : pfahlGruppen) {
             @SuppressWarnings("unchecked") List<double[]> pf = (List<double[]>) o[1];
@@ -523,6 +693,8 @@ public final class Gestaltkarte {
     /** Schreibt {@code gestalt/} und {@code bau/koerper.bin}. */
     public void schreibe(File gestaltOrdner, File bauOrdner, String kopf) throws IOException {
         gestalt.schreibe(gestaltOrdner, kopf + "; " + bericht);
+        bruecken.schreibe(gestaltOrdner, "Decks der Brücken (seit K5, Werkbuch HalligHooge 184): " + bruecken.decks.size() + " von " + brueckenOsm
+                + " Brücken in OSM liegen über einer Senke ab " + brueckeSenke + " m; Linie vom Rand der Rampe zum Rand der Rampe, Höhe gerade dazwischen\n" + kopf);
         java.nio.file.Files.createDirectories(bauOrdner.toPath());
         try (var out = new java.io.BufferedOutputStream(java.nio.file.Files.newOutputStream(new File(bauOrdner, "koerper.bin").toPath()))) {
             koerper.schreibe(out);

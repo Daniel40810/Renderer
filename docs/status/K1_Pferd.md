@@ -1,6 +1,6 @@
 # K1 – das Pferd (physics.gespann 0.1)
 
-Attest für `com.dan.physics.gespann`, Version 0.1. Stand 28.11.2026 10:56, OpenJDK 64-Bit Server VM 21.0.11, 16 Kerne.
+Attest für `com.dan.physics.gespann`, Version 0.1. Stand 28.11.2026 20:59, OpenJDK 64-Bit Server VM 21.0.11, 16 Kerne.
 
 54 Prüfsteine, 0 Verstöße. Die Grenzwerte standen vor der Messung fest; [G] heißt gesetzt.
 
@@ -46,7 +46,7 @@ Attest für `com.dan.physics.gespann`, Version 0.1. Stand 28.11.2026 10:56, Open
 | 6 Kurve und Rampe | 1,4 m/s die Rampe hinauf (1 : 8): Huf im Schwung unter dem Boden | 0,000244 m | ≤ 0,00500 m | ok |
 | 7 Gangwechsel | Wechsel bei Fr = 0,5 | v = 2,46 m/s: darunter SCHRITT, darüber TRAB | Schritt / Trab | ok |
 | 8 Gleicher Startwert, gleicher Lauf | Kreis 20 s, alle Abbildungen der Knochen | 540 von 540 Werten bitgleich | bitgleich | ok |
-| 9 Auskunft | Netz des Pferds | 10048 Dreiecke: Körper 7488, Mähne, Schopf und Schweif 798, Geschirr 1762 |  | – |
+| 9 Auskunft | Netz des Pferds | 12082 Dreiecke: Körper 7488, Mähne, Schopf und Schweif 2832, Geschirr 1762 |  | – |
 | 9 Auskunft | Kosten je Pferd und Bild | 84 µs (Gang, Beine, Abbildungen) |  | – |
 | 9 Auskunft | Senkung des Rumpfs im Schritt 1,6 m/s | höchstens 2,7 cm |  | – |
 | 9 Auskunft | Schritt 1,6 m/s | λ 1,78 m, Takt 0,90 Hz, β 0,59 |  | – |
