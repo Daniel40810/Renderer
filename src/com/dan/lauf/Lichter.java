@@ -14,6 +14,7 @@ import java.util.List;
  * grün an Steuerbord und rot an Backbord, je 112,5° von voraus bis 22,5° achterlicher als querab; Hecklicht weiß, 135°
  * nach achtern.</li>
  * <li><b>Vor Anker</b> (Regel 30): ein weißes Rundumlicht.</li>
+ * <li><b>Beim Schleppen</b> (seit T1, Regel 26 b): grünes über weißem Rundumlicht, dazu Seiten- und Hecklicht (in Fahrt).</li>
  * <li><b>Am Anleger fest:</b> Decksbeleuchtung, zwei warmweiße Lampen [G].</li>
  * <li><b>Tonnen</b> mit Kennung: das Feuer auf der Laterne, im Takt der Kennung, jede Tonne mit eigenem Versatz [G].</li>
  * </ul>
@@ -23,7 +24,7 @@ import java.util.List;
  */
 final class Lichter {
     /** Wann ein Licht brennt. */
-    static final int FAHRT = 1, ANKER = 2, FEST = 4, IMMER = 8;
+    static final int FAHRT = 1, ANKER = 2, FEST = 4, IMMER = 8, FISCHEN = 16;
     public static final double CD_2SM = 4.3, CD_3SM = 12, CD_5SM = 52, CD_DECK = 200;
     static final double[] WARM = {1, 0.78, 0.52};
 
@@ -64,6 +65,15 @@ final class Lichter {
                 l.add(new Licht(0, -(hb + 0.05), d + 2.4, CD_2SM, g, -56.25, 56.25, null, 0, FAHRT));
                 l.add(new Licht(0, hb + 0.05, d + 2.4, CD_2SM, r, 56.25, 56.25, null, 0, FAHRT));
                 l.add(new Licht(-L2 - 0.1, 0, d + 1.2, CD_2SM, w, 180, 67.5, null, 0, FAHRT));
+            }
+            case "baumkurrenkutter" -> {
+                // seit T1: Mast bei x 3,9 bis 17 m über der Unterkante (Netz tools/trawler); Seitenlichter am Ruderhaus [G]
+                l.add(new Licht(3.9, 0, 16.6, CD_2SM, w, 0, 180, null, 0, ANKER));
+                l.add(new Licht(3.9, 0, 16.6, CD_2SM, g, 0, 180, null, 0, FISCHEN));
+                l.add(new Licht(3.9, 0, 14.6, CD_2SM, w, 0, 180, null, 0, FISCHEN));
+                l.add(new Licht(2.0, -(hb + 0.05), d + 2.6, CD_2SM, g, -56.25, 56.25, null, 0, FISCHEN));
+                l.add(new Licht(2.0, hb + 0.05, d + 2.6, CD_2SM, r, 56.25, 56.25, null, 0, FISCHEN));
+                l.add(new Licht(-L2 - 0.3, 0, d + 1.2, CD_2SM, w, 180, 67.5, null, 0, FISCHEN));
             }
             case "leuchttonne" -> {
                 if (a.kennung != null) {

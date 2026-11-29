@@ -780,7 +780,7 @@ public final class Buehne implements AutoCloseable {
             }
             Flotte fl = flotte;                                                   // seit S7b-3: die Schwimmer, wie sie stehen
             com.dan.render.schwimmer.Schwimmerbild sbi = schwimmerbild;
-            if (fl != null && sbi != null) sbi.lagen(fl.lagen());
+            if (fl != null && sbi != null) { sbi.teile(fl.teile()); sbi.lagen(fl.lagen()); }   // seit T1 die Teile
             com.dan.render.schwimmer.Lichterbild lbi = lichterbild;            // seit S7e1
             if (fl != null && lbi != null) lbi.lichter(fl.lichter(t, fl.lagen()));
             com.dan.render.schwimmer.Gischtbild gbi = gischtbild;              // seit S8a
@@ -1258,7 +1258,9 @@ public final class Buehne implements AutoCloseable {
             return Float.isNaN(h) ? Double.NaN : h;
         });
         float[][] nz = f.netze();
-        com.dan.render.schwimmer.Schwimmerbild b = new com.dan.render.schwimmer.Schwimmerbild(g, konto, nz[0], nz[1], f.schwimmer.size());
+        com.dan.physics.auftrieb.Schiffbau.Netz at = f.atlas();               // seit T1 (Werkbuch HalligHooge 189): Texturen
+        com.dan.render.schwimmer.Schwimmerbild b = at == null ? new com.dan.render.schwimmer.Schwimmerbild(g, konto, nz[0], nz[1], f.schwimmer.size())
+                : new com.dan.render.schwimmer.Schwimmerbild(g, konto, nz[0], nz[1], f.schwimmer.size(), at.atlas, at.atlasBreite, at.atlasHoehe);
         b.kruemmung = gelaendebild.hoehe.curvatureRadius;
         f.startMs = uhr != null ? uhr.start.toEpochMilli() : Double.NaN;     // seit S7d: der Fahrplan
         hwStand = -1;
@@ -1584,6 +1586,7 @@ public final class Buehne implements AutoCloseable {
 
             @Override public double[] auge() { return bi != null && !Double.isNaN(bi.augeOst) ? new double[] {bi.augeOst, bi.augeNord} : null; }   // seit S8b
         });
+        b.teile(f.teile());                                                    // seit T1: Bäume und Netz nur beim Fischen
         b.lagen(lg);
         com.dan.render.schwimmer.Lichterbild lb = lichterbild;                 // seit S7e1: die Lichter zu denselben Lagen
         if (lb != null) lb.lichter(f.lichter(ts, lg));

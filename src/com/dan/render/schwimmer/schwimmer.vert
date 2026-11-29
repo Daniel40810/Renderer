@@ -13,4 +13,5 @@ void main() {
     vUv = sch[3 * i + 2].xyz;
     vMat = int(sch[3 * i].w + 0.5);
     gl_Position = vp * vec4(vRel, 1.0);
+    if (schwimmerVerborgen(i)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);    // seit T1: außerhalb, das Dreieck fällt weg
 }
