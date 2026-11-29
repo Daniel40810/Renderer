@@ -7,4 +7,7 @@ layout(push_constant) uniform Push { int k; };
 void main() {
     vec3 n;
     gl_Position = bauM[k] * vec4(rel(gl_VertexIndex, n), 1.0);
+    // seit T1: verborgene Teile und Netze (Durchsicht) werfen keinen Schatten
+    int i = gl_VertexIndex;
+    if (schwimmerVerborgen(i) || int(mat[int(sch[3 * i].w + 0.5)].a.w + 0.5) == 7) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }

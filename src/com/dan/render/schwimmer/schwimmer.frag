@@ -10,6 +10,7 @@ layout(set = 0, binding = 5, std430) readonly buffer Werte { Himmelswerte hw; };
 layout(set = 0, binding = 6) uniform sampler2D durch;
 layout(set = 0, binding = 7, std430) readonly buffer Licht { vec4 sh[9]; };
 layout(set = 0, binding = 8) uniform sampler2D ansichtT;
+layout(set = 0, binding = 10) uniform sampler2D atlasT;    // seit T1
 #define BAU_SCHATTEN_BILD 9
 #define BAU_SCHATTEN_WERTE 4
 #include "/com/dan/core/gpu/bauschatten.glsl"
@@ -40,6 +41,27 @@ float hash(vec2 p) {
     return fract((q.x + q.y) * q.z);
 }
 
+// Seit T1: eine Mip-Stufe l des Atlas (Stufe 0 bei o0 mit der Größe S in Bildpunkten), bilinear, ohne über den Rand zu lesen.
+vec4 atlasStufe(vec2 f, vec2 o0, float S, float l) {
+    float s = S * exp2(-l);
+    vec2 o = l < 0.5 ? o0 : vec2(o0.x + S * (1.0 - exp2(1.0 - l)), o0.y + S);
+    vec2 p = o + clamp(f * s, vec2(0.5), vec2(max(s - 0.5, 0.5)));
+    return texture(atlasT, p / augeHi.xy);
+}
+
+// Seit T1: Farbe aus dem Atlas an uv (Textur des Modells, v nach oben), die Stufe aus der Größe des Bildpunkts, zwischen zwei
+// Stufen gemischt (wie Trilinear).
+vec4 atlasFarbe(vec2 uv, Material m) {
+    vec2 A = augeHi.xy;
+    float S = m.a.b * A.x;
+    vec2 o0 = m.a.rg * A;
+    vec2 dx = dFdx(uv) * S, dy = dFdy(uv) * S;
+    float lod = clamp(0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8)), 0.0, log2(S));
+    vec2 f = vec2(fract(uv.x), 1.0 - fract(uv.y));
+    float l0 = floor(lod);
+    return mix(atlasStufe(f, o0, S, l0), atlasStufe(f, o0, S, min(l0 + 1.0, log2(S))), lod - l0);
+}
+
 // Glätte eines Musters: 1, solange ein Bildpunkt (fuss, m) die Größe g auflöst, darunter 0.
 float aufgeloest(float g, float fuss) { return clamp(g / (2.0 * max(fuss, 1e-5)) - 1.0, 0.0, 1.0); }
 
@@ -52,7 +74,15 @@ void main() {
     int art = int(m.a.w + 0.5);
     vec3 a = m.a.rgb;
     float glanz = m.b.x, glas = 0.0;
-    if (art == 3) {
+    if (art == 6 || art == 7) {
+        // seit T1: Textur aus dem Atlas; Durchsicht verwirft, wo Alpha klein ist (in der Ferne milder, das Netz soll nicht ganz verschwinden)
+        vec4 t = atlasFarbe(vUv.xy, m);
+        if (art == 7) {
+            float lodN = clamp(log2(max(fuss, 1e-4) / 0.02), 0.0, 4.0);
+            if (t.a < mix(0.5, 0.2, lodN / 4.0)) discard;
+        }
+        a = t.rgb;
+    } else if (art == 3) {
         // Fensterband: Scheiben mit Rahmen in der Wand (u längs, v die Höhe im Band) [G]
         float b = max(m.b.y, 0.2), ab = max(m.b.z, b + 0.1), u = vUv.x, hv = vUv.y;
         float fx = mod(u, ab), rahmen = 0.06;

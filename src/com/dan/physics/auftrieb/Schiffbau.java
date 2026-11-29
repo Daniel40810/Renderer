@@ -21,6 +21,12 @@ public final class Schiffbau {
     public static final String VERSION = "0.1";
     public static final int FLOATS = 12, MAT = 8;
     public static final int MATT = 0, LACK = 1, GLAS = 2, FENSTER = 3, METALL = 4, HOLZ = 5;
+    /**
+     * Seit T1 (Werkbuch HalligHooge 189): Albedo aus dem Atlas des Netzes ({@link Netz#atlas}); R und G sind dann der Ursprung
+     * der Stufe 0 im Atlas, B ihre Größe (Anteile der Breite und Höhe), u und v die Koordinaten der Textur. DURCHSICHT wie
+     * TEXTUR, dazu verworfen, wo Alpha klein ist (Netze). Wert 7 des Materials ist der Teil: 1 nur beim Fischen.
+     */
+    public static final int TEXTUR = 6, DURCHSICHT = 7;
 
     /** Ein Netz mit seinen Materialien (Nummern im Netz zählen ab 0 in {@link #material}). */
     public static final class Netz {
@@ -28,10 +34,22 @@ public final class Schiffbau {
         public final float[] scheitel;
         public final float[] material;
 
-        public Netz(String name, float[] scheitel, float[] material) {
+        /**
+         * Seit T1: der Atlas der Texturen (RGBA, sRGB, zeilenweise von oben; null: keiner) und seine Größe; Mip-Stufen gepackt:
+         * Stufe 0 bei (x0, y0) mit der Größe s, Stufe l ≥ 1 bei (x0 + s (1 − 2^(1−l)), y0 + s) mit s / 2^l.
+         */
+        public final byte[] atlas;
+        public final int atlasBreite, atlasHoehe;
+
+        public Netz(String name, float[] scheitel, float[] material) { this(name, scheitel, material, null, 0, 0); }
+
+        public Netz(String name, float[] scheitel, float[] material, byte[] atlas, int atlasBreite, int atlasHoehe) {
             this.name = name;
             this.scheitel = scheitel;
             this.material = material;
+            this.atlas = atlas;
+            this.atlasBreite = atlasBreite;
+            this.atlasHoehe = atlasHoehe;
         }
 
         public int scheitelZahl() { return scheitel.length / FLOATS; }
@@ -504,5 +522,41 @@ public final class Schiffbau {
     static double[] norm(double[] a) {
         double l = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
         return l < 1e-12 ? new double[] {1, 0, 0} : new double[] {a[0] / l, a[1] / l, a[2] / l};
+    }
+
+    // ------------------------------------------------------------------ seit T1: Netz aus einer Datei
+
+    /**
+     * Seit T1 (Werkbuch HalligHooge 189): ein Netz aus {@code tools/trawler/trawler_netz.py} – Kennung „TRAWLER1“, dann
+     * Materialien, Scheitel, Breite und Höhe des Atlas, Maßstab (Little Endian); der Atlas daneben als
+     * {@code <name>_atlas.png}. Nur {@code java.*} und {@code javax.imageio}.
+     */
+    public static Netz lies(java.io.File datei, String name) throws java.io.IOException {
+        byte[] b = java.nio.file.Files.readAllBytes(datei.toPath());
+        java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        byte[] kennung = new byte[8];
+        bb.get(kennung);
+        if (!new String(kennung, java.nio.charset.StandardCharsets.US_ASCII).equals("TRAWLER1")) throw new java.io.IOException(datei + ": keine Netzdatei (TRAWLER1)");
+        int nm = bb.getInt(), ns = bb.getInt(), w = bb.getInt(), h = bb.getInt();
+        bb.getFloat();
+        float[] mat = new float[MAT * nm], sch = new float[FLOATS * ns];
+        bb.asFloatBuffer().get(mat);
+        bb.position(bb.position() + 4 * mat.length);
+        bb.asFloatBuffer().get(sch);
+        String stamm = datei.getName().replaceFirst("\\.netz$", "");
+        java.io.File png = new java.io.File(datei.getParentFile(), stamm + "_atlas.png");
+        java.awt.image.BufferedImage im = javax.imageio.ImageIO.read(png);
+        if (im == null) throw new java.io.IOException(png + ": nicht lesbar");
+        if (im.getWidth() != w || im.getHeight() != h) throw new java.io.IOException(png + ": " + im.getWidth() + " × " + im.getHeight() + " statt " + w + " × " + h);
+        byte[] rgba = new byte[4 * w * h];
+        int[] zeile = new int[w];
+        for (int y = 0; y < h; y++) {
+            im.getRGB(0, y, w, 1, zeile, 0, w);
+            for (int x = 0; x < w; x++) {
+                int c = zeile[x], o = 4 * (y * w + x);
+                rgba[o] = (byte) (c >> 16); rgba[o + 1] = (byte) (c >> 8); rgba[o + 2] = (byte) c; rgba[o + 3] = (byte) (c >>> 24);
+            }
+        }
+        return new Netz(name, sch, mat, rgba, w, h);
     }
 }

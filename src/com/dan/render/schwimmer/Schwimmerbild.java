@@ -34,6 +34,11 @@ import static org.lwjgl.vulkan.VK13.*;
  * nach den Häusern), und empfangen ihn; ohne Häuser kein Schatten.</li>
  * </ul>
  * In der Folge des Rahmens vor dem Gelände und dem Wasser: Das Wasser verdeckt den Rumpf unter der Fläche über die Tiefe.
+ * <p>
+ * Seit T1 (Werkbuch HalligHooge 189): ein <b>Atlas</b> der Texturen (Bindung 10, sRGB) für Materialien der Art Textur und
+ * Durchsicht ({@code Schiffbau.TEXTUR}, {@code DURCHSICHT}) mit gepackten Mip-Stufen, die das Bild selbst wählt und mischt;
+ * je Körper ein <b>Zustand</b> ({@link #teile}): Teile eines Materials mit Teil 1 (Bäume und Netze) erscheinen nur, wenn er
+ * 1 ist (fischend).
  */
 public final class Schwimmerbild implements Bildteil {
     public static final String VERSION = "0.1";
@@ -54,6 +59,11 @@ public final class Schwimmerbild implements Bildteil {
     private final Abtaster punkt;
     private final ByteBuffer kopfB, lagenB;
     private volatile double[] lagen;
+    /** Seit T1: Zustand je Körper (1: auch die Teile, die nur beim Fischen da sind); null: alle 0. */
+    private volatile float[] teile;
+    private final Bild texturen;
+    private final Abtaster linear;
+    private final int atlasB, atlasH;
     /** Zuletzt gezeichnete Körper (für Prüfungen). */
     public volatile int gezeichnet;
 
@@ -62,8 +72,19 @@ public final class Schwimmerbild implements Bildteil {
      * @param material  Materialien (je 8 float)
      * @param koerper   Zahl der Körper
      */
-    public Schwimmerbild(Geraet g, Konto konto, float[] netz, float[] material, int koerper) {
+    public Schwimmerbild(Geraet g, Konto konto, float[] netz, float[] material, int koerper) { this(g, konto, netz, material, koerper, null, 0, 0); }
+
+    /**
+     * Seit T1: mit dem Atlas der Texturen (RGBA, sRGB, zeilenweise von oben; null: keiner) und seiner Größe in Bildpunkten.
+     */
+    public Schwimmerbild(Geraet g, Konto konto, float[] netz, float[] material, int koerper, byte[] atlasRgba, int atlasBreite, int atlasHoehe) {
         this.g = g;
+        boolean mitAtlas = atlasRgba != null && atlasBreite > 0 && atlasHoehe > 0;
+        atlasB = mitAtlas ? atlasBreite : 1;
+        atlasH = mitAtlas ? atlasHoehe : 1;
+        texturen = new Bild(g, konto, "Schwimmer, Atlas", atlasB, atlasH, Bild.RGBA8S);
+        texturen.schreibe(ByteBuffer.allocateDirect(4 * atlasB * atlasH).put(mitAtlas ? atlasRgba : new byte[] {(byte) 128, (byte) 128, (byte) 128, (byte) 255}).flip());
+        linear = new Abtaster(g, true, false);
         this.koerper = koerper;
         this.scheitel = netz.length / 12;
         pScheitel = Puffer.speicher(g, konto, "Schwimmer, Scheitel", 4L * Math.max(12, netz.length));
@@ -83,7 +104,7 @@ public final class Schwimmerbild implements Bildteil {
         Kernel.Bindung P = Kernel.Bindung.PUFFER, X = Kernel.Bindung.TEXTUR;
         Zeichner.Art art = new Zeichner.Art();
         art.farben = new int[] {Bild.RGBA16F};
-        zBild = Zeichner.lade(g, pf + "schwimmer.vert", pf + "schwimmer.frag", 0, null, art, P, P, P, P, P, P, X, P, X, X);
+        zBild = Zeichner.lade(g, pf + "schwimmer.vert", pf + "schwimmer.frag", 0, null, art, P, P, P, P, P, P, X, P, X, X, X);
         Zeichner.Art st = new Zeichner.Art();
         st.farben = new int[0];
         st.vergleich = VK_COMPARE_OP_LESS_OR_EQUAL;
@@ -97,11 +118,15 @@ public final class Schwimmerbild implements Bildteil {
     /** Lagen der Körper (je 16 double, Spalten, Körper → Welt; NaN: fehlt); null: keiner. */
     public void lagen(double[] l) { lagen = l; }
 
+    /** Seit T1: Zustand je Körper (1: fischend, mit Bäumen und Netzen; sonst 0); null: alle 0. */
+    public void teile(float[] t) { teile = t; }
+
     /** Die Lagen, mit denen das Bild zeichnet (für Prüfungen; null: keine). */
     public double[] lagen() { return lagen; }
 
     @Override public void zeichnen(Ablauf a, Bildziel z) {
         double[] l = lagen;
+        float[] te = teile;
         if (!an || l == null || koerper == 0) { gezeichnet = 0; return; }
         Blick b = z.blick;
         // ---- Lagen relativ zum Auge (double), in den Raum von render.bau: X = Ost, Y = oben, Z = Süd
@@ -113,7 +138,9 @@ public final class Schwimmerbild implements Bildteil {
             if (!da) { for (int i = 0; i < 16; i++) lagenB.putFloat(0); continue; }
             n++;
             // Spalten der Welt-Matrix: c0 (vorn), c1 (Backbord), c2 (oben), t; Welt (E, N, U) → Raum (E, U, −N)
-            for (int c = 0; c < 3; c++) lagenB.putFloat((float) l[o + 4 * c]).putFloat((float) l[o + 4 * c + 2]).putFloat((float) -l[o + 4 * c + 1]).putFloat(0);
+            // seit T1: in w der ersten Spalte der Zustand des Körpers (die Shader lesen nur xyz der Spalten)
+            for (int c = 0; c < 3; c++) lagenB.putFloat((float) l[o + 4 * c]).putFloat((float) l[o + 4 * c + 2]).putFloat((float) -l[o + 4 * c + 1])
+                    .putFloat(c == 0 && te != null && k < te.length ? te[k] : 0);
             lagenB.putFloat((float) (l[o + 12] - b.ost)).putFloat((float) (l[o + 14] - b.hoehe)).putFloat((float) (b.nord - l[o + 13])).putFloat(1);
         }
         lagenB.flip();
@@ -123,7 +150,7 @@ public final class Schwimmerbild implements Bildteil {
         kopfB.clear();
         for (float f : b.ansichtProjektion()) kopfB.putFloat(f);
         double R = kruemmung;
-        kopfB.putFloat(0).putFloat(0).putFloat(0).putFloat(R > 0 ? (float) (1 / (2 * R)) : 0);
+        kopfB.putFloat(atlasB).putFloat(atlasH).putFloat(0).putFloat(R > 0 ? (float) (1 / (2 * R)) : 0);   // seit T1: Größe des Atlas
         kopfB.putFloat(0).putFloat(0).putFloat(0).putFloat((float) b.hoehe);
         kopfB.flip();
         a.durchgang("Schwimmer, Kopf", new Ablauf.Zugriff[] {
@@ -165,9 +192,9 @@ public final class Schwimmerbild implements Bildteil {
         // ---- Körper
         Bild bauB = atlas != null && bauW != null ? atlas : leer;
         Puffer bw = atlas != null && bauW != null ? bauW : ohneBau;
-        long satz = zBild.satz(pScheitel, pMaterial, kopf, pLagen, bw, hw, punkt.an(durch), licht, punkt.an(ansicht), punkt.an(bauB));
+        long satz = zBild.satz(pScheitel, pMaterial, kopf, pLagen, bw, hw, punkt.an(durch), licht, punkt.an(ansicht), punkt.an(bauB), linear.an(texturen));   // seit T1: der Atlas der Texturen (nicht die Schattenkarte „atlas“ oben)
         a.zeichne("Schwimmer", new Bild[] {z.hdr}, null, z.tiefe, null,
-                Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, pScheitel, pMaterial, kopf, pLagen, bw, hw, licht), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, bauB)),
+                Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, pScheitel, pMaterial, kopf, pLagen, bw, hw, licht), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, bauB, texturen)),
                 c -> zBild.zeichne(c, satz, null, sz, 1, 0));
     }
 
@@ -176,6 +203,8 @@ public final class Schwimmerbild implements Bildteil {
         zSchatten.close();
         kLicht.close();
         punkt.close();
+        linear.close();
+        texturen.close();
         pScheitel.close();
         pMaterial.close();
         kopf.close();

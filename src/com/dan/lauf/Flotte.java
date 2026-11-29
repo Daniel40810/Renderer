@@ -134,6 +134,8 @@ public final class Flotte implements AutoCloseable {
         double grundX = Double.NaN, grundY, grundKurs;
         /** Seit S7d: der Lotse (null: keiner), ob die Leinen fest sind, die Quelle des Kielwassers (null: kein Schiff). */
         final Lotse lotse;
+        /** Seit T1 (Werkbuch HalligHooge 189): der Schiffer eines Fischkutters (null: keiner). */
+        final Fischer fischer;
         boolean fest;
         public final com.dan.core.szene.Kielwasser.Quelle kiel;
         /** Seit S7c: Bugschlag nach Ochi (null: kein Schiff); im Faden der Flotte geprüft. */
@@ -166,10 +168,12 @@ public final class Flotte implements AutoCloseable {
             angabe = a;
             koerper = k;
             wasser = new Bandwasser(nr);
-            Schiffbau.Netz n0 = Schiffbau.fuer(k, a.farbe);
+            Schiffbau.Netz nd = a.modell != null ? modell(a.modell) : null;     // seit T1: aus einer Datei (fehlt sie: aus Schiffbau)
+            Schiffbau.Netz n0 = nd != null ? nd : Schiffbau.fuer(k, a.farbe);
             // seit S8d: der Kopf des Schwimmers trägt den Schwimmerblick und wird nicht gezeichnet (das Auge sitzt in ihm)
             netz = "kopf".equals(a.art) ? new Schiffbau.Netz(n0.name, new float[0], n0.material) : n0;
             lotse = a.route != null && a.fahrplan != null ? new Lotse(a.route, a.fahrplan, a.nachTide) : null;
+            fischer = a.fischerei != null ? new Fischer(a.fischerei, a.fischBeginn, a.fischEnde, a.fischFahrt) : null;   // seit T1
             if (lotse != null) {                                                 // seit S7e2 (Seegang Werkbuch 101): je Schiff
                 if (a.routeAb != null) lotse.wegAb(a.routeAb);
                 lotse.zone = a.zone;
@@ -193,8 +197,11 @@ public final class Flotte implements AutoCloseable {
             } else { kiel = null; bug = null; }
         }
 
-        /** Der Lotse dieses Schwimmers (null: keiner), für Prüfungen. */
-        public String phase() { return lotse == null ? null : lotsePhase; }
+        /** Der Lotse dieses Schwimmers (null: keiner), für Prüfungen; seit T1 beim Fischer FISCHT oder ANKER. */
+        public String phase() { return fischer != null ? (fischer.fischt ? "FISCHT" : "ANKER") : lotse == null ? null : lotsePhase; }
+
+        /** Seit T1: fischt er (Bäume und Netz draußen)? */
+        public boolean fischt() { return fischer != null && fischer.fischt; }
 
         /**
          * Seit K3 (Werkbuch HalligHooge 181): die Umläufe nach Fahrplan {Ankunft, Abfahrt} (ms, UTC) mit der Ankunft zwischen
@@ -351,6 +358,7 @@ public final class Flotte implements AutoCloseable {
             case "faehre", "haukeHaien" -> new double[] {KARTE_SCHIFF, KARTE_SCHIFF_QUER};   // seit S7d6 4 × 2 m
             case "adlerExpress" -> new double[] {KARTE_ADLER, KARTE_ADLER_QUER};               // seit S7e2 6 × 4 m (R20)
             case "krabbenkutter" -> new double[] {KARTE_KUTTER, KARTE_KUTTER};                  // seit S7d6 wieder je Säule
+            case "baumkurrenkutter" -> new double[] {KARTE_SCHIFF_QUER, KARTE_SCHIFF_QUER};     // seit T1 [G]
             default -> new double[] {KARTE_KLEIN, KARTE_KLEIN};
         };
     }
@@ -362,6 +370,7 @@ public final class Flotte implements AutoCloseable {
             case "adlerExpress" -> Vorgaben.adlerExpress();
             case "haukeHaien" -> Vorgaben.haukeHaien();
             case "krabbenkutter" -> Vorgaben.krabbenkutter();
+            case "baumkurrenkutter" -> Vorgaben.baumkurrenkutter();             // seit T1 (Werkbuch HalligHooge 189)
             case "spierentonne" -> Vorgaben.spierentonne(SPIERE_D);
             case "spitztonne" -> Vorgaben.spitztonne(TONNE_D);
             case "leuchttonne" -> Vorgaben.leuchttonne(TONNE_D);
@@ -371,6 +380,47 @@ public final class Flotte implements AutoCloseable {
             case "kopf" -> Vorgaben.kopf(0.05);                               // seit S8d: Träger des Schwimmerblicks
             default -> throw new IllegalArgumentException("Schwimmer: Vorgabe „" + art + "“ gibt es nicht");
         };
+    }
+
+    /** Seit T1: einmal gelesene Netze aus Dateien (der Atlas ist groß), nach dem Pfad. */
+    private static final java.util.Map<String, Schiffbau.Netz> MODELLE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Seit T1: das Netz aus einer Datei ({@link Schiffbau#lies}), einmal gelesen; null, wenn es die Datei nicht gibt. */
+    static Schiffbau.Netz modell(java.io.File f) {
+        if (!f.isFile()) {
+            System.out.println("Flotte: Modell " + f + " fehlt – das Netz kommt aus Schiffbau (tools/trawler/trawler_netz.py baut es)");
+            return null;
+        }
+        return MODELLE.computeIfAbsent(f.getAbsolutePath(), p -> {
+            try {
+                Schiffbau.Netz n = Schiffbau.lies(f, f.getName());
+                System.out.println("Flotte: Netz " + f.getName() + " – " + n.scheitel.length / Schiffbau.FLOATS / 3 + " Dreiecke, Atlas " + n.atlasBreite + " × " + n.atlasHoehe);
+                return n;
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException("Schwimmer: Modell " + f + " nicht lesbar", e);
+            }
+        });
+    }
+
+    /**
+     * Seit T1: der Atlas der Netze (das erste Netz mit einem; null: keiner). Das Bild hat einen Atlas; Netze mit einem anderen
+     * Atlas sähen falsch aus – das meldet die Flotte.
+     */
+    public Schiffbau.Netz atlas() {
+        Schiffbau.Netz a = null;
+        for (Schwimmer s : schwimmer) {
+            if (s.netz.atlas == null) continue;
+            if (a == null) a = s.netz;
+            else if (a.atlas != s.netz.atlas) System.out.println("Flotte: " + s.angabe.name + " hat einen anderen Atlas – das Bild kennt nur einen");
+        }
+        return a;
+    }
+
+    /** Seit T1: Zustand je Körper für das Bild (1: fischt, mit Bäumen und Netz). */
+    public float[] teile() {
+        float[] t = new float[schwimmer.size()];
+        for (int k = 0; k < t.length; k++) t[k] = schwimmer.get(k).fischt() ? 1 : 0;
+        return t;
     }
 
     /** Alle Netze hintereinander, mit der Nummer des Körpers und den Materialien über alle (für das Bild). */
@@ -543,6 +593,7 @@ public final class Flotte implements AutoCloseable {
     /** Seit S7e1: Zustand für die Lichter (Bits nach {@link Lichter}); 0: keine. */
     private static int zustand(Schwimmer s) {
         String ph = s.lotsePhase;
+        if (s.fischer != null) return s.fischer.fischt ? Lichter.FISCHEN : Lichter.ANKER;   // seit T1
         if (s.lotse != null) {
             if (ph == null || ph.startsWith("WEG")) return 0;
             if (ph.contains("fest") || ph.startsWith("LIEGT")) return Lichter.FEST;
@@ -605,6 +656,7 @@ public final class Flotte implements AutoCloseable {
                             if (warWeg && !s.weg) nachPlan(s, t, pg, wu, wv, false);
                             if (s.weg) { k.zeit(t); continue; }
                         }
+                        if (s.fischer != null && fischer(s, t, pg, wu, wv, false)) continue;   // seit T1: eben neu gesetzt
                         if (s.ente != null && ente(s, t, true, pg, wu, wv, dt)) { k.zeit(t); continue; }   // seit S7e2
                         if (s.treibgut) schieben(s);                                  // seit S8b (SF163 A): Antrieb aus dem Rumpf
                         k.schritt(s.wasser, dt);
@@ -628,6 +680,7 @@ public final class Flotte implements AutoCloseable {
                         umwelt(s, pg, wu, wv);
                         // seit S7d: eine Fähre in Fahrt steht im Zeitraffer, wo der Fahrplan sie hat
                         if (s.lotse != null && nachPlan(s, t, pg, wu, wv, true)) { k.zeit(t); continue; }
+                        if (s.fischer != null && fischer(s, t, pg, wu, wv, true)) { k.zeit(t); continue; }   // seit T1
                         if (s.weg) { k.zeit(t); continue; }
                         if (s.ente != null && ente(s, t, false, pg, wu, wv, dt)) { k.zeit(t); continue; }  // seit S7e2
                         k.zeit(t - dt);
@@ -860,6 +913,9 @@ public final class Flotte implements AutoCloseable {
                 s.lotse.abSeit = Double.NaN;
                 s.lotse.bremsSoll = Double.NaN;                                // seit S7d8
                 if (!nachPlan(s, t, pg, wu, wv, false)) { festmachen(s); s.fest = true; }
+            } else if (s.fischer != null) {                                    // seit T1: draußen oder vor Anker, nach der Uhr
+                s.fischer.fischt = !sollFischen(s, t, wu, wv);
+                wechsel(s, t, !s.fischer.fischt);
             } else festmachen(s);
         }
         stand(t);
@@ -940,6 +996,65 @@ public final class Flotte implements AutoCloseable {
         k.ruder = 0;
         if (ph == Lotse.Phase.FAEHRT_AB) { l.abSeit = t - Lotse.RUECK_S - 1e3; l.abStufe = 2; }   // das Rückwärts und (seit S7d8) das Drehen sind vorbei
         return true;
+    }
+
+    /** Seit T1: alle Fischer bleiben vor Anker (Prüfungen; -Dlauf.fischer=anker). */
+    public static volatile boolean nurAnker = "anker".equalsIgnoreCase(System.getProperty("lauf.fischer"));
+
+    /** Seit T1: soll der Fischer zur Zeit t der Szene fischen (Uhr und Wind)? */
+    private boolean sollFischen(Schwimmer s, double t, double wu, double wv) {
+        return !nurAnker && s.fischer.sollFischen(Double.isNaN(startMs) ? Double.NaN : startMs + 1000 * t, Math.hypot(wu, wv));
+    }
+
+    /**
+     * Seit T1 (Werkbuch HalligHooge 189, F309 A): der Fischer zur Zeit t – wechselt der Zustand, setzt er ihn neu (auf den Weg
+     * oder an den Anker); fischt er, steuert er dem Weg nach, im Zeitraffer (schnell) steht er, wo die Uhr ihn hat. Gibt
+     * true, wenn die Flotte den Körper in diesem Schritt nicht rechnen soll (eben neu gesetzt; Zeitraffer auf dem Weg).
+     */
+    private boolean fischer(Schwimmer s, double t, double[] pg, double wu, double wv, boolean schnell) {
+        Fischer f = s.fischer;
+        Koerper k = s.koerper;
+        boolean soll = sollFischen(s, t, wu, wv);
+        if (soll != f.fischt) { wechsel(s, t, soll); return true; }       // steht auf t
+        if (!f.fischt) { k.hebel = 0; k.ruder = 0; return false; }
+        if (schnell) {
+            double[] p = f.punkt(f.sPlan(startMs + 1000 * t)), o = k.lage();
+            k.setzen(p[0], p[1], o[2], p[2], 0, 0);
+            double h = Math.toRadians(p[2]);
+            k.geschwindigkeit(f.fahrt * Math.sin(h), f.fahrt * Math.cos(h), 0);
+            k.zeit(t);
+            return true;
+        }
+        f.steuere(k, t);
+        return false;
+    }
+
+    /** Seit T1: den Fischer neu setzen – fischt: auf den Weg nach der Uhr, in Fahrt; sonst an seinen Platz vor Anker. */
+    private void wechsel(Schwimmer s, double t, boolean fischt) {
+        Fischer f = s.fischer;
+        Koerper k = s.koerper;
+        Schwimmerangabe a = s.angabe;
+        f.fischt = fischt;
+        k.festmacher().removeAll(s.angelegt);
+        s.angelegt.clear();
+        s.kette = null;
+        if (fischt) {
+            double ms = Double.isNaN(startMs) ? 0 : startMs + 1000 * t;
+            double[] p = f.punkt(f.sPlan(ms));
+            k.einschwimmen(s.wasser, p[0], p[1], p[2], 0, 0, t);
+            double h = Math.toRadians(p[2]);
+            k.geschwindigkeit(f.fahrt * Math.sin(h), f.fahrt * Math.cos(h), 0);
+            f.neu(0.1);
+            k.hebel = 0.1;
+            k.ruder = 0;
+        } else {
+            k.einschwimmen(s.wasser, a.ost, a.nord, a.kurs, 0, 0, t);
+            k.hebel = 0;
+            k.ruder = 0;
+            festmachen(s);
+        }
+        k.zeit(t);
+        System.out.println("Flotte: " + a.name + (fischt ? " fischt" : " liegt vor Anker") + String.format(java.util.Locale.GERMAN, " (t %.0f s)", t));
     }
 
     /** Ein Schritt des Lotsen in der Zeit der Szene: Phase, Leinen los oder fest, Ruder und Hebel. */
@@ -1155,6 +1270,68 @@ public final class Flotte implements AutoCloseable {
         for (Schwimmer s : schwimmer)
             if ("anleger".equals(s.angabe.fest) || "anker".equals(s.angabe.fest)) { x += s.angabe.ost; y += s.angabe.nord; n++; }
         return n == 0 ? null : new double[] {x / n, y / n};
+    }
+
+    /**
+     * Seit T2 (Werkbuch HalligHooge 190, F314 B): eine Marke der Minikarte – ein Schiff oder eine Tonne mit Namen (Titel der
+     * Szene), Ort (UTM), Kurs (Grad von Nord), Fahrt über Grund (m/s) und Zustand in Worten (Schiffe: „fischt …“, „kommt an …“,
+     * „fährt ab …“, „in Fahrt …“, wenn es fährt; Tonnen: Form, Name und Kennung, etwa „Leuchttonne SA 13, Fl(2) G 9s“); Farbe der Tonne aus der Szene (rot, gruen, gelb …).
+     */
+    public record Marke(int nummer, String art, String name, String farbe, double ost, double nord, double kurs, double fahrt,
+            boolean schiff, String zustand) { }
+
+    /** Seit T2: ist die Art ein Schiff (sonst Tonne, Pricke, Treibgut, Ente …)? */
+    public static boolean istSchiff(String art) {
+        return switch (art) { case "faehre", "haukeHaien", "adlerExpress", "krabbenkutter", "baumkurrenkutter" -> true; default -> false; };
+    }
+
+    /** Seit T2: fährt das Schiff der Marke (nach seinem Zustand; liegt es, vor Anker oder am Anleger, nicht)? */
+    public static boolean faehrt(Marke m) {
+        String z = m.zustand();
+        return m.schiff() && (z.startsWith("fischt") || z.startsWith("kommt") || z.startsWith("fährt") || z.startsWith("in Fahrt"));
+    }
+
+    /** Seit T2: ist die Art eine Tonne? */
+    public static boolean istTonne(String art) {
+        return switch (art) { case "spierentonne", "spitztonne", "leuchttonne" -> true; default -> false; };
+    }
+
+    /**
+     * Seit T2 (Werkbuch HalligHooge 190): Schiffe und Tonnen für die Minikarte, aus dem letzten Stand der Lagen. Schiffe, die
+     * nach dem Lotsen weg sind (Phase WEG), fehlen. Aus jedem Faden lesbar.
+     */
+    public java.util.List<Marke> marken() {
+        double[] l = lagen();
+        java.util.List<Marke> m = new java.util.ArrayList<>();
+        for (int k = 0; k < schwimmer.size() && 16 * k + 15 < l.length; k++) {
+            Schwimmer s = schwimmer.get(k);
+            String art = s.angabe.art;
+            boolean schiff = istSchiff(art);
+            if (!schiff && !istTonne(art)) continue;
+            String ph = s.phase();
+            if (ph != null && ph.startsWith("WEG")) continue;
+            int o = 16 * k;
+            double ost = l[o + 12], nord = l[o + 13];
+            if (!Double.isFinite(ost) || !Double.isFinite(nord)) continue;
+            double kurs = (Math.toDegrees(Math.atan2(l[o], l[o + 1])) + 360) % 360;
+            double[] v = s.koerper.geschwindigkeit();
+            double fahrt = Math.hypot(v[0], v[1]);
+            String z;
+            if (!schiff) {
+                String wort = switch (art) { case "spierentonne" -> "Spierentonne"; case "spitztonne" -> "Spitztonne"; default -> "Leuchttonne"; };
+                String t = s.angabe.titel != null ? " " + s.angabe.titel.replace('_', ' ') : "";
+                z = wort + t + (s.angabe.kennung != null ? ", " + s.angabe.kennung : "");
+            }
+            else if (s.fischer != null) z = s.fischer.fischt ? String.format(java.util.Locale.GERMAN, "fischt, %.1f kn", fahrt * 3600 / 1852) : "vor Anker";
+            else if (ph != null) z = ph.startsWith("LIEGT") ? "am Anleger"
+                    : String.format(java.util.Locale.GERMAN, ph.startsWith("KOMMT") ? "kommt an, %.0f kn" : "fährt ab, %.0f kn", fahrt * 3600 / 1852);
+            else if ("anker".equals(s.angabe.fest)) z = "vor Anker";
+            else if ("anleger".equals(s.angabe.fest)) z = "am Anleger";
+            else z = fahrt >= 0.3 ? String.format(java.util.Locale.GERMAN, "in Fahrt, %.0f kn", fahrt * 3600 / 1852) : "";
+            String titel = s.angabe.titel != null && !s.angabe.titel.isBlank() ? s.angabe.titel : s.angabe.name;
+            m.add(new Marke(k, art, titel, s.angabe.farbe, ost, nord, kurs, fahrt, schiff, z));
+        }
+        return m;
     }
 
     /** Der letzte Stand der Lagen (je Körper 16 double, Körper → Welt) und seine Zeit, für Prüfungen. */

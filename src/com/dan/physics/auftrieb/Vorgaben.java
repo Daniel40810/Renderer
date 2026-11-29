@@ -94,6 +94,24 @@ public final class Vorgaben {
     }
 
     /**
+     * Seit T1 (Werkbuch HalligHooge 189, F307 B): ein Baumkurrenkutter (Eurokutter), nach dem Netz „Trawler BOA Activity G“
+     * (tools/trawler): Wasserlinie 21,4 m, Breite 6,4 m, Tiefgang 2,85 m über der Unterkante, Seitenhöhe 3,9 m, Mast 17 m;
+     * 221 kW (Eurokutter), Pfahlzug rund 40 kN [G]. Form und Dämpfung wie der Krabbenkutter, voller [G].
+     */
+    public static Koerper baumkurrenkutter() {
+        Form.Rumpf r = new Form.Rumpf("Baumkurrenkutter", 21.4, 6.4, 3.9, 2.85);
+        r.mitteVorn = 0.2; r.mitteAchtern = 0.3; r.bugVoll = 1.6; r.heckVoll = 2.0; r.spiegel = 0.5;
+        r.aufkimmung = 12; r.kimmradius = 1.0; r.kielHoehe = 0; r.kielBreite = 0.3;
+        r.aufholVorn = 0.7; r.aufholVornAb = 0.5;
+        r.sprungVorn = 0.8; r.sprungAchtern = 0.2;
+        Koerper k = schiff(r, 0.5, 0.8);
+        k.zetaTauchen = 0.18; k.zetaRollen = 0.05; k.zetaStampfen = 0.15; k.rollenQuadrat = 0.6;
+        k.windVorn = 30; k.windSeite = 90; k.windHoehe = 5.5; k.windX = -1;
+        k.schubMax = 40e3; k.ruderFlaeche = 2.2; k.schraube = new double[] {-9.8, 0, 0.9};
+        return k;
+    }
+
+    /**
      * Seit S7d7 (Seegang Werkbuch 95, SF138 A, Befund L5d6 1): Rumpf nach dem Querstromprinzip mit dem Quertrieb nach Clarke,
      * c_Q = π T/L (1 + 0,4 C_B B/T), und ein Ruder mit 2,8 je rad, höchstens 2,0, Widerstand 0,013 und Streckung 1,5 [G].
      * Geeicht im Container (Werkbuch 95, Abschnitt 6): bei Ruder 0,2 höchstens 10 % weniger Fahrt, Drehkreis bei vollem Ruder

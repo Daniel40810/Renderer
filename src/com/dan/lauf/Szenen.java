@@ -246,6 +246,23 @@ public final class Szenen {
                 if (t[i].equalsIgnoreCase("sturm")) a.sturmWeg = t[i + 1].equalsIgnoreCase("weg");
                 else a.lotse.put(t[i].toLowerCase(java.util.Locale.ROOT), zahl(datei, v + "lotse", t[i + 1].replace('\u2212', '-')));
         }
+        // seit T1 (Werkbuch HalligHooge 189): Netz aus einer Datei, Fischen auf einem Rundkurs „Weg hh:mm hh:mm Fahrt“
+        a.modell = pfad(v + "modell");
+        String fi = text(v + "fischen", null);
+        if (fi != null) {
+            String[] t = fi.strip().split("\\s+");
+            if (t.length != 4) throw new IOException(datei + ": " + v + "fischen = Weg hh:mm hh:mm Fahrt (UTC, m/s) erwartet");
+            File rw = new File(t[0]);
+            a.fischerei = route(rw.isAbsolute() ? rw : new File(datei.getParentFile(), t[0]));
+            double[] hm = new double[2];
+            for (int i = 0; i < 2; i++) {
+                String[] z = t[1 + i].split(":");
+                hm[i] = 3600 * zahl(datei, v + "fischen", z[0]) + 60 * (z.length > 1 ? zahl(datei, v + "fischen", z[1]) : 0);
+            }
+            a.fischBeginn = hm[0];
+            a.fischEnde = hm[1];
+            a.fischFahrt = zahl(datei, v + "fischen", t[3]);
+        }
         String fp = text(v + "fahrplan", null);
         if (fp != null) {
             String[] t = fp.strip().split("\\s+");

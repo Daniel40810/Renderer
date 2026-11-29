@@ -20,6 +20,8 @@ import java.util.Arrays;
  * schwimmer.tonnen.datei     = Hooge.tonnen                    # viele aus einer Datei: je Zeile art Ost Nord Farbe Name …
  *                                                              # seit S7e2 auch „art Ost Nord Farbe frei Name“ (Treibgut)
  *                                                              # und „trupp Ost Nord Anzahl Halbmesser Name“ (Eiderenten)
+ * schwimmer.trawler.modell    = ${daten}\modelle\trawler\trawler.netz   # seit T1: Netz und Atlas aus einer Datei
+ * schwimmer.trawler.fischen   = Hooge.route_fischerei 06:00 17:00 1.5 # seit T1: Rundkurs, von bis (UTC), Fahrt (m/s)
  * szenario.seegang.schwimmer = hilligenlei kutter tonnen
  * </pre>
  */
@@ -47,6 +49,13 @@ public final class Schwimmerangabe {
     public java.time.ZoneId zone;
     public final java.util.Map<String, Double> lotse = new java.util.HashMap<>();
     public boolean sturmWeg;
+    /**
+     * Seit T1 (Werkbuch HalligHooge 189): das Netz aus einer Datei ({@code Schiffbau.lies}; null: aus Schiffbau) und das
+     * Fischen – der Rundkurs (null: fischt nicht), Beginn und Ende (s des Tags, UTC), Fahrt beim Schleppen (m/s).
+     */
+    public java.io.File modell;
+    public double[][] fischerei;
+    public double fischBeginn, fischEnde, fischFahrt;
 
     public Schwimmerangabe(String name, String art, double ost, double nord, double kurs, String fest, double[] festZahlen) {
         this.name = name;
