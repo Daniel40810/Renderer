@@ -52,7 +52,9 @@ public final class Soundscape {
         /** Seit Timmendorf Phase 15: Bucht, Boote, Hafen, Regatta, Feuerwerk und Fähre ({@link Bay}). */
         FALL, SEGEL, WINSCH, SIGNALHORN, STARTSCHUSS, ABSCHUSS, ZERLEGUNG, KNISTERN, FAEHRHORN,
         /** Seit HalligHooge K4: Hufschlag eines Pferds mit Eisen, tone = Belag ({@link Hufe}). */
-        HUF;
+        HUF,
+        /** Seit HalligHooge FG3: der Tritt eines Menschen, tone = Boden ({@link Tritte}). */
+        TRITT;
         /** Ein Ruf eines Tiers (aus {@link Calls})? */
         public boolean animal() { return ordinal() >= KRAEHE.ordinal() && ordinal() <= HUND.ordinal(); }
         /** Ein Klang eines Gewerks oder Schiffs (aus {@link Crafts})? */
@@ -69,6 +71,8 @@ public final class Soundscape {
         public boolean bay() { return ordinal() >= FALL.ordinal() && ordinal() <= FAEHRHORN.ordinal(); }
         /** Seit HalligHooge K4: Hufschlag ({@link Hufe})? */
         public boolean huf() { return this == HUF; }
+        /** Seit HalligHooge FG3: Tritt ({@link Tritte})? */
+        public boolean tritt() { return this == TRITT; }
         /** Seit Brocken Phase 15: ein Vogel des Gebirges? */
         public boolean bird() { return ordinal() >= KOLKRABE.ordinal() && ordinal() <= RAUFUSSKAUZ.ordinal(); }
     }
@@ -328,6 +332,7 @@ public final class Soundscape {
             case ABSCHUSS, ZERLEGUNG -> event(k, x, y, z, strength, 75);
             case KNISTERN -> event(k, x, y, z, strength, 100);
             case HUF -> event(k, x, y, z, strength, Hufe.ASPHALT);
+            case TRITT -> event(k, x, y, z, strength, Tritte.HART);
             default -> event(k, x, y, z, strength, k == Kind.RUDER ? 10 : k == Kind.AUFSCHLAG ? 1000 : 0.5);
         }
     }
@@ -338,10 +343,10 @@ public final class Soundscape {
      */
     public void event(Kind k, double x, double y, double z, double strength, double tone) {
         if (k == Kind.FAEHRHORN) { horn(k, x, y, z, strength, tone > 0.2 ? tone : 6.0); return; }
-        if (!k.animal() && !k.craft() && !k.glacial() && !k.wadden() && !k.highland() && !k.coast() && !k.bay() && !k.huf()) { event(k, x, y, z, strength); return; }
+        if (!k.animal() && !k.craft() && !k.glacial() && !k.wadden() && !k.highland() && !k.coast() && !k.bay() && !k.huf() && !k.tritt()) { event(k, x, y, z, strength); return; }
         int sr = sampleRate();
         long sd = nextSeed();
-        Calls.Made m = k.huf() ? Hufe.make(k, strength, tone, sd, sr) : k.animal() ? Calls.make(k, strength, sd, sr) : k.glacial() ? Glacial.make(k, strength, tone, sd, sr) : k.bay() ? Bay.make(k, strength, tone, sd, sr)
+        Calls.Made m = k.tritt() ? Tritte.make(k, strength, tone, sd, sr) : k.huf() ? Hufe.make(k, strength, tone, sd, sr) : k.animal() ? Calls.make(k, strength, sd, sr) : k.glacial() ? Glacial.make(k, strength, tone, sd, sr) : k.bay() ? Bay.make(k, strength, tone, sd, sr)
                 : k.wadden() ? Wadden.make(k, strength, tone, sd, sr) : k.highland() ? Highland.make(k, strength, tone, sd, sr)
                 : k.coast() ? Coast.make(k, strength, tone, sd, sr) : Crafts.make(k, strength, tone, sd, sr);
         enqueue(new Voice.Buffered(m.name(), x, y, z, m.level1m(), m.data(), false));
@@ -693,7 +698,7 @@ public final class Soundscape {
 
         // ---------------- seit HalligHooge K4: rollende Räder (zum Teil der Maschinen)
         for (Roll ro : rolls) {
-            double lv = Roll.level(ro.belag, ro.speed);
+            double lv = Roll.level(ro.belag, ro.speed) + ro.gainDb;
             if (Double.isInfinite(lv)) continue;
             double d = Math.max(1, Math.sqrt(sq(ro.x - ex) + sq(ro.y - ey) + sq(ro.z - ez)));
             float a = (float) Dsp.amp(lv - 20 * Math.log10(d) - 0.004 * d);
@@ -830,6 +835,12 @@ public final class Soundscape {
 
     /** Seit HalligHooge K4: Pegel des Hufschlags in 1 m (dB, lauteste 100 ms) je Belag (0 Asphalt, 1 Pflaster, 2 weich). */
     public static double hufLevel(int belag) { return Hufe.level(belag); }
+
+    /** Seit HalligHooge FG3: Pegel eines Tritts in 1 m (dB, lauteste 100 ms) je Boden (0 hart … 9 Stein, {@link #TRITT_BODEN}). */
+    public static double trittLevel(int boden) { return Tritte.level(boden); }
+
+    /** Seit HalligHooge FG3: die Böden der Tritte in der Folge von tone. */
+    public static final String[] TRITT_BODEN = Tritte.NAME;
 
     /** Seit Sylt Phase 14: Schallleistung je m Küste (W/m) aus der Leistung, die je m Küste in der Brandung vergeht (W/m). */
     public static double surfAcousticPower(double dissipatedWattsPerMetre) { return Coast.acoustic(dissipatedWattsPerMetre); }

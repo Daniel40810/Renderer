@@ -21,11 +21,16 @@ package com.dan.physics.gang;
  * <li><b>Auge:</b> {@link #auge} m über dem Boden am Ort, mit einem Verzug von {@link #GLATT_S} s geglättet [G] und nie
  * schneller als {@link #HEBEN_MAX} m/s gehoben oder gesenkt, dazu der {@link Kopf}. Über eine Fläche gemittelt wird der
  * Boden nicht: Am Rand eines schmalen Stegs zöge der Graben daneben das Auge herab. Im Wasser bleibt es über dem Boden.</li>
+ * <li><b>Wind</b> (seit FG3, Werkbuch 196, F335 A, F336 A): Der Wind der {@link Umwelt} bremst von vorn und schiebt von
+ * hinten ({@link Tempo#imWind}, mit dem Rad {@link Tempo#radFahrt}). Ab {@link Tempo#STURM} m/s geht die Person gebückt:
+ * halbes Tempo, das Auge {@link #BUECKEN} m tiefer [G], der Blick schwankt ({@link Kopf}); das Rad wird dann geschoben.
+ * Umgeworfen wird niemand.</li>
+ * <li><b>Einsinken</b> (seit FG3, F331 A): In weichem Watt liegt das Auge um {@link Belag#sinkt} tiefer.</li>
  * </ul>
  * Nicht für mehrere Fäden.
  */
 public final class Geher {
-    public static final String VERSION = "0.2";
+    public static final String VERSION = "0.3";
     /** Beschleunigung (m/s²) [G]: 1,40 m/s in 0,4 s. */
     public static final double BESCHLEUNIGUNG = Tempo.EBEN / 0.4;
     /** Längster Teilschritt (m). */
@@ -40,6 +45,8 @@ public final class Geher {
     public static final double BESCHLEUNIGUNG_RAD = 1.5, AUGE_WECHSEL = 0.3;
     /** Seit FG2: das Rad bremst mit (m/s²) [G] und dreht, wenn es rollt, höchstens um (Grad/s) [G]: bei 5 m/s ein Bogen von 2,4 m. */
     public static final double BREMSEN_RAD = 3.0, DREHEN_RAD = 120;
+    /** Seit FG3: im Sturm liegt das Auge so viel tiefer (m) [G]; in dieser Zeit bückt und richtet sich die Person (s) [G]. */
+    public static final double BUECKEN = 0.25, BUECKEN_S = 0.8;
     /** Größte Drehung beim Gleiten (Grad) und ihr Schritt bei der Suche. */
     private static final double GLEIT_MAX = 85, GLEIT_SCHRITT = 5;
 
@@ -76,6 +83,13 @@ public final class Geher {
     public double augeOst, augeNord, augeHoehe;
     /** Gegangener Weg (m). */
     public double weg;
+    /** Seit FG3, nach dem letzten Schritt: Wind am Ort (m/s, mit der Böe), sein Teil längs des Wegs (m/s, Rückenwind positiv; 0 im Stand). */
+    public double wind, windLaengs;
+    /** Seit FG3: Geht die Person gebückt (Sturm)? Wie weit (0 … 1)? So tief ist sie eingesunken (m). */
+    public boolean gebueckt;
+    public double sturm, sinkt;
+    /** Seit FG3: das Tempo, das die Person im letzten Schritt wollte (m/s); für den Freilauf des Rads. */
+    public double soll;
 
     public Geher(Umwelt umwelt) { this.umwelt = umwelt; }
 
@@ -91,6 +105,7 @@ public final class Geher {
         bodenGlatt = bodenMittel();
         augeJetzt = gangart == Gangart.RAD ? augeRad : auge;
         kopf.staerke = 0;
+        sturm = gebueckt ? 1 : 0;
         sperre = null;
         gleitet = false;
         lage();
@@ -139,6 +154,15 @@ public final class Geher {
         double wx = vor * fx + seit * fy, wy = vor * fy - seit * fx, wn = Math.hypot(wx, wy);
         double zx = 0, zy = 0;
         steigung = 0;
+        // seit FG3: der Wind am Ort; ab Tempo.STURM gebückt, unter Tempo.STURM_ENDE wieder aufrecht
+        double[] wi = umwelt.wind(ost, nord);
+        double wiO = wi == null || Double.isNaN(wi[0]) ? 0 : wi[0], wiN = wi == null || Double.isNaN(wi[1]) ? 0 : wi[1];
+        wind = Math.hypot(wiO, wiN);
+        windLaengs = 0;
+        if (wind >= Tempo.STURM) gebueckt = true;
+        else if (wind < Tempo.STURM_ENDE) gebueckt = false;
+        sturm += ((gebueckt ? 1 : 0) - sturm) * (1 - Math.exp(-dt / BUECKEN_S));
+        if (Math.abs((gebueckt ? 1 : 0) - sturm) < 1e-3) sturm = gebueckt ? 1 : 0;
         if (wn > 1e-9) {
             double dx = wx / wn, dy = wy / wn;
             // seit FG2: eine Kante (der Rand eines Anlegers) ist kein Hang; über sie hinweg zählt der Boden am Ort
@@ -147,12 +171,17 @@ public final class Geher {
             if (Math.abs(hh - h0) > KANTE) hh = h0;
             steigung = (hv - hh) / 2;
             double cos = dx * fx + dy * fy;
-            radelt = Tempo.radelt(gangart, belag, tiefe, cos);
-            double v = Tempo.tempo(gangart, steigung, belag, tiefe, zuegig, cos, radTempo) * Math.min(1, wn);
+            windLaengs = wiO * dx + wiN * dy;
+            // im Sturm wird das Rad geschoben
+            Gangart ga = gebueckt ? Gangart.FUSS : gangart;
+            radelt = Tempo.faehrt(ga, steigung, belag, tiefe, cos, radTempo, windLaengs, masse);
+            double v = Tempo.tempo(ga, steigung, belag, tiefe, zuegig && gangart == Gangart.FUSS, cos, radTempo, windLaengs, masse)
+                    * (1 - (1 - Tempo.STURM_TEMPO) * sturm) * Math.min(1, wn);
             zx = dx * v;
             zy = dy * v;
         }
         double v0 = Math.hypot(vx, vy), vz = Math.hypot(zx, zy);
+        soll = vz;
         if (wn <= 1e-9) radelt = gangart == Gangart.RAD && v0 > Tempo.ZUEGIG;    // ohne Wunsch rollt das Rad aus
         if (gangart == Gangart.RAD && (v0 > Tempo.ZUEGIG || vz > Tempo.ZUEGIG)) {
             // das Rad rollt: Der Betrag nähert sich dem Ziel (anfahren, bremsen), die Richtung dreht höchstens DREHEN_RAD Grad/s
@@ -193,7 +222,8 @@ public final class Geher {
         double ziel = bodenMittel();
         double hebe = (ziel - bodenGlatt) * (1 - Math.exp(-dt / GLATT_S)), hm = HEBEN_MAX * dt;
         bodenGlatt += Math.max(-hm, Math.min(hm, hebe));
-        kopf.schritt(dt, gangart == Gangart.RAD && tempo > 1.9 ? 0 : tempo);        // auf dem Rad ruht der Kopf
+        kopf.sturm = sturm;
+        kopf.schritt(dt, gangart == Gangart.RAD && radelt ? 0 : tempo);              // auf dem Rad ruht der Kopf (seit FG3: wenn es fährt)
         double az = gangart == Gangart.RAD ? augeRad : auge;
         augeJetzt = Double.isNaN(augeJetzt) || Math.abs(az - augeJetzt) < 1e-4 ? az : augeJetzt + (az - augeJetzt) * (1 - Math.exp(-dt / AUGE_WECHSEL));
         augen(g > 1e-6 ? gy / g : 0, g > 1e-6 ? -gx / g : 0);
@@ -271,13 +301,27 @@ public final class Geher {
         produkt = tiefe * strom;
     }
 
-    private double bodenMittel() { return umwelt.boden(ost, nord); }
+    /** Der Boden unter den Füßen; seit FG3 im weichen Watt um das Einsinken tiefer. */
+    private double bodenMittel() {
+        sinkt = umwelt.belag(ost, nord).sinkt;
+        return umwelt.boden(ost, nord) - sinkt;
+    }
+
+    /**
+     * Seit FG3 (F334 A): schiebt die Person an einen Ort daneben (ein Pferdebus kommt ihr zu nahe); Tempo und Blick bleiben,
+     * das Auge folgt.
+     */
+    public void versetze(double ost, double nord) {
+        this.ost = ost;
+        this.nord = nord;
+        lage();
+    }
 
     /** Das Auge: über dem geglätteten Boden, dazu der Kopf; (rx, ry) zeigt nach rechts der Gehrichtung. */
     private void augen(double rx, double ry) {
         augeOst = ost + rx * kopf.seit;
         augeNord = nord + ry * kopf.seit;
-        augeHoehe = bodenGlatt + (Double.isNaN(augeJetzt) ? auge : augeJetzt) + kopf.hub;
+        augeHoehe = bodenGlatt + (Double.isNaN(augeJetzt) ? auge : augeJetzt) - BUECKEN * sturm + kopf.hub;
     }
 
     /** Der geglättete Boden unter dem Auge (m). */

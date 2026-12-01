@@ -16,6 +16,13 @@ public final class Tonereignisse {
     public static final String VERSION = "0.1";
     /** Arten. */
     public static final String BRECHER = "Brecher", UEBERLAUF = "Überlauf", BUGSCHLAG = "Bugschlag", TYPHON = "Typhon";
+    /**
+     * Seit HalligHooge FG3 (Werkbuch 196, F338 A): der Tritt eines Fußgängers; die Art ist {@code TRITT + " " + Boden} mit
+     * einem der Böden aus {@link #TRITT_BODEN} (in der Folge der Stimmen in {@code com.dan.soundscape.Tritte}).
+     */
+    public static final String TRITT = "Tritt";
+    public static final String[] TRITT_BODEN = {"harter Weg", "Klinker", "Schotter", "Gras", "Holz", "Sand", "Watt", "Schlick", "Wasser", "Stein"};
+    public static final int HART = 0, KLINKER = 1, SCHOTTER = 2, GRAS = 3, HOLZ = 4, SAND = 5, WATT = 6, SCHLICK = 7, WASSER = 8, STEIN = 9;
     /** So viele behält der Ring. */
     public static final int RING = 1024;
 

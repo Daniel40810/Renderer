@@ -91,12 +91,40 @@ Fenne hinter Gräben ohne die Inselprobe 14 s, mit ihr rund 1 s.
 - Kopfbewegung (abschaltbar, F319 B): Hub ± 1,5 cm im Takt der Schritte, Pendeln ± 1,0 cm im halben Takt [G]. Takt 2,0
   Schritte je Sekunde bei 1,40 m/s (Hirasaki u. a. 1999; MacDougall und Moore 2005), ± 0,56 je m/s. Blickrichtung bleibt.
 
+## Watt, Wind, Sturm (seit FG3, Werkbuch HalligHooge 196/197; F331–F336)
+
+- **Boden** (`Belag`): `SANDWATT` 0,8, `MISCHWATT` (ab 10 % Schlick) 0,6 und 5 cm eingesunken, `SCHLICK` (ab 50 %) 0,35 und
+  20 cm eingesunken, `STEIN` (Buhne, Deckwerk) 0,3; alle Faktoren gestaltet [G]. `Belag.watt(schlick)` wählt nach dem
+  Schlickanteil. Messungen zum Gehen auf Sand geben den Aufwand (2,1- bis 2,7-fach auf losem Sand), nicht das Tempo.
+- **Wind** (`Umwelt.wind`, `Tempo.imWind`): Kraft ½ · ρ · c_w·A · v² mit v der Luft gegen die Person längs ihres Wegs,
+  gerechnet als Steigung von Kraft durch Gewicht in Toblers Funktion. c_w·A = 0,36 m² aus rund 60 N bei 15 m/s Gegenwind
+  und 1,5 m/s Gehtempo (Windkanal). Gegen 10 m/s 1,23 m/s, mit 10 m/s 1,51 m/s. Seitenwind bremst nicht [S].
+- **Rad nach Leistung** (`Tempo.radFahrt`): (Rollen + Hang + Luft) · Tempo, 18 kg Rad, Rollbeiwert 0,008, c_w·A 0,6 m² [G].
+  82 W geben 5,0 m/s in der Ebene; reicht das nicht für 5,0 m/s, bis 150 W [G]; höchstens 8 m/s [G]. Gegen 10 m/s 2,4 m/s;
+  5 % bergauf 2,7 m/s. Ist Fahren langsamer als Schieben, wird geschoben. Das ersetzt die Regel aus FG2 (am Hang wie das
+  Gehen).
+- **Sturm** (`Geher.gebueckt`): ab 20 m/s am Kopf gebückt, mit halbem Tempo, das Auge 0,25 m tiefer, der Blick schwankt
+  (`Kopf`, abschaltbar); unter 17 m/s wieder aufrecht. Das Rad wird dann geschoben. Umgeworfen wird niemand.
+- **Wegsuche** (0.2): weit ins Watt zuerst auf einem Gitter von 2 m, dann fein im Streifen von 30 m um diesen Weg; für
+  schmale Stege ein Gitter von 0,25 m; die Linie wird in mehreren Gängen begradigt (über offenes Watt die Luftlinie); mit
+  dem Rad am Hang nach der Leistung. Ein Steg, schmaler als das Gitter, gilt als Kante zwischen den Zellen.
+
 ## Prüfung
 
-`java -cp dist/Renderer.jar com.dan.physics.gang.demo.GangCheck` – 69 Prüfsteine ohne Grafikkarte und ohne Gebiet, Attest
-`docs/status/FG2_Gang.md`. Im Gebiet: `com.dan.lauf.demo.GehweltCheck`; mit der Karte: `com.dan.lauf.demo.GehblickCheck` und `MitfahrtCheck`.
+`java -cp dist/Renderer.jar com.dan.physics.gang.demo.GangCheck` – 113 Prüfsteine ohne Grafikkarte und ohne Gebiet, Attest
+`docs/status/FG3_Gang.md`. Im Gebiet: `com.dan.lauf.demo.GehweltCheck`; mit der Karte: `com.dan.lauf.demo.GehblickCheck`,
+`MitfahrtCheck` und `WattCheck`.
 
 ## Quellen
+
+- Journal of Applied Physiology 137 (2024): Biomechanics of human locomotion in the wind (Kraft des Winds beim Gehen im
+  Windkanal).
+- Pugh, L. G. C. E. (1971): The influence of wind resistance in running and walking. Journal of Physiology 213.
+- Pugh, L. G. C. E. (1974): The relation of oxygen intake and speed in competition cycling. Journal of Physiology 241.
+- Hunt, J. C. R., Poulton, E. C., Mumford, J. C. (1976): Grenze der Sicherheit bei Böen von 20 m/s (nach der Tabelle bei
+  Vita u. a. 2020, On the assessment of pedestrian distress in urban winds).
+- Lejeune, T. M., Willems, P. A., Heglund, N. C. (1998): Mechanics and energetics of human locomotion on sand. Journal of
+  Experimental Biology 201.
 
 - Tobler, W. (1993): Three presentations on geographical analysis and modeling (Wanderfunktion; abseits der Wege 3/5).
 - Abt, S. R., Wittler, R. J., Taylor, A., Love, D. J. (1989): Human stability in a high flood hazard zone. Water Resources

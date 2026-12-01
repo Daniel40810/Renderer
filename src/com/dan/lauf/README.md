@@ -774,7 +774,18 @@ Seit FG2 (Werkbuch HalligHooge 194/195; F324–F330):
 | `Gehblick` (0.2) | `gehezu(ost, nord)`: sucht in einem eigenen Faden den Weg (`physics.gang.Wegsuche`, Wasser aus `wasserSuche`) und geht ihn: auf einen Punkt 1,5 m voraus auf der Linie zu; der Blick folgt dem Weg 8 m voraus (Verzug 0,7 s), die Maus schaut frei und kehrt 1,5 s nach der letzten Bewegung zurück; W A S D beenden; steht die Person 2,5 s an, wird neu gesucht (höchstens zweimal). `gangart(Gangart)`: Rad oder zu Fuß, ein geführter Weg wird neu gesucht. Stand: `fuehrt`, `sucht`, `rest`, `restzeit`, `linie`, `gegangen`, `radelt`, `deck` |
 | `Buehne` | `gehezu(ost, nord)`, `gangRad(boolean)`, `gangRadWerte(tempo, auge)`, `gangReichweiten(bock, schiff)`; Mitfahren: `gangReichweite()` (ein Pferdebus, der an einem Halt steht, näher als 8 m am Bock; auf einem Anleger eine Fähre oder der Adler-Express, die dort liegen, näher als 15 m an der Rampe), `einsteigen()`, `mitfahrt()`, `aussteigen(zurueck)` (vom Bock nur im Stand, neben den Wagen; vom Schiff nur am Anleger, an den Ort des Einstiegs; `zurueck` auch unterwegs). Verlässt das Schiff das Gebiet oder geht der Pferdebus in den Stall, steht die Person wieder am Einstieg |
 
-Gegangen wird in echter Zeit, bei jedem Zeitraffer. Lahnungen und Buhnen sind noch kein Hindernis, Pferdebusse und
-Schiffe auch nicht (FG3). Prüfung der Mitfahrt mit der Karte: `demo.MitfahrtCheck`. Prüfung: `demo.GehweltCheck --gebiet … [--weg …]` (ohne Karte: der Weg eines Rundgangs zu Fuß,
+Gegangen wird in echter Zeit, bei jedem Zeitraffer. Schiffe sind kein Hindernis. Prüfung der Mitfahrt mit der Karte: `demo.MitfahrtCheck`. Prüfung: `demo.GehweltCheck --gebiet … [--weg …]` (ohne Karte: der Weg eines Rundgangs zu Fuß,
 alle Decks, Häuser, Wasser, Gräben, Kosten), `demo.GehblickCheck` (mit Karte: Bild ohne Gehen wie vorher, im Landunter
 ins Wasser der Bühne, der steile Blick vor die Füße als Tafeln `FG1_Blick_<Belag>.png`).
+
+Seit FG3 (Werkbuch HalligHooge 196/197; F331–F338):
+
+| Klasse | Aufgabe |
+|---|---|
+| `Gehwelt` | dazu der Boden des Sediments (`korn`, `core.gitter.Kornfeld`): Watt nach dem Schlickanteil (Sandwatt, Mischwatt, Schlick); die Körper „Lahnung“ und „Pfähle“ sperren wie eine Wand (`lahnungen`, Raster 0,2 m), „Steinbuhne“ und das Deckwerk der Gestaltkarte sind `Belag.STEIN`; bewegliche Hindernisse (`hindernisse`, je Bild von der Bühne: die Pferdebusse); Wind von außen (`windQuelle`). |
+| `Tideort` | bis wann ein Ort trocken bleibt: die Reihe des Wasserstands der Zelle am Ort aus der Quelle des Szenarios (`standZelle`), in einem eigenen Faden; neu gelesen, wenn der Ort 20 m gewandert ist. |
+| `Gehblick` (0.3) | Wind am Kopf, gebückt im Sturm (der Blick rollt), Einsinken; `trockenBis` und die Warnung 30 min vorher; weicht einem Pferdebus aus, der ihr zu nahe kommt; meldet je Schritt einen Tritt mit dem Boden (`tonMelder`). Die Zeile nennt Wind, Einsinken und „hier trocken bis 14:10“. |
+| `Buehne` | `gangWind()` (Wind des Wetters mit Böe, sonst der Daten, mal `GANG_WIND_KOPF` = 0,74 für die Kopfhöhe [S]), `gangWind(an)`, `gangTon(an)`, `gangWindVorgabe`, `gangHindernisse()`, `gangRadTon()`, `gangZone`. Tritte gehen als `Tonereignisse` „Tritt <Boden>“ an den Ton. |
+
+Prüfung mit der Karte: `demo.WattCheck` (Tide gegen das Wasser der Bühne, Wind, Tritte, Pferdebus, Weg zum Japsand, Strom
+im Landunter).

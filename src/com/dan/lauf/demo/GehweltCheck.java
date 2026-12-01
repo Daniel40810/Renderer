@@ -8,6 +8,8 @@ import com.dan.core.szene.Bruecken;
 import com.dan.core.szene.Gestalt;
 import com.dan.lauf.Gehblick;
 import com.dan.lauf.Gehwelt;
+import com.dan.lauf.Tideort;
+import com.dan.physics.gang.Belag;
 import com.dan.physics.gang.Gangart;
 import com.dan.physics.gang.Geher;
 import com.dan.physics.gang.Stand;
@@ -52,8 +54,19 @@ import static com.dan.core.pruef.Attest.f;
  * Suche hält die Bildschleife nicht an (längstes Bild ≤ 5 ms); der Blick folgt dem Weg (im Mittel ≤ 15° neben der
  * Gehrichtung) und kehrt 1,5 s nach einer Drehung zurück; W beendet das Führen; ein Ziel ohne Boden gibt eine Meldung.</li>
  * </ul>
+ * Seit FG3 (Werkbuch 196, Abschnitt 4; Grenzen vor der Messung):
+ * <ul>
+ * <li>Boden: Im Watt westlich der Hallig ist der Belag Sandwatt; Tempo 1,40 × 0,8 (± 1 %).</li>
+ * <li>Lahnung: Quer darauf zu bleibt die Person mindestens 0,30 m davor (auf die Zelle des Rasters von 0,2 m genau); die
+ * Wegsuche führt um ihr Ende. Buhne: übersteigbar mit 1,40 × 0,3 (± 5 %).</li>
+ * <li>Pferdebus: Geradeaus auf den Wagen bleibt die Person davor und gleitet vorbei; kommt er ihr zu nahe, weicht sie aus.</li>
+ * <li>Wind: Tempo im Gegenwind wie gerechnet (± 2 %), die Zeile nennt ihn.</li>
+ * <li>Ton: je Schritt ein Tritt (Takt des Tempos ± 5 %), der Boden passt.</li>
+ * <li>Tide: „trocken bis“ aus einer Reihe mit bekanntem Verlauf auf ± 1 min; nass jetzt und nie nass.</li>
+ * <li>Weg weit ins Watt: gefunden, höchstens 1,3 × Luftlinie, in höchstens 3 s.</li>
+ * </ul>
  * <pre>GehweltCheck --gebiet …\daten\gebiet [--weg …\rundgang\warften.weg]</pre>
- * Attest {@code docs/status/FG2_Gehwelt.md}.
+ * Attest {@code docs/status/FG3_Gehwelt.md}.
  */
 public final class GehweltCheck {
     static final Attest A = new Attest("com.dan.lauf (Gehwelt, Gehblick)", Gehblick.VERSION);
@@ -65,11 +78,13 @@ public final class GehweltCheck {
     static Bauten KOE;
 
     static com.dan.core.szene.Boden BODEN;
+    static com.dan.core.gitter.Kornfeld KORN;
 
     static Gehwelt welt() {
         Gehwelt w = new Gehwelt(GEL, BR, BAU, GE, KOE);
         com.dan.core.szene.Boden b = BODEN;
         if (b != null) w.klasse = (o, n) -> b.klasse(o, n, true);
+        w.korn = KORN;
         return w;
     }
 
@@ -92,6 +107,8 @@ public final class GehweltCheck {
             } catch (Exception e) {
                 A.befund("Ohne die Klassen der Rauheit (" + e.getMessage() + "): außerhalb der Gestaltkarte gilt der Belag Watt.");
             }
+            if (com.dan.core.gitter.Kornfeld.vorhanden(gb)) KORN = com.dan.core.gitter.Kornfeld.lies(gb);
+            else A.befund("Ohne den Boden des Sediments (sediment/): das Watt bleibt Watt, die Prüfsteine zum Sandwatt entfallen.");
             grundrisse();
             if (weg != null) rundgang(new File(weg));
             bruecken();
@@ -102,12 +119,13 @@ public final class GehweltCheck {
             decks();
             wegsuche();
             gefuehrt();
+            fg3();
         } catch (Throwable e) {
             A.fehler(e);
         }
         try {
             A.befund(f("Laufzeit %.1f s", (System.nanoTime() - t0) / 1e9));
-            Path p = A.schreibe(Path.of("docs", "status", "FG2_Gehwelt.md"), "FG1, FG2 – Gehen im Gebiet (lauf.Gehwelt, lauf.Gehblick " + Gehblick.VERSION + ")");
+            Path p = A.schreibe(Path.of("docs", "status", "FG3_Gehwelt.md"), "FG1 bis FG3 – Gehen im Gebiet (lauf.Gehwelt, lauf.Gehblick " + Gehblick.VERSION + ")");
             if (p != null) System.out.println("\nAttest: " + p);
         } catch (Exception e) {
             System.out.println("Attest nicht geschrieben: " + e);
@@ -473,6 +491,237 @@ public final class GehweltCheck {
     }
 
     /** Ist die Linie begehbar (alle 0,25 m ein Ort zum Stehen, kein Sprung des Bodens über die Kante)? Gibt die erste Stelle, die es nicht ist. */
+    // ------------------------------------------------------------------ seit FG3
+
+    /** Mitte und Richtung (Einheitsvektor) der Hauptachse eines Körpers: {x, y, dx, dy, halbe Länge}. */
+    static double[] achse(Bauten b, Bauten.Gebaeude k) {
+        int f = Bauten.FLOATS, n = k.scheitel;
+        double mx = 0, my = 0;
+        for (int d = k.erster; d < k.erster + n; d++) {
+            mx += b.e0 + b.scheitel[d * f];
+            my += b.n0 - b.scheitel[d * f + 2];
+        }
+        mx /= n;
+        my /= n;
+        double cxx = 0, cyy = 0, cxy = 0;
+        for (int d = k.erster; d < k.erster + n; d++) {
+            double x = b.e0 + b.scheitel[d * f] - mx, y = b.n0 - b.scheitel[d * f + 2] - my;
+            cxx += x * x;
+            cyy += y * y;
+            cxy += x * y;
+        }
+        double w = 0.5 * Math.atan2(2 * cxy, cxx - cyy), c = Math.cos(w), si = Math.sin(w), l = 0;
+        for (int d = k.erster; d < k.erster + n; d++) l = Math.max(l, Math.abs((b.e0 + b.scheitel[d * f] - mx) * c + (b.n0 - b.scheitel[d * f + 2] - my) * si));
+        return new double[] {mx, my, c, si, l};
+    }
+
+    /** Ein Gehblick, der mit einem festen Wunsch geht. */
+    static Gehblick blick(Gehwelt w, double ost, double nord, double richtung, Blick[] b) {
+        Gehblick gb = new Gehblick(w, null);
+        gb.geher.kopf.an = false;
+        b[0] = new Blick(0, 0, 100, 10, -3, 60);
+        gb.absetzen(ost, nord, richtung, -3, 60);
+        b[0] = gb.weiter(DT, 0, b[0]);
+        return gb;
+    }
+
+    static void fg3() throws InterruptedException {
+        A.teil("FG3 Watt");
+        Gehwelt w = welt();
+        double gr = Stand.grenze(1.80, 75);
+        // ein Ort im Watt: von der Westspitze nach Westen und Südwesten der erste Ort außerhalb der Gestaltkarte mit der Klasse Watt
+        double[] watt = null;
+        for (double r = 100; r <= 1500 && watt == null; r += 50)
+            for (double a : new double[] {270, 250, 225, 200, 290}) {
+                double o = WESTSPITZE[0] + r * Math.sin(Math.toRadians(a)), n = WESTSPITZE[1] + r * Math.cos(Math.toRadians(a));
+                if (w.art(o, n) == Gestalt.KEINE && w.begehbar(o, n, 0.3) && w.belag(o, n).watt() && w.begehbar(o + 40, n, 0.3) && w.belag(o + 40, n).watt()
+                        && (w.lahnungen == null || !w.lahnungen.nah(o + 20, n, 30)) && (w.buhnen == null || !w.buhnen.nah(o + 20, n, 30))) { watt = new double[] {o, n}; break; }
+            }
+        if (watt == null) A.pruefe(false, "ein Ort im Watt westlich der Hallig", "keiner gefunden", "einer");
+        else {
+            Belag bw = w.belag(watt[0], watt[1]);
+            A.info("Ort im Watt", f("%.0f %.0f: %s, Schlick %.1f %%, Boden %.2f m NHN", watt[0], watt[1], w.untergrund(watt[0], watt[1]), 100 * w.schlick(watt[0], watt[1]), w.boden(watt[0], watt[1])));
+            if (KORN != null) A.pruefe(bw == Belag.SANDWATT && "Sandwatt".equals(w.untergrund(watt[0], watt[1])), "Belag im Watt westlich der Hallig", bw + ", " + w.untergrund(watt[0], watt[1]), "SANDWATT, Sandwatt");
+            Blick[] b = new Blick[1];
+            Gehblick gb = blick(w, watt[0], watt[1], 90, b);
+            // Tritte zählen und der Boden dazu
+            java.util.Map<String, Integer> tr = new java.util.TreeMap<>();
+            gb.tonMelder = (art, o, n, h, st) -> tr.merge(art, 1, Integer::sum);
+            gb.vorgabe = new double[] {1, 0, 0};
+            for (int i = 0; i < 150; i++) b[0] = gb.weiter(DT, 0, b[0]);
+            tr.clear();
+            double w0 = gb.weg, soll = 0;
+            int bilder = 600;
+            // der Boden liegt nicht eben: das Soll je Bild aus der Steigung, die der Geher sieht
+            for (int i = 0; i < bilder; i++) {
+                b[0] = gb.weiter(DT, 0, b[0]);
+                soll += com.dan.physics.gang.Tempo.imWind(gb.geher.steigung, false, bw.faktor, 0, 75) / bilder;
+            }
+            double v = (gb.weg - w0) / (bilder * DT);
+            A.pruefe(Math.abs(v - soll) <= 0.01 * soll && Math.abs(soll - 1.40 * bw.faktor) <= 0.05 * 1.40 * bw.faktor, "Tempo im Watt (m/s)", f("%.3f", v), f("%.3f ± 1 %% (1,40 × %.1f = %.3f, mit der Steigung am Ort)", soll, bw.faktor, 1.40 * bw.faktor));
+            int zahl = tr.values().stream().mapToInt(Integer::intValue).sum();
+            double takt = com.dan.physics.gang.Tempo.takt(v) * bilder * DT;
+            String erwartet = "Tritt " + com.dan.core.szene.Tonereignisse.TRITT_BODEN[com.dan.core.szene.Tonereignisse.WATT];
+            A.pruefe(Math.abs(zahl - takt) <= 0.05 * takt + 1 && tr.size() == 1 && tr.containsKey(erwartet), "Tritte in 20 s und ihr Boden", zahl + " " + tr.keySet(), f("%.0f ± 5 %%, [%s]", takt, erwartet));
+            // Wind von vorn: wie gerechnet, die Zeile nennt ihn
+            w.windQuelle = () -> new double[] {-10, 0};
+            for (int i = 0; i < 150; i++) b[0] = gb.weiter(DT, 0, b[0]);
+            w0 = gb.weg;
+            double sollW = 0;
+            for (int i = 0; i < 300; i++) {
+                b[0] = gb.weiter(DT, 0, b[0]);
+                sollW += com.dan.physics.gang.Tempo.imWind(gb.geher.steigung, false, bw.faktor, -10, 75) / 300;
+            }
+            double vw = (gb.weg - w0) / (300 * DT);
+            A.pruefe(Math.abs(vw - sollW) <= 0.02 * sollW && vw < v && gb.text().contains("Wind am Kopf 10 m/s von vorn"), "gegen 10 m/s Wind im Watt (m/s), die Zeile", f("%.3f, „%s“", vw, gb.text()), f("%.3f ± 2 %%, … Wind am Kopf 10 m/s von vorn", sollW));
+            w.windQuelle = () -> new double[] {-22, 0};
+            for (int i = 0; i < 150; i++) b[0] = gb.weiter(DT, 0, b[0]);
+            A.pruefe(gb.gebueckt && gb.text().startsWith("gebückt"), "bei 22 m/s gebückt, die Zeile sagt es", gb.gebueckt + ", „" + gb.text() + "“", "ja, gebückt …");
+            w.windQuelle = null;
+            // ein bewegliches Hindernis (ein Pferdebus): quer und senkrecht davor bleibt die Person stehen, wie vor einer Wand …
+            gb = blick(w, watt[0], watt[1], 90, b);
+            gb.vorgabe = new double[] {1, 0, 0};
+            double hx = watt[0] + 12, hy = watt[1];
+            w.hindernisse = new double[][] {{hx, hy - 4, hx, hy, hx, hy + 4, 1.05}};
+            double naechst = Double.MAX_VALUE;
+            for (int i = 0; i < 600; i++) {
+                b[0] = gb.weiter(DT, 0, b[0]);
+                naechst = Math.min(naechst, Math.abs(gb.geher.ost - hx));
+            }
+            A.pruefe(naechst >= 1.05 + 0.30 - 1e-6 && gb.geher.ost < hx && "Hindernis".equals(gb.geher.sperre), "Pferdebus quer im Weg: kleinster Abstand zur Achse (m), davor geblieben",
+                    f("%.3f, %s", naechst, gb.geher.sperre), "≥ 1,35; Hindernis");
+            // … längs von vorn, 0,3 m neben seiner Achse, gleitet sie um die Pferde und am Wagen vorbei
+            gb = blick(w, watt[0], watt[1], 90, b);
+            gb.vorgabe = new double[] {1, 0, 0};
+            w.hindernisse = new double[][] {{hx, hy + 0.3, hx + 5, hy + 0.3, hx + 10, hy + 0.3, 1.05}};
+            naechst = Double.MAX_VALUE;
+            int gleit = 0;
+            for (int i = 0; i < 1800 && gb.geher.ost < hx + 14; i++) {
+                b[0] = gb.weiter(DT, 0, b[0]);
+                double dx = Math.max(hx - gb.geher.ost, Math.max(0, gb.geher.ost - (hx + 10)));
+                naechst = Math.min(naechst, Math.hypot(dx, gb.geher.nord - (hy + 0.3)));
+                if (gb.geher.gleitet) gleit++;
+            }
+            A.pruefe(naechst >= 1.05 + 0.30 - 1e-6 && gb.geher.ost >= hx + 14 && gleit > 0, "Pferdebus längs im Weg: kleinster Abstand zur Achse (m), vorbei, Schritte im Gleiten",
+                    f("%.3f, %s, %d", naechst, gb.geher.ost >= hx + 14 ? "ja" : "nein (" + gb.geher.sperre + ")", gleit), "≥ 1,35; ja; > 0");
+            gb = blick(w, watt[0], watt[1], 90, b);
+            gb.vorgabe = new double[] {0, 0, 0};
+            w.hindernisse = new double[][] {{watt[0] - 4, watt[1] + 0.2, watt[0] + 4, watt[1] + 0.2, watt[0] + 6, watt[1] + 0.2, 1.05}};
+            b[0] = gb.weiter(DT, 0, b[0]);
+            boolean frei = w.freiVonHindernissen(gb.geher.ost, gb.geher.nord, 0.30);
+            A.pruefe(frei && gb.ausgewichen == 1 && Math.hypot(gb.geher.ost - watt[0], gb.geher.nord - watt[1]) <= 2.0, "ein Pferdebus kommt über die Person: Sie weicht aus (m)",
+                    f("frei %s, %d mal, %.2f", frei, gb.ausgewichen, Math.hypot(gb.geher.ost - watt[0], gb.geher.nord - watt[1])), "frei, 1 mal, ≤ 2,0");
+            w.hindernisse = null;
+        }
+
+        A.teil("FG3 Lahnungen und Buhnen");
+        if (w.lahnungen == null || w.buhnen == null) A.pruefe(false, "Lahnungen und Buhnen aus bau/koerper.bin", "keine", "beide");
+        else {
+            A.info("Lahnungen (mit Pfählen), Steinbuhnen", f("%d Körper mit %d Zellen, %d Körper mit %d Zellen (Raster %.1f m)", w.lahnungen.koerper, w.lahnungen.zellen, w.buhnen.koerper, w.buhnen.zellen, Gehwelt.Flaechen.ZELLE));
+            // eine gerade Lahnung: quer darauf zu, und der Weg auf die andere Seite
+            int quer = 0, gehalten = 0, umweg = 0, gesucht = 0;
+            double nahMin = Double.MAX_VALUE, umMax = 0, umMs = 0;
+            String schlecht = "";
+            for (Bauten.Gebaeude k : KOE.gebaeude) {
+                if (!k.name.startsWith("Lahnung") || quer >= 6) continue;
+                double[] a = achse(KOE, k);
+                if (a[4] < 25 || !w.lahnungen.nah(a[0], a[1], 0.5)) continue;                // nur gerade Stücke: die Mitte liegt auf der Lahnung
+                double nx = -a[3], ny = a[2];
+                double[] p = {a[0] + 6 * nx, a[1] + 6 * ny}, q = {a[0] - 6 * nx, a[1] - 6 * ny};
+                if (!Geher.stehbar(w, 0.30, gr, p[0], p[1]) || !Geher.stehbar(w, 0.30, gr, q[0], q[1]) || w.lahnungen.nah(p[0], p[1], 4) || w.lahnungen.nah(q[0], q[1], 4)) continue;
+                quer++;
+                Blick[] b = new Blick[1];
+                double ri = (Math.toDegrees(Math.atan2(-nx, -ny)) + 360) % 360;
+                Gehblick gb = blick(w, p[0], p[1], ri, b);
+                gb.vorgabe = new double[] {1, 0, 0};
+                boolean drueber = false;
+                for (int i = 0; i < 450; i++) {
+                    b[0] = gb.weiter(DT, 0, b[0]);
+                    if (w.lahnungen.nah(gb.geher.ost, gb.geher.nord, 0.30 - 1e-9)) drueber = true;
+                    // auf der anderen Seite, nahe der Stelle gegenüber: hindurchgegangen
+                    if ((gb.geher.ost - a[0]) * nx + (gb.geher.nord - a[1]) * ny < -0.3 && Math.abs((gb.geher.ost - a[0]) * a[2] + (gb.geher.nord - a[1]) * a[3]) < a[4] - 1) drueber = true;
+                }
+                double ab = Math.abs((gb.geher.ost - a[0]) * nx + (gb.geher.nord - a[1]) * ny);
+                if (!drueber) { gehalten++; nahMin = Math.min(nahMin, ab); }
+                else schlecht += f(" [%s: hindurch]", k.name);
+                Wegsuche ws = new Wegsuche(w, 0.30, gr, Gangart.FUSS);
+                Wegsuche.Weg r = ws.suche(p[0], p[1], q[0], q[1]);
+                gesucht++;
+                if (r != null && r.fehlt() < 0.5 && begehbar(w, r) == null && r.laenge() > 14) { umweg++; umMax = Math.max(umMax, r.laenge()); umMs = Math.max(umMs, r.ms()); }
+                else if (r == null || r.fehlt() >= 0.5) { umweg++; A.info("Lahnung " + k.name, "kein Weg auf die andere Seite (" + (r == null ? ws.grund : f("endet %.0f m davor", r.fehlt())) + "): das Feld ist zu"); }
+                else schlecht += f(" [%s: Weg %.1f m, %s]", k.name, r.laenge(), begehbar(w, r));
+            }
+            A.pruefe(quer > 0 && gehalten == quer, "quer auf eine Lahnung zu: davor geblieben", gehalten + " von " + quer + schlecht + (quer > 0 ? f(", Abstand zur Achse am Ende %.2f m", nahMin) : ""), "alle");
+            A.pruefe(gesucht > 0 && umweg == gesucht, "die Wegsuche führt um die Lahnung (oder findet keinen Weg ins geschlossene Feld), nie hindurch", umweg + " von " + gesucht + schlecht + f(", längster Umweg %.0f m, %.0f ms", umMax, umMs), "alle");
+            // eine Buhne: übersteigbar, langsam
+            int ueber = 0, buhnen = 0;
+            double vMin = Double.MAX_VALUE, vMax = 0;
+            for (Bauten.Gebaeude k : KOE.gebaeude) {
+                if (!k.name.startsWith("Steinbuhne") || buhnen >= 6) continue;
+                double[] a = achse(KOE, k);
+                if (a[4] < 15 || !w.buhnen.bei(a[0], a[1])) continue;
+                double nx = -a[3], ny = a[2];
+                double[] p = {a[0] + 5 * nx, a[1] + 5 * ny};
+                if (!Geher.stehbar(w, 0.30, gr, p[0], p[1]) || w.buhnen.nah(p[0], p[1], 2.5) || w.belag(a[0], a[1]) != Belag.STEIN || (w.lahnungen != null && w.lahnungen.nah(a[0], a[1], 8))) continue;
+                buhnen++;
+                Blick[] b = new Blick[1];
+                Gehblick gb = blick(w, p[0], p[1], (Math.toDegrees(Math.atan2(-nx, -ny)) + 360) % 360, b);
+                gb.vorgabe = new double[] {1, 0, 0};
+                // das Soll je Bild aus der Steigung am Ort: Tobler × 0,3; gezählt, wenn der Schritt auf Stein begann und endete
+                double aufStein = 0, sollStein = 0, vor = gb.weg;
+                Belag davor = gb.belag;
+                for (int i = 0; i < 900; i++) {
+                    b[0] = gb.weiter(DT, 0, b[0]);
+                    if (gb.belag == Belag.STEIN && davor == Belag.STEIN) { aufStein += gb.weg - vor; sollStein += com.dan.physics.gang.Tempo.imWind(gb.geher.steigung, false, Belag.STEIN.faktor, 0, 75) * DT; }
+                    vor = gb.weg;
+                    davor = gb.belag;
+                }
+                boolean drueben = (gb.geher.ost - a[0]) * nx + (gb.geher.nord - a[1]) * ny < -2;
+                if (drueben && sollStein > 0) { ueber++; vMin = Math.min(vMin, aufStein / sollStein); vMax = Math.max(vMax, aufStein / sollStein); }
+            }
+            A.pruefe(buhnen > 0 && ueber == buhnen && vMin >= 0.92 && vMax <= 1.08, "über eine Steinbuhne: drüben angekommen; Weg auf den Steinen gegen Tobler × 0,3",
+                    ueber + " von " + buhnen + (ueber > 0 ? f(", × %.2f … %.2f", vMin, vMax) : ""), "alle; × 0,92 … 1,08 (beim Auftreten auf die Steine bremst die Person noch)");
+        }
+
+        A.teil("FG3 Tide");
+        // eine Tide mit bekanntem Verlauf: eta = 1,5 · sin(2π t / 44 700), Stände alle 300 s; der Ort liegt auf 0,30 m NHN
+        int n = 300;
+        double[] t = new double[n], eta = new double[n];
+        boolean[] nass = new boolean[n], nass2 = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            t[i] = 300.0 * i;
+            eta[i] = 1.5 * Math.sin(2 * Math.PI * t[i] / 44700);
+            nass[i] = true;
+            nass2[i] = eta[i] > 0.2;                                                  // die Zelle fällt unter 0,2 m trocken
+        }
+        double x = Math.asin(0.35 / 1.5), periode = 44700, auf = x / (2 * Math.PI) * periode, ab = (Math.PI - x) / (2 * Math.PI) * periode;
+        double jetzt = ab + 3600;                                                       // eine Stunde nach dem Trockenfallen
+        double bis = Tideort.trockenBis(t, eta, nass, jetzt, 0.30), bis2 = Tideort.trockenBis(t, eta, nass2, jetzt, 0.30);
+        A.pruefe(Math.abs(bis - (periode + auf)) <= 60 && Math.abs(bis2 - (periode + auf)) <= 60, "trocken bis (s): Zelle immer nass, Zelle fällt trocken", f("%.0f, %.0f", bis, bis2), f("%.0f ± 60", periode + auf));
+        A.pruefe(Double.isNaN(Tideort.trockenBis(t, eta, nass, auf + 3600, 0.30)) && Double.isInfinite(Tideort.trockenBis(t, eta, nass, jetzt, 2.0)) && Double.isNaN(Tideort.trockenBis(t, eta, nass, 1e9, 0.30)),
+                "jetzt nass: keine Angabe; über dem höchsten Stand: bleibt trocken; außerhalb der Reihe: keine Angabe",
+                f("%s, %s, %s", Tideort.trockenBis(t, eta, nass, auf + 3600, 0.30), Tideort.trockenBis(t, eta, nass, jetzt, 2.0), Tideort.trockenBis(t, eta, nass, 1e9, 0.30)), "NaN, Infinity, NaN");
+
+        A.teil("FG3 Weit ins Watt");
+        // so weit nach Westen und Südwesten, wie das Gelände trägt (im Gebiet bis zum Japsand; mit wenigen Kacheln näher)
+        double[] ziel = null;
+        double[][] kandidaten = {{466800, 6047200}, {467200, 6047300}, {467600, 6047400}, {468150, 6046200}, {468300, 6046600}};
+        for (double[] k : kandidaten) if (ziel == null && Geher.platz(w, 0.30, gr, k[0], k[1], 25) != null && w.belag(k[0], k[1]) != Belag.WATT && (w.belag(k[0], k[1]).watt() || w.belag(k[0], k[1]) == Belag.SAND)) ziel = k;
+        if (ziel == null) A.befund("Kein Ziel im Watt mit Boden und Sediment: Der Prüfstein „weit ins Watt“ entfällt.");
+        else {
+            Wegsuche ws = new Wegsuche(w, 0.30, gr, Gangart.FUSS);
+            Wegsuche.Weg r = ws.suche(WESTSPITZE[0], WESTSPITZE[1], ziel[0], ziel[1]);
+            double luft = Math.hypot(WESTSPITZE[0] - ziel[0], WESTSPITZE[1] - ziel[1]);
+            if (r == null) A.pruefe(false, f("Westspitze – Watt (%.0f %.0f, %.0f m)", ziel[0], ziel[1], luft), "kein Weg: " + ws.grund, "ein Weg");
+            else {
+                String bg = begehbar(w, r);
+                A.pruefe(r.fehlt() < 0.5 && bg == null && r.laenge() <= 1.3 * luft, f("Westspitze – Watt (%.0f %.0f): Länge gegen die Luftlinie von %.0f m, begehbar", ziel[0], ziel[1], luft),
+                        f("%.0f m, × %.2f, %s%s", r.laenge(), r.laenge() / luft, bg == null ? "ja" : bg, r.fehlt() >= 0.5 ? f(", endet %.0f m davor", r.fehlt()) : ""), "≤ 1,3; ja");
+                A.pruefe(r.ms() <= 3000, "… Rechenzeit (ms)", f("%.0f (grobes Gitter %d mal: %d Zellen in %.0f ms; fein %d Zellen; %.0f min zu Fuß)", r.ms(), ws.grob, ws.zellenGrob, ws.msGrob, r.zellen(), r.dauer() / 60), "≤ 3 000");
+            }
+        }
+    }
+
     static String begehbar(Gehwelt w, Wegsuche.Weg r) {
         double gr = Stand.grenze(1.80, 75);
         for (int i = 0; i + 1 < r.ost().length; i++) {

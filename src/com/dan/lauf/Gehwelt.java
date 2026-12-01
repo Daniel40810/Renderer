@@ -1,6 +1,7 @@
 package com.dan.lauf;
 
 import com.dan.core.gitter.Gelaende;
+import com.dan.core.gitter.Kornfeld;
 import com.dan.core.szene.Bauten;
 import com.dan.core.szene.Bruecken;
 import com.dan.core.szene.Gestalt;
@@ -29,11 +30,22 @@ import java.util.function.BiFunction;
  * <li><b>Belag:</b> aus der Gestaltkarte (Wege, Grasweg, Gras), außerhalb aus den Klassen der Rauheit (Watt, Sand).</li>
  * <li><b>Wasser</b> der Tide und Strom kommen von außen ({@link #wasserQuelle}, {@link #stromQuelle}); ohne sie ist die
  * Welt trocken.</li>
+ * <li><b>Watt</b> (seit FG3, Werkbuch 196, F331 A): Mit dem Boden des Sediments ({@link #korn}, EasyGSH-DB) ist das Watt
+ * nach seinem Schlickanteil Sandwatt, Mischwatt oder Schlick ({@link Belag#watt}); ohne ihn Watt wie bisher.</li>
+ * <li><b>Lahnungen und Buhnen</b> (seit FG3, F333 A): Die Körper „Lahnung“ und „Pfähle“ aus {@code bau/koerper.bin}
+ * sperren wie eine Wand ({@link #lahnungen}): Man geht um ihr Ende. „Steinbuhne“ ({@link #buhnen}) und das Deckwerk der
+ * Gestaltkarte sind {@link Belag#STEIN}: übersteigbar, langsam. Die Person geht dabei auf der Höhe des Geländes; die
+ * Schüttung der Buhne (0,6 m) hebt sie nicht.</li>
+ * <li><b>Bewegliche Hindernisse</b> (seit FG3, F334 A): {@link #hindernisse}, je Bild von außen gesetzt (die Pferdebusse
+ * mit ihren Pferden). Die Wegsuche kennt sie nicht.</li>
+ * <li><b>Wind</b> (seit FG3, F335 A) kommt von außen ({@link #windQuelle}).</li>
  * </ul>
  * Die Abfrage des Geländes gehört einem Faden: Eine Gehwelt nicht zwischen Fäden teilen; für einen zweiten Faden (die
  * Wegsuche) gibt {@link #fuerFaden} eine eigene über denselben Daten.
  */
 public final class Gehwelt implements Umwelt {
+    /** Seit FG3: der Sprung des Bodens, über den kein Schritt geht (wie {@code Geher.KANTE}). */
+    private static final double KANTE = com.dan.physics.gang.Geher.KANTE;
     /** Bis zu dieser Höhe über dem Boden des Gebäudes (m) zählt die Kante einer Wand zum Grundriss. */
     public static final double WANDFUSS = 0.05;
     /** Namen der Rauheitsklassen 1 … 8 (Schritt rauheit der Aufbereitung). */
@@ -44,6 +56,7 @@ public final class Gehwelt implements Umwelt {
     /** Seit FG2: die Decks von Anlegern und Stegen (null: keine). */
     public final Koerperdecks decks;
     private Gestalt.Kachel kachel;
+    private long ohneI = Long.MIN_VALUE, ohneJ = Long.MIN_VALUE;
     public final Bruecken bruecken;
     public final Gestalt gestalt;
     public final Grundrisse haeuser;
@@ -53,6 +66,17 @@ public final class Gehwelt implements Umwelt {
     public volatile BiFunction<Double, Double, double[]> wasserQuelle;
     /** Strom am Ort: {nach Ost, nach Nord} (m/s) oder null; null: kein Strom. */
     public volatile BiFunction<Double, Double, double[]> stromQuelle;
+    /** Seit FG3: der Boden des Sediments für das Watt (null: Watt ohne Unterschied). */
+    public volatile Kornfeld korn;
+    /** Seit FG3: die Flächen der Lahnungen (mit ihren Pfählen) und der Steinbuhnen (null: keine). */
+    public final Flaechen lahnungen, buhnen;
+    /**
+     * Seit FG3: bewegliche Hindernisse, je eines ein Zug von Punkten mit einem Halbmesser: {x0, y0, x1, y1, …, r} (m). Von
+     * außen je Bild gesetzt; null: keine.
+     */
+    public volatile double[][] hindernisse;
+    /** Seit FG3: der Wind in Kopfhöhe jetzt, mit der Böe: {nach Ost, nach Nord} (m/s); null: kein Wind. */
+    public volatile java.util.function.Supplier<double[]> windQuelle;
 
     /**
      * @param gel      das Gelände
@@ -74,6 +98,9 @@ public final class Gehwelt implements Umwelt {
         this.haeuser = new Grundrisse(bauten == null ? List.of() : waende(bauten));
         Koerperdecks d = koerper == null ? null : new Koerperdecks(koerper);
         this.decks = d == null || d.dreiecke == 0 ? null : d;
+        Flaechen l = koerper == null ? null : new Flaechen(koerper, "Lahnung", "Pfähle"), bu = koerper == null ? null : new Flaechen(koerper, "Steinbuhne");
+        this.lahnungen = l == null || l.zellen == 0 ? null : l;
+        this.buhnen = bu == null || bu.zellen == 0 ? null : bu;
     }
 
     private Gehwelt(Gehwelt w) {
@@ -84,6 +111,9 @@ public final class Gehwelt implements Umwelt {
         haeuser = w.haeuser;
         decks = w.decks;
         klasse = w.klasse;
+        korn = w.korn;
+        lahnungen = w.lahnungen;
+        buhnen = w.buhnen;
     }
 
     /**
@@ -163,6 +193,13 @@ public final class Gehwelt implements Umwelt {
             return wer;
         }
 
+        /** Seit FG3: Liegt ein Deck in den Zellen des Suchgitters um den Kreis? (Rasch; für die Frage, ob eine Kante nahe ist.) */
+        public boolean nah(double ost, double nord, double r) {
+            int i0 = (int) Math.floor((ost - r) / GITTER), i1 = (int) Math.floor((ost + r) / GITTER), j0 = (int) Math.floor((nord - r) / GITTER), j1 = (int) Math.floor((nord + r) / GITTER);
+            for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) if (gitter.containsKey(((long) j << 32) | (i & 0xFFFFFFFFL))) return true;
+            return false;
+        }
+
         /** Oberkante des Decks am Ort (m NHN); NaN, wo keins ist. */
         public double deck(double ost, double nord) {
             double[] h = new double[1];
@@ -173,6 +210,92 @@ public final class Gehwelt implements Umwelt {
         public String name(double ost, double nord) {
             int t = bei(ost, nord, null);
             return t < 0 ? null : steg[t] ? "Steg" : "Anleger";
+        }
+    }
+
+    /**
+     * Seit FG3: der Grundriss von Körpern (Lahnungen, Buhnen) als Raster von {@link #ZELLE} m: je Dreieck seine Fläche von
+     * oben und seine Kanten. Gesucht über Blöcke von {@link #BLOCK} Zellen; wo kein Block liegt, kostet die Frage einen Griff.
+     */
+    public static final class Flaechen {
+        public static final double ZELLE = 0.2;
+        private static final int BLOCK = 64;
+        /** Zahl der Körper und der belegten Zellen. */
+        public final int koerper, zellen;
+        private final java.util.HashMap<Long, long[]> bloecke = new java.util.HashMap<>();
+
+        Flaechen(Bauten b, String... anfang) {
+            int f = Bauten.FLOATS, nk = 0;
+            for (Bauten.Gebaeude g : b.gebaeude) {
+                boolean ja = false;
+                for (String a : anfang) ja |= g.name.startsWith(a);
+                if (!ja) continue;
+                nk++;
+                double[] x = new double[3], y = new double[3];
+                for (int d = g.erster; d + 2 < g.erster + g.scheitel; d += 3) {
+                    for (int k = 0; k < 3; k++) {
+                        x[k] = b.e0 + b.scheitel[(d + k) * f];
+                        y[k] = b.n0 - b.scheitel[(d + k) * f + 2];
+                    }
+                    // die Kanten, alle halbe Zelle
+                    for (int k = 0; k < 3; k++) {
+                        int m = (k + 1) % 3, n = Math.max(1, (int) Math.ceil(Math.hypot(x[m] - x[k], y[m] - y[k]) / (0.5 * ZELLE)));
+                        for (int i = 0; i <= n; i++) setze((long) Math.floor((x[k] + (x[m] - x[k]) * i / n) / ZELLE), (long) Math.floor((y[k] + (y[m] - y[k]) * i / n) / ZELLE));
+                    }
+                    // die Fläche: Mitten der Zellen im Dreieck
+                    double det = (y[1] - y[2]) * (x[0] - x[2]) + (x[2] - x[1]) * (y[0] - y[2]);
+                    if (Math.abs(det) < 1e-9) continue;
+                    long i0 = (long) Math.floor(Math.min(x[0], Math.min(x[1], x[2])) / ZELLE), i1 = (long) Math.floor(Math.max(x[0], Math.max(x[1], x[2])) / ZELLE);
+                    long j0 = (long) Math.floor(Math.min(y[0], Math.min(y[1], y[2])) / ZELLE), j1 = (long) Math.floor(Math.max(y[0], Math.max(y[1], y[2])) / ZELLE);
+                    for (long j = j0; j <= j1; j++)
+                        for (long i = i0; i <= i1; i++) {
+                            double px = (i + 0.5) * ZELLE, py = (j + 0.5) * ZELLE;
+                            double u = ((y[1] - y[2]) * (px - x[2]) + (x[2] - x[1]) * (py - y[2])) / det, v = ((y[2] - y[0]) * (px - x[2]) + (x[0] - x[2]) * (py - y[2])) / det;
+                            if (u >= 0 && v >= 0 && u + v <= 1) setze(i, j);
+                        }
+                }
+            }
+            koerper = nk;
+            int z = 0;
+            for (long[] bl : bloecke.values()) for (long w : bl) z += Long.bitCount(w);
+            zellen = z;
+        }
+
+        private static long schluessel(long bi, long bj) { return (bj << 32) | (bi & 0xFFFFFFFFL); }
+
+        private void setze(long i, long j) {
+            long[] bl = bloecke.computeIfAbsent(schluessel(Math.floorDiv(i, BLOCK), Math.floorDiv(j, BLOCK)), k -> new long[BLOCK]);
+            bl[(int) Math.floorMod(j, BLOCK)] |= 1L << Math.floorMod(i, BLOCK);
+        }
+
+        /** Liegt der Ort auf einer der Flächen? */
+        public boolean bei(double ost, double nord) {
+            long i = (long) Math.floor(ost / ZELLE), j = (long) Math.floor(nord / ZELLE);
+            long[] bl = bloecke.get(schluessel(Math.floorDiv(i, BLOCK), Math.floorDiv(j, BLOCK)));
+            return bl != null && (bl[(int) Math.floorMod(j, BLOCK)] >>> Math.floorMod(i, BLOCK) & 1) != 0;
+        }
+
+        /** Liegt eine der Flächen näher als r (m)? */
+        public boolean nah(double ost, double nord, double r) {
+            long i0 = (long) Math.floor((ost - r) / ZELLE), i1 = (long) Math.floor((ost + r) / ZELLE), j0 = (long) Math.floor((nord - r) / ZELLE), j1 = (long) Math.floor((nord + r) / ZELLE);
+            long b0 = Math.floorDiv(i0, BLOCK), b1 = Math.floorDiv(i1, BLOCK), c0 = Math.floorDiv(j0, BLOCK), c1 = Math.floorDiv(j1, BLOCK);
+            double r2 = r * r;
+            for (long bj = c0; bj <= c1; bj++)
+                for (long bi = b0; bi <= b1; bi++) {
+                    long[] bl = bloecke.get(schluessel(bi, bj));
+                    if (bl == null) continue;
+                    for (long j = Math.max(j0, bj * BLOCK); j <= Math.min(j1, bj * BLOCK + BLOCK - 1); j++) {
+                        long zeile = bl[(int) (j - bj * BLOCK)];
+                        if (zeile == 0) continue;
+                        double dy = Math.max(0, Math.max(j * ZELLE - nord, nord - (j + 1) * ZELLE));
+                        for (long i = Math.max(i0, bi * BLOCK); i <= Math.min(i1, bi * BLOCK + BLOCK - 1); i++) {
+                            if ((zeile >>> (i - bi * BLOCK) & 1) == 0) continue;
+                            double dx = Math.max(0, Math.max(i * ZELLE - ost, ost - (i + 1) * ZELLE));
+                            if (dx * dx + dy * dy < r2) return true;
+                        }
+                    }
+                }
+            return false;
         }
     }
 
@@ -216,8 +339,15 @@ public final class Gehwelt implements Umwelt {
         Gestalt.Kachel k = kachel;
         double s = gestalt.zelle * gestalt.n;
         if (k == null || ost < k.ost() || ost >= k.ost() + s || nord < k.nord() || nord >= k.nord() + s) {
+            // seit FG3: auch das Feld ohne Kachel merken (im Watt fragt die Wegsuche Millionen Orte außerhalb der Karte)
+            long fi = (long) Math.floor(ost / s), fj = (long) Math.floor(nord / s);
+            if (fi == ohneI && fj == ohneJ) return Gestalt.KEINE;
             k = gestalt.kachel(ost, nord);
-            if (k == null) return Gestalt.KEINE;
+            if (k == null) {
+                ohneI = fi;
+                ohneJ = fj;
+                return Gestalt.KEINE;
+            }
             kachel = k;
         }
         int i = Math.max(0, Math.min(gestalt.n - 1, (int) Math.floor((ost - k.ost()) / gestalt.zelle)));
@@ -239,6 +369,20 @@ public final class Gehwelt implements Umwelt {
     @Override public boolean begehbar(double ost, double nord, double r) {
         if (Float.isNaN(boden.hoehe(ost, nord, 1)) && (decks == null || decks.name(ost, nord) == null)) return false;
         if (!haeuser.frei(ost, nord, r)) return false;
+        if (lahnungen != null && lahnungen.nah(ost, nord, r)) return false;                 // seit FG3
+        if (!freiVonHindernissen(ost, nord, r)) return false;
+        // seit FG3: ein großer Kreis (die Wegsuche fragt so, ob es eng ist) ist nicht frei, wenn die Kante eines Decks in ihm liegt
+        if (r >= 0.7 && decks != null && decks.nah(ost, nord, r)) {
+            double h = boden(ost, nord), q = 0.7071 * r;
+            if (Math.abs(boden(ost + r, nord) - h) > KANTE || Math.abs(boden(ost - r, nord) - h) > KANTE || Math.abs(boden(ost, nord + r) - h) > KANTE || Math.abs(boden(ost, nord - r) - h) > KANTE
+                    || Math.abs(boden(ost + q, nord + q) - h) > KANTE || Math.abs(boden(ost - q, nord + q) - h) > KANTE || Math.abs(boden(ost + q, nord - q) - h) > KANTE || Math.abs(boden(ost - q, nord - q) - h) > KANTE) return false;
+        }
+        if (r > 1.0 && gestalt != null && (art(ost, nord) != Gestalt.KEINE || art(ost + r, nord + r) != Gestalt.KEINE || art(ost - r, nord - r) != Gestalt.KEINE)) {
+            // seit FG3: ein großer Kreis (die Wegsuche fragt mit bis zu 1,5 m, ob es eng ist) wird alle 0,5 m getastet
+            for (double y = -r; y <= r + 1e-9; y += 0.5)
+                for (double x = -r; x <= r + 1e-9; x += 0.5)
+                    if (x * x + y * y <= r * r + 1e-9 && gesperrt(ost + x, nord + y)) return false;
+        }
         return !(gesperrt(ost, nord) || gesperrt(ost + r, nord) || gesperrt(ost - r, nord) || gesperrt(ost, nord + r) || gesperrt(ost, nord - r));
     }
 
@@ -254,15 +398,50 @@ public final class Gehwelt implements Umwelt {
         return new double[] {d, uv == null || Double.isNaN(uv[0]) ? 0 : uv[0], uv == null || Double.isNaN(uv[1]) ? 0 : uv[1]};
     }
 
+    /** Seit FG3 (F334 A): Ist der Kreis frei von den beweglichen Hindernissen ({@link #hindernisse})? */
+    public boolean freiVonHindernissen(double ost, double nord, double r) {
+        double[][] h = hindernisse;
+        if (h == null) return true;
+        for (double[] z : h) {
+            if (z == null || z.length < 3) continue;
+            double m = z[z.length - 1] + r, m2 = m * m;
+            if (z.length == 3) {
+                if ((ost - z[0]) * (ost - z[0]) + (nord - z[1]) * (nord - z[1]) < m2) return false;
+                continue;
+            }
+            for (int i = 0; i + 3 < z.length - 1; i += 2) {
+                double dx = z[i + 2] - z[i], dy = z[i + 3] - z[i + 1], l2 = dx * dx + dy * dy;
+                double t = l2 > 0 ? Math.max(0, Math.min(1, ((ost - z[i]) * dx + (nord - z[i + 1]) * dy) / l2)) : 0;
+                double px = z[i] + t * dx - ost, py = z[i + 1] + t * dy - nord;
+                if (px * px + py * py < m2) return false;
+            }
+        }
+        return true;
+    }
+
+    @Override public double[] wind(double ost, double nord) {
+        java.util.function.Supplier<double[]> w = windQuelle;
+        return w == null ? null : w.get();
+    }
+
+    /** Seit FG3: der Anteil des Schlicks im Boden am Ort (0 … 1); NaN ohne den Boden des Sediments. */
+    public double schlick(double ost, double nord) {
+        Kornfeld k = korn;
+        if (k == null || ost < k.x0 || nord < k.y0 || ost > k.x0 + k.nx * k.zelle || nord > k.y0 + k.ny * k.zelle) return Double.NaN;
+        return k.wert(Kornfeld.SCHLICK, ost, nord);
+    }
+
     @Override public Belag belag(double ost, double nord) {
         if (aufDeck(ost, nord)) return Belag.WEG;
         int a = art(ost, nord);
         if (a == Gestalt.GRASWEG) return Belag.GRASWEG;
         if (Gestalt.weg(a)) return Belag.WEG;
+        if (buhnen != null && buhnen.bei(ost, nord)) return Belag.STEIN;                     // seit FG3 (F333 A)
         if (Gestalt.wasser(a)) return Belag.WATT;
+        if (a == Gestalt.DECKWERK) return Belag.STEIN;
         if (a != Gestalt.KEINE) return Belag.ABSEITS;
         int q = klasseAm(ost, nord);
-        return q == 2 ? Belag.SAND : q == 1 || q == 7 ? Belag.WATT : Belag.ABSEITS;
+        return q == 2 ? Belag.SAND : q == 8 ? Belag.STEIN : q == 1 || q == 7 ? Belag.watt(schlick(ost, nord)) : Belag.ABSEITS;
     }
 
     private int klasseAm(double ost, double nord) {
@@ -277,8 +456,13 @@ public final class Gehwelt implements Umwelt {
         if (kd != null) return kd;
         if (bruecken != null && !Double.isNaN(bruecken.deck(ost, nord))) return "Brücke";
         int a = art(ost, nord);
+        if (!Gestalt.weg(a) && buhnen != null && buhnen.bei(ost, nord)) return "Steinbuhne";   // seit FG3
         if (a != Gestalt.KEINE) return Gestalt.name(a);
         int q = klasseAm(ost, nord);
+        if (q == 1 || q == 7) {
+            Belag b = Belag.watt(schlick(ost, nord));
+            return b == Belag.SANDWATT ? "Sandwatt" : b == Belag.MISCHWATT ? "Mischwatt" : b == Belag.SCHLICK ? "Schlickwatt" : "Watt";
+        }
         return q >= 1 && q < KLASSE.length ? KLASSE[q] : "Watt";
     }
 }
