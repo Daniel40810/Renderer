@@ -1,0 +1,51 @@
+#version 460
+// bedeckt.comp – render.air (seit Wetter W2, Wetter-Werkbuch 5): die Himmelsansicht unter Wolken. Eine Gruppe aus 256 Fäden,
+// je Faden eine Spalte (Azimut). Erst die Bestrahlung einer waagerechten Fläche aus der klaren Ansicht (Σ L cos θ dω), dazu
+// die Sonne und der Mond (klar, aus der Anwendung); unter der Decke kommt davon der Anteil T_d an (Zweistrom). Der bedeckte
+// Himmel nach CIE (Moon und Spencer 1942): L(θ) = L_z (1 + 2 cos θ) / 3, E = 7π/9 L_z; unter dem Horizont der Boden mit
+// der Albedo, L = a E / π. Ausgabe: zwischen klar und bedeckt nach dem Gewicht (Bedeckung², vom Wetter).
+#include "/com/dan/core/gpu/luft.glsl"
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, rgba32f) uniform writeonly image2D aus;
+layout(set = 0, binding = 1) uniform sampler2D klar;
+layout(set = 0, binding = 2, std430) readonly buffer Werte { Himmelswerte hw; };
+layout(push_constant) uniform Push {
+    vec4 eDirekt;   // rgb Bestrahlung einer waagerechten Fläche durch Sonne und Mond ohne Wolken (lx); w Gewicht (0 … 1)
+    vec4 info;      // x Durchlässigkeit der Decke T_d, y Albedo des Bodens, zw 0
+};
+shared vec3 summe[256];
+
+void main() {
+    int x = int(gl_LocalInvocationID.x);
+    float h = hw.sonne.w;
+    vec3 e = vec3(0.0);
+    if (x < ANSICHT_W) {
+        float dAz = 2.0 * L_PI / float(ANSICHT_W);
+        for (int y = 0; y < ANSICHT_H; y++) {
+            vec2 uv = (vec2(x, y) + 0.5) / vec2(ANSICHT_W, ANSICHT_H);
+            vec3 d = ansichtRichtung(uv, h);
+            if (d.y <= 0.0) continue;
+            float z0 = acos(clamp(ansichtRichtung(vec2(uv.x, float(y) / float(ANSICHT_H)), h).y, -1.0, 1.0));
+            float z1 = acos(clamp(ansichtRichtung(vec2(uv.x, float(y + 1) / float(ANSICHT_H)), h).y, -1.0, 1.0));
+            float dOmega = sqrt(max(0.0, 1.0 - d.y * d.y)) * abs(z1 - z0) * dAz;
+            e += texelFetch(klar, ivec2(x, y), 0).rgb * d.y * dOmega;
+        }
+    }
+    summe[x] = e;
+    barrier();
+    for (int s = 128; s > 0; s >>= 1) {
+        if (x < s) summe[x] += summe[x + s];
+        barrier();
+    }
+    vec3 E = (summe[0] + eDirekt.rgb) * info.x;
+    vec3 Lz = 9.0 * E / (7.0 * L_PI);
+    float wgt = clamp(eDirekt.w, 0.0, 1.0);
+    if (x >= ANSICHT_W) return;
+    for (int y = 0; y < ANSICHT_H; y++) {
+        vec2 uv = (vec2(x, y) + 0.5) / vec2(ANSICHT_W, ANSICHT_H);
+        vec3 d = ansichtRichtung(uv, h);
+        vec3 Lb = d.y >= 0.0 ? Lz * (1.0 + 2.0 * d.y) / 3.0 : info.y * E / L_PI;
+        vec3 Lk = texelFetch(klar, ivec2(x, y), 0).rgb;
+        imageStore(aus, ivec2(x, y), vec4(mix(Lk, Lb, wgt), 1.0));
+    }
+}

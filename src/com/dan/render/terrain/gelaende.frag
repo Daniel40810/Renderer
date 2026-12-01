@@ -30,6 +30,10 @@ layout(set = 0, binding = 14) uniform sampler2D gestaltAnsicht;
 // seit S6c-2 (Seegang Werkbuch 82, SF93 A): das Bild des Auflaufs (physics.swash, swash_bild.comp) – je Zelle (h, Stand
 // relativ zum Ruhewasser, Sekunden seit nass oder −1, versickert oberhalb der Front), danach je Zeile der Spülsaum (m quer)
 layout(set = 0, binding = 15, std430) readonly buffer SwashBild { vec4 swb[]; };
+// seit Wetter W2 (Wetter-Werkbuch 5): das Wetter aus render.wetter – Schatten der Wolken, Nässe, Schnee; ohne Wetter neutral
+#define WETTER_WERTE 16
+#define WETTER_WOLKEN 17
+#include "/com/dan/core/gpu/wetter.glsl"
 layout(push_constant) uniform Push { ivec4 p; };
 layout(location = 0) in vec3 vRel;
 layout(location = 1) in vec3 vN;
@@ -237,6 +241,62 @@ float gras(vec2 p, int art) {
     if (art == 9) m *= muster(0.9 + 0.2 * rauschG(p * 1.1 + 23.0), 1.0, 0.9);
     return m;
 }
+// ---- seit Wetter W6b (Wetter-Werkbuch 9, Befund W6a): Nahstruktur des Sands -------------------------------------------
+// Trockener Sand und abgetrocknetes Watt hatten außer den Rippeln aus dem Sediment (nur, wo Wasser sie formte) keine
+// Struktur: Aus wenigen Metern füllte die Fläche das Bild glatt und einfarbig („der steile Blick zeigt kein Bild“).
+// Dazu jetzt die Körnung der Farbe (vier Maßstäbe, Mittel 1) und auf trockenem Sand Windrippel (Länge 10 cm, Höhe rund
+// 5 mm, Kämme leicht gebogen und heller, seit W6d quer zum Wind der Szene [G]); beides blendet mit dem Fuß des Bildpunkts aus wie die
+// Muster der Gestalt. Stärke in flugFarbe.w (Gelaendebild.sandStruktur, 0: aus).
+// Ort fest in der Welt (m; x Ost, y Süd) aus dem Index der feinsten Stufe, periodisch nach 4096 Zellen – alle Frequenzen
+// sind so gewählt, dass 4096 · Zelle ein Vielfaches ihrer Periode ist (keine Naht für Zellen von 1/4, 1/2, 1 m).
+vec2 sandOrt() {
+    float c = st[0].geo.z;
+    return vec2(float(st[0].idx.x & 4095), float(st[0].idx.y & 4095)) * c + vec2(vRel.x - st[0].geo.x, vRel.z - st[0].geo.y);
+}
+float sandDetail(float fuss, float s) { return clamp(2.0 - fuss / s, 0.0, 1.0); }
+// seit W6c (Lauf W6b: Streuung 0,009, zu zart) die Körnung kräftiger, die feinen Maßstäbe stärker
+float sandKorn(vec2 sp, float fuss) {
+    return 1.0 + 0.14 * (rauschG(sp * 1.0) - 0.5) * sandDetail(fuss, 0.5) + 0.16 * (rauschG(sp * 4.0 + 11.0) - 0.5) * sandDetail(fuss, 0.12)
+               + 0.16 * (rauschG(sp * 16.0 + 5.0) - 0.5) * sandDetail(fuss, 0.03) + 0.14 * (rauschG(sp * 64.0 + 3.0) - 0.5) * sandDetail(fuss, 0.008);
+}
+vec3 rauschGD(vec2 v);    // unten (Auflauf)
+// Ein Feld der Windrippel mit fester Richtung d (Bogenmaß, von Ost nach Süd): Kämme quer zu d (Länge 10 cm), gebogen
+// durch eine Verzerrung der Phase W(q, s) – Rauschen über rund 8 m längs der Kämme und 32 m quer, Stärke A (rad) [G].
+// Seit W6f: Bis W6e drehte ein Rauschen die Richtung selbst; gedreht wird dabei um den Ursprung des Orts, Kilometer
+// entfernt, und die Phase änderte sich über den Bildpunkt um ein Vielfaches – die Rippel wurden je nach Ort zwei- bis
+// zehnmal zu fein und flimmerten (Lauf W6e, W6_Rippel_Japsand_*.png). Die Verzerrung neigt die Kämme meist um 5°
+// (mit Wind; ohne 10°), höchstens um rund 20° (35°), ändert die Länge kaum (± 2 %); kv ist der Verlauf der Phase.
+vec2 sandRippelFeld(vec2 sp, float d, float A, float aw, out float hell) {
+    const float LAM = 0.1, K = 6.2831853 / LAM, L = 8.0, KM = 6.2831853 / (10.0 * LAM);
+    vec2 dw = vec2(cos(d), sin(d)), qw = vec2(-dw.y, dw.x);                       // quer zu den Kämmen, längs (Ost, Süd)
+    float s = dot(sp, dw), q = dot(sp, qw);
+    vec3 w = rauschGD(vec2(q / L, s / (4.0 * L)) + vec2(17.0 + 31.0 * d, 5.0));
+    float mq = KM * q;
+    float ph = 6.2831853 * fract(s / LAM + (0.9 * sin(mq) + A * (w.x - 0.5)) / 6.2831853);   // in Umläufen, dann klein
+    vec2 kv = K * dw + 0.9 * KM * cos(mq) * qw + A * (w.y / L * qw + w.z / (4.0 * L) * dw);
+    float hoch = 0.005 * (0.7 + 0.3 * rauschG(sp * 0.75 + 9.0));
+    hell = 1.0 + 0.10 * aw * (cos(ph) + 0.35 * cos(2.0 * ph));
+    return kv * (-aw * 0.5 * hoch * (sin(ph) + 0.35 * sin(2.0 * ph)));
+}
+// Neigung der Windrippel (dz/dOst, dz/dSüd) mit Gewicht aw (0 … 1); hell: Faktor der Albedo, Kämme heller, Täler dunkler
+// (feiner Sand, Schwerminerale in den Tälern, Schatten des Himmels; Mittel 1 [G]) – seit W6c, damit die Rippel auch bei
+// flacher Sonne von vorn und bei bedecktem Himmel zu sehen sind.
+// Seit W6d quer zum Wind der Szene (Gelaendebild.wind: folgt ihm, solange er Sand bewegt); ohne Wind eine feste Richtung.
+// Seit W6f in Schritten von 15°: Jede Richtung ist ein festes Feld in der Welt; dreht der Wind, blendet das eine Feld
+// über ein Zehntel des Schritts ins nächste (dort liegen kurz zwei Scharen übereinander, wie nach einem Winddreher).
+// Eine stetig gedrehte Richtung ließe die Rippel bei jedem Schritt des Winds um den fernen Ursprung wandern [G].
+vec2 sandRippel(vec2 sp, float aw, out float hell) {
+    const float SEKTOR = 0.26179939;                                             // 15°
+    bool wind = sandWind.y > 0.5;
+    float d = wind ? sandWind.x : 0.0, A = wind ? 120.0 : 240.0;                 // gebogen: mit Wind schwächer [G]
+    float u = d / SEKTOR, j = floor(u), f = smoothstep(0.45, 0.55, u - j);
+    float h0 = 1.0, h1 = 1.0;
+    vec2 g0 = vec2(0.0), g1 = vec2(0.0);
+    if (f < 1.0) g0 = sandRippelFeld(sp, j * SEKTOR, A, aw, h0);
+    if (f > 0.0) g1 = sandRippelFeld(sp, (j + 1.0) * SEKTOR, A, aw, h1);
+    hell = mix(h0, h1, f);
+    return mix(g0, g1, f);
+}
 // Rauschen mit seiner Ableitung (Wert, d/dx, d/dy), dasselbe Feld wie rauschG.
 vec3 rauschGD(vec2 v) {
     vec2 i = floor(v), f = v - i;
@@ -341,21 +401,43 @@ void main() {
     float nasseAll = nasse() * watt;
     if (imSwash) nasseAll = max(nasseAll, swNass * mix(SW_GRAS, 1.0, watt));
     vec3 a = vAlb * (1.0 - nass.y * nasseAll) * (1.0 - bod.x * clamp(schlick / max(bod.y, 1e-6), 0.0, 1.0) * watt);
+    // seit Wetter W2: nasser Boden ist dunkler (30 %, auf dem Watt schon gerechnet) [G]; Sonne und Mond durch die Wolken am Ort
+    float wn = wetterNass();
+    a *= 1.0 - 0.3 * wn * (1.0 - watt);
+    // seit Wetter W6b: Nahstruktur des Sands (Körnung überall auf Watt und Sand; Windrippel, wo er trocken ist und das
+    // Sediment keine Rippel trägt)
+    float sandS = flugFarbe.w * watt;
+    if (sandS > 0.0 && fuss < 1.0) {
+        vec2 sp = sandOrt();
+        a *= mix(1.0, sandKorn(sp, fuss), sandS);
+        // trocken ab der Restnässe gezählt (sonst trug knochentrockener Sand höchstens 40 % der Rippel, Befund W6d); die Flut
+        // löscht Windrippel, Regen nicht (wn bleibt draußen)
+        float nRest = nass.w > 0.5 ? 0.0 : nass.x;
+        float trocken = 1.0 - smoothstep(nRest + 0.05, nRest + 0.35, nasseAll);
+        float aw = sandS * trocken * clamp(0.1 / (2.0 * fuss) - 1.0, 0.0, 1.0) * (1.0 - clamp(8.0 * length(gr), 0.0, 1.0));
+        if (aw > 0.0) {
+            float hell;
+            vec2 gs = sandRippel(sp, aw, hell);
+            n = normalize(n + vec3(-gs.x, 0.0, -gs.y));
+            a *= hell;
+        }
+    }
+    float wsS = wetterSonne(vRel, hw.sonne.xyz), wsM = wetterSonne(vRel, hw.mond.xyz);
     // Seit P12a der Schatten der Häuser auf Sonne oder Mond; ohne Häuser (bauInfo.x = 0) genau der Ausdruck wie vorher
     float bs = bauSchatten(vRel, normalize(vN)), bsS = bauInfo.y < 0.5 ? bs : 1.0, bsM = bauInfo.y > 0.5 ? bs : 1.0;
     vec3 E;
     if (bauInfo.x > 0.5)
-        E = sonne(hw.sonne.xyz, hw.sonneE.rgb * hw.farbe.rgb, h) * max(0.0, dot(n, hw.sonne.xyz)) * (vSicht * bsS)
-          + sonne(hw.mond.xyz, hw.mondE.rgb * hw.farbeM.rgb, h) * max(0.0, dot(n, hw.mond.xyz)) * bsM
+        E = sonne(hw.sonne.xyz, hw.sonneE.rgb * hw.farbe.rgb, h) * max(0.0, dot(n, hw.sonne.xyz)) * (vSicht * bsS * wsS)
+          + sonne(hw.mond.xyz, hw.mondE.rgb * hw.farbeM.rgb, h) * max(0.0, dot(n, hw.mond.xyz)) * bsM * wsM
           + himmel.rgb * (0.5 + 0.5 * n.y) + boden.rgb * (0.5 - 0.5 * n.y);
     else
-        E = sonne(hw.sonne.xyz, hw.sonneE.rgb * hw.farbe.rgb, h) * max(0.0, dot(n, hw.sonne.xyz)) * vSicht
-          + sonne(hw.mond.xyz, hw.mondE.rgb * hw.farbeM.rgb, h) * max(0.0, dot(n, hw.mond.xyz))
+        E = sonne(hw.sonne.xyz, hw.sonneE.rgb * hw.farbe.rgb, h) * max(0.0, dot(n, hw.sonne.xyz)) * vSicht * wsS
+          + sonne(hw.mond.xyz, hw.mondE.rgb * hw.farbeM.rgb, h) * max(0.0, dot(n, hw.mond.xyz)) * wsM
           + himmel.rgb * (0.5 + 0.5 * n.y) + boden.rgb * (0.5 - 0.5 * n.y);
     vec3 L = a / L_PI * E;
     // ---- seit P12b: Gestalt des Geländes (ohne Karte oder ausgeschaltet bleibt L, wie es ist)
     gFuss = fuss;
-    float grundFaktor = 1.0;
+    float grundFaktor = 1.0, wasserAnteil = 0.0;
     if (gLage.w > 0.5 && fuss < 2.0 * gInfo.y) {
         vec2 ort = vec2(vRel.x, -vRel.z);                                       // Ost, Nord relativ zum Auge
         vec2 u = (ort - gLage.xy) / gLage.z - 0.5;
@@ -400,12 +482,13 @@ void main() {
             float nh = clamp(dot(nW, hv), 1e-3, 1.0), m2 = 0.006, t2 = (1.0 - nh * nh) / (nh * nh);
             float D = exp(-t2 / m2) / (L_PI * m2 * nh * nh * nh * nh);
             float bsG = bauInfo.y < 0.5 ? bs : 1.0;
-            vec3 Es = sonne(l, hw.sonneE.rgb * hw.farbe.rgb, h) * vSicht * bsG;
+            vec3 Es = sonne(l, hw.sonneE.rgb * hw.farbe.rgb, h) * vSicht * bsG * wsS;
             vec3 glanz = Es * F * D / (4.0 * cv);
             vec3 Ew = himmel.rgb + Es * max(0.0, l.y);
             vec3 Lw = F * Lh + (1.0 - F) * vec3(0.03, 0.035, 0.025) / L_PI * Ew + glanz;
             vec3 Lgrund = L;
             L = mix(L, Lw, wW * fW);
+            wasserAnteil = wW * fW;
             // F134 A: Steht hydro höher, gilt hydro. Das Wasserbild schätzt die Albedo des Grunds aus diesem Bild; unter der
             // Flut ist der Grund das Gelände, nicht der Spiegel des Gestaltwassers: Faktor zum Grund im Alpha (sonst 1)
             float yL = dot(L, vec3(0.2126, 0.7152, 0.0722));
@@ -427,7 +510,7 @@ void main() {
         vec3 l = hw.sonne.xyz, hv = normalize(l + v);
         float nh = clamp(dot(nW, hv), 1e-3, 1.0), t2 = (1.0 - nh * nh) / (nh * nh);
         float bsG = bauInfo.y < 0.5 ? bs : 1.0;
-        vec3 Es = sonne(l, hw.sonneE.rgb * hw.farbe.rgb, h) * vSicht * bsG;
+        vec3 Es = sonne(l, hw.sonneE.rgb * hw.farbe.rgb, h) * vSicht * bsG * wsS;
         float mF = 0.006, mG = 0.03;
         float DF = exp(-t2 / mF) / (L_PI * mF * nh * nh * nh * nh), DG = exp(-t2 / mG) / (L_PI * mG * nh * nh * nh * nh);
         vec3 spiegelF = F * Lh + Es * F * DF / (4.0 * cv), spiegelG = F * Lh + Es * F * DG / (4.0 * cv);
@@ -449,5 +532,13 @@ void main() {
                 + 0.5 * (himmel.rgb + boden.rgb);
         L = mix(L, flugFarbe.rgb / L_PI * Ek, deck);
     }
+    // seit Wetter W2: Glanz des nassen Bodens (Spiegel des Himmels, Fresnel, die Hälfte) und die Schneedecke (Albedo 0,86) [G]
+    float sn = wetterSchnee(vRel, normalize(vN), max(watt, wasserAnteil));
+    if (wn > 0.02 && wasserAnteil < 0.99) {
+        vec3 v = -normalize(vRel), r = reflect(-v, n);
+        float F = 0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
+        L += wn * 0.5 * F * (1.0 - wasserAnteil) * (1.0 - sn) * ansicht(gestaltAnsicht, normalize(vec3(r.x, max(r.y, 0.01), r.z)), hw.sonne.w);
+    }
+    if (sn > 0.0) L = mix(L, vec3(0.86, 0.88, 0.92) / L_PI * E, sn);
     farbe = vec4(min(L * hw.sonneE.w, vec3(60000.0)), grundFaktor);
 }

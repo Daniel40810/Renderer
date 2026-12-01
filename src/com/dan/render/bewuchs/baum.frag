@@ -11,6 +11,10 @@ layout(set = 0, binding = 8) uniform sampler2D ansichtT;
 #define BAU_SCHATTEN_BILD 9
 #define BAU_SCHATTEN_WERTE 4
 #include "/com/dan/core/gpu/bauschatten.glsl"
+// seit Wetter W4 (WF33 A): Schnee auf Halmen und Laub, Schatten der Wolken (10 und 11 gehören den Halmen, halm.vert)
+#define WETTER_WERTE 12
+#define WETTER_WOLKEN 13
+#include "/com/dan/core/gpu/wetter.glsl"
 layout(location = 0) in vec3 vRel;
 layout(location = 1) in vec3 vN;
 layout(location = 2) in vec3 vCol;
@@ -38,12 +42,14 @@ void main() {
     if (dot(n, v) < 0.0) n = -n;
     float h = max(0.5, vRel.y + augeLo.w);
     float bs = bauSchatten(vRel, n);
-    float bsS = bauInfo.y < 0.5 ? bs : 1.0, bsM = bauInfo.y > 0.5 ? bs : 1.0;
+    float bsS = (bauInfo.y < 0.5 ? bs : 1.0) * wetterSonne(vRel, hw.sonne.xyz), bsM = (bauInfo.y > 0.5 ? bs : 1.0) * wetterSonne(vRel, hw.mond.xyz);
     vec3 Es = sonne(hw.sonne.xyz, hw.sonneE.rgb * hw.farbe.rgb, h) * bsS, Em = sonne(hw.mond.xyz, hw.mondE.rgb * hw.farbeM.rgb, h) * bsM;
     float durchL = laub ? 0.35 : 0.0;
     vec3 E = Es * (max(0.0, dot(n, hw.sonne.xyz)) + durchL * max(0.0, -dot(n, hw.sonne.xyz)))
            + Em * (max(0.0, dot(n, hw.mond.xyz)) + durchL * max(0.0, -dot(n, hw.mond.xyz)))
            + himmelE(n) + durchL * himmelE(-n);
-    vec3 L = vCol / L_PI * E;
+    // seit W4: Schnee auf Halmen und Laub (Albedo 0,86 [G]), nach der Normalen vor dem Umklappen
+    vec3 alb = mix(vCol, vec3(0.86), wetterSchneeHalm(vRel, normalize(vN), laub));
+    vec3 L = alb / L_PI * E;
     farbe = vec4(min(L * hw.sonneE.w, vec3(60000.0)), 1.0);
 }

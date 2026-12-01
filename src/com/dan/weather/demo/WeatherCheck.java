@@ -392,8 +392,72 @@ public final class WeatherCheck {
             check(Math.abs(su.wind() - sv.wind()) < 1e-6 && Math.abs(su.pressure() - sv.pressure()) < 1e-6,
                     "Wechsel in dieselbe Lage ändert nichts; ohne inertia, change und Nässe bleibt alles wie bisher");
         }
+        wetterW1();
         lines.add(bad == 0 ? "Alles in Ordnung." : bad + " Fehler.");
         return lines;
+    }
+
+    /** Seit Wetter W1: Schnee, Hagel, Niederschlagsart, die neuen Regiebücher und alte Zieltabellen mit 14 Spalten. */
+    private void wetterW1() {
+        // alle Regiebücher als Text hin und zurück
+        boolean rt = true;
+        for (Scenario sc : Scenario.all()) {
+            Scenario b = Scenario.parse(sc.toText());
+            rt &= b.name().equals(sc.name()) && b.steps().size() == sc.steps().size();
+            for (int i = 0; rt && i < sc.steps().size(); i++)
+                for (Weather.Var v : Weather.Var.values()) rt &= Double.compare(sc.steps().get(i).value(v), b.steps().get(i).value(v)) == 0;
+        }
+        check(rt && Scenario.all().size() == 8, f("Wetter W1: %d Regiebücher, alle als Text hin und zurück gleich (auch SNOW und HAIL)", Scenario.all().size()));
+        // Schneesturm
+        Scenario sn = Scenario.snowStorm();
+        List<Weather.Snapshot> rs = Weather.run(sn, at(sn.startHour()), sn.hours(), 300, 1885);
+        double sMax = 0, vMin = 99, tMax = -99;
+        boolean typ = true;
+        for (Weather.Snapshot r : rs) {
+            sMax = Math.max(sMax, r.snow());
+            if (r.phase() == Weather.Phase.SCHNEESTURM) { vMin = Math.min(vMin, r.effectiveVisibilityKm()); typ &= r.snow() < 0.05 || r.precipType() == Weather.PrecipType.SCHNEE; tMax = Math.max(tMax, r.temperature()); }
+        }
+        Weather.Snapshot sEnd = rs.get(rs.size() - 1);
+        check(sMax > 3.0 && vMin < 0.6 && typ && tMax < 0 && sEnd.snow() < 0.05,
+                f("„Ein Schneesturm“: bis %.1f cm/h Schnee, Sicht bis %.0f m, im Sturm Schnee bei höchstens %.1f °C, am Ende %.2f cm/h", sMax, vMin * 1000, tMax, sEnd.snow()));
+        // Hagelschauer
+        Scenario hs = Scenario.hailShower();
+        List<Weather.Snapshot> rh = Weather.run(hs, at(hs.startHour()), hs.hours(), 60, 1885);
+        Weather.Snapshot hMax = rh.get(0);
+        double rMaxH = 0;
+        int thMax = 0;
+        for (Weather.Snapshot r : rh) { if (r.hail() > hMax.hail()) hMax = r; rMaxH = Math.max(rMaxH, r.rain()); thMax = Math.max(thMax, r.thunder()); }
+        check(hMax.hail() > 0.6 && hMax.precipType() == Weather.PrecipType.HAGEL && rMaxH > 10 && thMax >= 2 && rh.get(rh.size() - 1).hail() < 0.05,
+                f("„Ein Hagelschauer“: Hagel bis %.2f um %s (%s), Regen bis %.1f mm/h, Gewitter %d", hMax.hail(), hhmm(hourOf(hMax.time())), hMax.precipType().label, rMaxH, thMax));
+        // Landregen und Niesel
+        Scenario lr = Scenario.steadyRain();
+        List<Weather.Snapshot> rl = Weather.run(lr, at(lr.startHour()), lr.hours(), 300, 1885);
+        double lo = 99, hi = 0;
+        boolean reg = true;
+        for (Weather.Snapshot r : rl) {
+            double h = hourOf(r.time());
+            if (h >= 9 && h <= 14) { lo = Math.min(lo, r.rain()); hi = Math.max(hi, r.rain()); reg &= r.precipType() == Weather.PrecipType.REGEN; }
+        }
+        Weather.Snapshot ni = byHour(rl, 20);
+        check(lo > 2.0 && hi < 3.0 && reg && ni.precipType() == Weather.PrecipType.NIESEL,
+                f("„Landregen“: 09–14 Uhr %.1f–%.1f mm/h Regen aus Nimbostratus; 20 Uhr %s (%.2f mm/h, %s)", lo, hi, ni.precipType().label, ni.rain(), ni.cloud()));
+        // Wintertag
+        Scenario wt = Scenario.winterDay();
+        List<Weather.Snapshot> rw = Weather.run(wt, at(wt.startHour()), wt.hours(), 300, 1885);
+        double tMin = 99, snowMid = byHour(rw, 15.5).snow(), snowEve = byHour(rw, 20).snow();
+        for (Weather.Snapshot r : rw) tMin = Math.min(tMin, r.temperature());
+        check(tMin < -6 && snowMid > 0.4 && snowMid < 0.8 && snowEve > 1.0 && rw.get(rw.size() - 1).snow() < 0.05 && byHour(rw, 15.5).precipType() == Weather.PrecipType.SCHNEE,
+                f("„Ein Wintertag“: bis %.1f °C, 15:30 %.2f cm/h Schnee, 20:00 %.2f cm/h, in der Nacht kein Schnee", tMin, snowMid, snowEve));
+        // eine Zieltabelle einer App mit den alten 14 Spalten gilt weiter (Schnee und Hagel 0)
+        Weather old = new Weather();
+        double[][] tg = new double[13][];
+        for (int i = 0; i < 13; i++) tg[i] = java.util.Arrays.copyOf(Weather.target(Weather.Phase.values()[i]), 14);
+        tg[0][0] = 21;
+        old.targets = tg;
+        old.startFree(at(0), Weather.Phase.KLAR);
+        Weather.Snapshot os = old.update(at(0) + 600, 0.05);
+        check(Math.abs(os.wind() - 21) < 0.5 && os.snow() == 0 && os.hail() == 0 && os.precipType() == Weather.PrecipType.KEIN,
+                f("Zieltabelle mit 14 Spalten (vor W1) gilt weiter: Wind %.1f m/s aus der eigenen Zeile, Schnee %.0f, Hagel %.0f", os.wind(), os.snow(), os.hail()));
     }
 
     interface F { double of(Weather.Snapshot s); }

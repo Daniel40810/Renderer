@@ -28,6 +28,13 @@ import java.util.Random;
  * <b>Handregler:</b> {@link #set} überschreibt eine Größe sofort, {@link #release()} („Regie weiter“) gibt sie zurück;
  * sie gleitet dann mit ihrer Trägheit wieder zur Regie.
  * <p>
+ * <b>Live (seit Wetter W1):</b> {@link #startLive} hängt eine Quelle echten Wetters an ({@link Feed}, etwa
+ * {@code com.dan.weather.live.LiveQuelle}). Ihre Werte sind dann die Ziele; jede Größe folgt ihnen mit
+ * {@link #liveTauS} statt mit der Trägheit der Lage, ohne Vorlauf. Größen, die die Quelle nicht kennt, nehmen die
+ * Zielwerte ihrer Lage. Böen laufen weiter. Deckt die Quelle eine Zeit nicht ab (offline, Ende der Vorhersage), geht
+ * die Regie frei weiter, ab der letzten Lage der Quelle. Dazu kommen Schneefall (cm/h) und Hagel (0..1) als Größen,
+ * die Lagen Schneefall, Schneesturm und Hagelschauer und die Niederschlagsart ({@link Snapshot#precipType()}).
+ * <p>
  * Nur Java 21, keine Abhängigkeit zu anderen Packages. Die Wolkenart kommt als eigenes {@link CloudKind}, dessen Namen
  * denen von {@code com.dan.cloud.CloudType} entsprechen; die Gewitterstärke als Zahl 0..4 wie
  * {@code com.dan.lightning.Lightning.Level}.
@@ -65,9 +72,58 @@ public final class Weather {
          * Seit Brocken Phase 3: Raueislage – Frost, Wind und unterkühlter Nebel am Berg; an allem, was im Wind steht,
          * wächst Raueis. Die Standardkette erreicht sie nicht; die freie Regie wählt sie fast nur im Winter.
          */
-        RAUEIS("Raueislage");
+        RAUEIS("Raueislage"),
+        /**
+         * Seit Wetter W1: Schneefall bei leichtem Frost, geschlossene Decke aus Nimbostratus, mäßiger Wind aus Ost,
+         * Sicht um 2,5 km. Die Temperaturen dieser Lage gelten absolut (keine Verschiebung nach {@link #climate}). Die
+         * Standardkette erreicht sie nicht; Szenarien und Live-Wetter setzen sie.
+         */
+        SCHNEEFALL("Schneefall"),
+        /** Seit Wetter W1: Schneesturm aus Nordost, Bft 8, Sicht um 500 m, 3 cm/h Neuschnee [G]. Absolute Temperaturen. */
+        SCHNEESTURM("Schneesturm"),
+        /** Seit Wetter W1: Hagelschauer aus einem Cumulonimbus, Böen, Starkregen mit Hagel, kurz [G]. */
+        HAGELSCHAUER("Hagelschauer");
         public final String label;
         Phase(String l) { label = l; }
+    }
+
+    /**
+     * Seit Wetter W1: Niederschlagsart, abgeleitet aus Regen, Schnee und Hagel ({@link Snapshot#precipType()}).
+     * Niesel: wenig Regen aus Stratus; Schauer: Regen aus Cumulus oder Cumulonimbus; Graupel: wenig Hagel.
+     */
+    public enum PrecipType {
+        KEIN("kein Niederschlag"), NIESEL("Niesel"), REGEN("Regen"), SCHAUER("Schauer"), SCHNEEREGEN("Schneeregen"), SCHNEE("Schnee"),
+        GRAUPEL("Graupel"), HAGEL("Hagel");
+        public final String label;
+        PrecipType(String l) { label = l; }
+    }
+
+    /**
+     * Seit Wetter W1: eine Quelle echten Wetters. {@link #value} gibt den Wert einer Größe zur Zeit t (s seit 1970) in
+     * den Einheiten von {@link Var} oder NaN, wenn die Quelle die Größe nicht kennt; dann gilt der Zielwert der Lage
+     * {@link #phase}. Die Regie ruft die Quelle unter ihrer Sperre auf: Sie muss schnell und fadensicher sein.
+     */
+    public interface Feed {
+        /** Wert der Größe v zur Zeit t oder NaN. */
+        double value(Var v, double t);
+
+        /** Lage zur Zeit t (etwa aus dem Wettercode). */
+        Phase phase(double t);
+
+        /** Deckt die Quelle die Zeit t ab? Sonst geht die Regie frei weiter. */
+        default boolean covers(double t) { return true; }
+
+        /** Kurzer Text für die Anzeige (Quelle, Stand, offline). */
+        default String text(double t) { return "live"; }
+
+        /** Name der Quelle (erscheint als Name des Szenarios). */
+        default String name() { return "Live"; }
+
+        /** Nächste Zeit nach t, zu der die Lage wechselt, oder NaN. */
+        default double nextChange(double t) { return Double.NaN; }
+
+        /** Änderung des Luftdrucks in den 3 Stunden bis t (hPa) aus einer Reihe, oder NaN (dann rechnet die Regie selbst). */
+        default double tendency(double t) { return Double.NaN; }
     }
 
     /** Wolkenarten (Namen wie {@code com.dan.cloud.CloudType}). */
@@ -78,7 +134,11 @@ public final class Weather {
         WIND("Wind", "m/s", 0.8, 0), DIRECTION("Richtung", "°", 1.0, 0), GUST("Böigkeit", "", 0.8, 0), COVER("Bedeckung", "/8", 0.6, 0.6),
         HIGH("hohe Schicht", "", 1.2, 2), CLOUD("Wolkenart", "", 0, 0), RAIN("Regen", "mm/h", 0.3, 0), VISIBILITY("Sicht", "km", 0.8, 0),
         FOG("Nebel", "", 1.0, 0), PRESSURE("Luftdruck", "hPa", 2.0, 5), TEMPERATURE("Temperatur", "°C", 2.5, 0), HUMIDITY("Feuchte", "%", 1.0, 0),
-        SWELL("Dünung", "m", 2.5, 3), THUNDER("Gewitter", "", 0, 0);
+        SWELL("Dünung", "m", 2.5, 3), THUNDER("Gewitter", "", 0, 0),
+        /** Seit Wetter W1: Schneefall als Neuschnee in cm/h (1 cm ≈ 1 mm Wasser). */
+        SNOW("Schneefall", "cm/h", 0.3, 0),
+        /** Seit Wetter W1: Hagel und Graupel, Stärke 0..1 (unter 0,35 Graupel). */
+        HAIL("Hagel", "", 0.08, 0);
         public final String label, unit;
         public final double tauH, leadH;
         Var(String l, String u, double tau, double lead) { label = l; unit = u; tauH = tau; leadH = lead; }
@@ -91,23 +151,29 @@ public final class Weather {
      * Tief über der Deutschen Bucht, Sicht in km, Dünung als signifikante Höhe in m.
      */
     static final double[][] TARGET = {
-            //  Wind  Richt Böig Bed  hoch Wolke Regen Sicht Nebel Druck  Temp Feuchte Dünung Gewitter
-            {5.0, 260, 0.14, 2.5, 0.05, 0, 0.0, 30, 0.0, 1024, 13, 72, 0.5, 0},   // klar
-            {7.5, 205, 0.16, 3.5, 0.75, 0, 0.0, 22, 0.0, 1013, 13, 78, 1.4, 0},   // aufziehend
-            {13.0, 225, 0.20, 8.0, 0.20, 3, 4.0, 8, 0.0, 1000, 12, 95, 2.4, 0},   // Front
-            {22.0, 250, 0.22, 7.5, 0.00, 3, 6.0, 6, 0.0, 987, 11, 92, 3.4, 1},    // Sturm
-            {18.0, 265, 0.30, 7.0, 0.00, 4, 14.0, 4, 0.0, 992, 10, 94, 3.0, 3},   // Gewitter
-            {11.0, 295, 0.18, 5.0, 0.10, 1, 0.8, 16, 0.0, 1004, 9, 85, 2.4, 0},   // abklingend
-            {6.5, 310, 0.15, 3.0, 0.10, 0, 0.0, 40, 0.0, 1015, 9, 75, 1.4, 0},    // aufklarend
-            {2.5, 200, 0.08, 1.0, 0.25, 0, 0.0, 14, 0.9, 1022, 12, 99, 0.5, 0},   // Seenebel: schwacher Wind, feuchte Luft über kühlerem Wasser
-            {19.0, 285, 0.36, 2.0, 0.10, 0, 0.0, 90, 0.0, 1002, 17, 35, 0.6, 0},  // Föhnsturm: böiger Fallwind, trocken, warm, große Sicht [G]
-            {33.0, 295, 0.30, 8.0, 0.00, 3, 8.0, 3, 0.0, 965, 7, 96, 6.0, 1},    // Orkan aus WNW: Sturmflutwetter [G]
-            {14.0, 260, 0.20, 8.0, 0.30, 2, 1.0, 12, 0.0, 1010, 11, 97, 2.0, 0},  // Westlage mit Stau: tiefe Decke, Sprühregen [G]
-            {3.0, 110, 0.08, 7.5, 0.05, 2, 0.0, 25, 0.2, 1032, 10, 92, 0.4, 0},  // Inversion: Hochnebel unter warmer, trockener Luft [G]
-            {12.0, 280, 0.20, 8.0, 0.00, 2, 0.1, 8, 0.3, 1016, 6, 99, 1.5, 0}};  // Raueislage: Frost, Wind, Nebel [G]
+            //  Wind  Richt Böig Bed  hoch Wolke Regen Sicht Nebel Druck  Temp Feuchte Dünung Gewitter Schnee Hagel
+            {5.0, 260, 0.14, 2.5, 0.05, 0, 0.0, 30, 0.0, 1024, 13, 72, 0.5, 0, 0, 0},   // klar
+            {7.5, 205, 0.16, 3.5, 0.75, 0, 0.0, 22, 0.0, 1013, 13, 78, 1.4, 0, 0, 0},   // aufziehend
+            {13.0, 225, 0.20, 8.0, 0.20, 3, 4.0, 8, 0.0, 1000, 12, 95, 2.4, 0, 0, 0},   // Front
+            {22.0, 250, 0.22, 7.5, 0.00, 3, 6.0, 6, 0.0, 987, 11, 92, 3.4, 1, 0, 0},    // Sturm
+            {18.0, 265, 0.30, 7.0, 0.00, 4, 14.0, 4, 0.0, 992, 10, 94, 3.0, 3, 0, 0},   // Gewitter
+            {11.0, 295, 0.18, 5.0, 0.10, 1, 0.8, 16, 0.0, 1004, 9, 85, 2.4, 0, 0, 0},   // abklingend
+            {6.5, 310, 0.15, 3.0, 0.10, 0, 0.0, 40, 0.0, 1015, 9, 75, 1.4, 0, 0, 0},    // aufklarend
+            {2.5, 200, 0.08, 1.0, 0.25, 0, 0.0, 14, 0.9, 1022, 12, 99, 0.5, 0, 0, 0},   // Seenebel: schwacher Wind, feuchte Luft über kühlerem Wasser
+            {19.0, 285, 0.36, 2.0, 0.10, 0, 0.0, 90, 0.0, 1002, 17, 35, 0.6, 0, 0, 0},  // Föhnsturm: böiger Fallwind, trocken, warm, große Sicht [G]
+            {33.0, 295, 0.30, 8.0, 0.00, 3, 8.0, 3, 0.0, 965, 7, 96, 6.0, 1, 0, 0},    // Orkan aus WNW: Sturmflutwetter [G]
+            {14.0, 260, 0.20, 8.0, 0.30, 2, 1.0, 12, 0.0, 1010, 11, 97, 2.0, 0, 0, 0},  // Westlage mit Stau: tiefe Decke, Sprühregen [G]
+            {3.0, 110, 0.08, 7.5, 0.05, 2, 0.0, 25, 0.2, 1032, 10, 92, 0.4, 0, 0, 0},  // Inversion: Hochnebel unter warmer, trockener Luft [G]
+            {12.0, 280, 0.20, 8.0, 0.00, 2, 0.1, 8, 0.3, 1016, 6, 99, 1.5, 0, 0, 0},   // Raueislage: Frost, Wind, Nebel [G]
+            {6.0, 70, 0.15, 8.0, 0.15, 3, 0.0, 2.5, 0.0, 1012, -2, 93, 0.8, 0, 1.2, 0},     // Schneefall: Decke, Ostwind, leichter Frost [G, W1]
+            {19.0, 50, 0.28, 8.0, 0.00, 3, 0.0, 0.5, 0.0, 998, -5, 90, 2.6, 0, 3.0, 0},     // Schneesturm aus NO, Bft 8 [G, W1]
+            {12.0, 280, 0.35, 6.5, 0.00, 4, 10.0, 3, 0.0, 1006, 8, 86, 1.6, 2, 0, 0.8}};   // Hagelschauer: Cumulonimbus, Böen [G, W1]
+
+    /** Spaltenzahl der Zieltabellen bis Brocken (ohne Schnee und Hagel); kürzere Zeilen einer App gelten weiter. */
+    static final int N_OLD = 14;
 
     /** Mittlere Verweildauer je Lage in Stunden (freie Regie). */
-    static final double[] DWELL = {16, 6, 4, 7, 2, 5, 4, 6, 8, 10, 12, 24, 14};
+    static final double[] DWELL = {16, 6, 4, 7, 2, 5, 4, 6, 8, 10, 12, 24, 14, 8, 6, 1};
 
     /** Übergangswahrscheinlichkeiten der freien Regie (Zeile: von, Spalte: nach). */
     static final double[][] MARKOV = {
@@ -123,7 +189,10 @@ public final class Weather {
             {0, 0, 0, 0.3, 0, 0.7, 0, 0, 0, 0},
             {0, 0, 0, 0, 0, 0.5, 0.5, 0, 0, 0},     // Stau (nur über eigenes Klima erreichbar)
             {0.7, 0.3, 0, 0, 0, 0, 0, 0, 0, 0},     // Inversion
-            {0, 0, 0, 0, 0, 0, 1, 0, 0, 0}};        // Raueislage
+            {0, 0, 0, 0, 0, 0, 1, 0, 0, 0},         // Raueislage
+            {0, 0, 0, 0, 0, 0.4, 0.6},              // Schneefall (W1: nur im Szenario oder live erreichbar)
+            {0, 0, 0, 0, 0, 1, 0},                  // Schneesturm
+            {0, 0, 0, 0, 0, 0.5, 0.5}};             // Hagelschauer
 
     /** Ein Abschnitt der Zeitleiste: Lage, Beginn (s seit 1970), Dauer (s), Schritt eines Szenarios oder null. */
     public record Segment(Phase phase, double t0, double dur, Scenario.Step step, int index) {
@@ -172,6 +241,11 @@ public final class Weather {
     public volatile double[] dwellHours;
     /** Mittel der Temperaturen in {@link #TARGET} (°C), um das die Lagen ohne Jahreszeit liegen. */
     public static final double TARGET_MEAN = 11.5;
+    /**
+     * Seit Wetter W1 (WF13 A): Zeitkonstante in Sekunden (Szenenzeit), mit der jede Größe den Werten einer
+     * {@link Feed} folgt. 300 s glätten die Stufen der 15-min-Werte, ohne das Wetter zu verspäten.
+     */
+    public volatile double liveTauS = 300;
 
     // ------------------------------------------------------------------ Höhe (seit Brocken Phase 3)
     /**
@@ -193,7 +267,8 @@ public final class Weather {
     static final double[][] LAYERS = {
             {6.5, NA, NA, NA, NA, 0}, {6.5, NA, NA, NA, NA, 0}, {6.0, NA, NA, NA, NA, 0}, {6.0, NA, NA, NA, NA, 0}, {7.0, NA, NA, NA, NA, 0},
             {6.5, NA, NA, NA, NA, 0}, {6.5, NA, NA, NA, NA, 0}, {5.0, 0, 120, 120, 300, 3}, {9.0, NA, NA, NA, NA, 0}, {6.0, NA, NA, NA, NA, 0},
-            {5.5, 400, 1600, NA, NA, 0}, {6.5, 250, 600, 600, 800, 6}, {6.0, 300, 1200, NA, NA, 0}};
+            {5.5, 400, 1600, NA, NA, 0}, {6.5, 250, 600, 600, 800, 6}, {6.0, 300, 1200, NA, NA, 0},
+            {6.0, NA, NA, NA, NA, 0}, {6.0, NA, NA, NA, NA, 0}, {7.5, NA, NA, NA, NA, 0}};
     /** Gewöhnliche Dicke der Wolkenarten (m, wie com.dan.cloud.CloudType) für die Obergrenze aus der Art. */
     static final double[] KIND_THICKNESS = {900, 500, 350, 2200, 2500};
 
@@ -213,6 +288,9 @@ public final class Weather {
     private double histT = Double.NaN;
     private int histN;
     private volatile Snapshot snapshot;
+    /** Seit Wetter W1: die Quelle echten Wetters oder null; ob die Regie gerade frei läuft, weil die Quelle aussetzt. */
+    private volatile Feed feed;
+    private boolean freeAfterLive;
 
     public Weather() {
         Arrays.fill(override, Double.NaN);
@@ -223,6 +301,8 @@ public final class Weather {
 
     /** Startet die freie Regie zur Zeit t (s seit 1970) in der Lage p, die schon dwellH Stunden andauert. */
     public synchronized void startFree(double t, Phase p) {
+        feed = null;
+        freeAfterLive = false;
         time = Double.NaN;   // seit Brocken Phase 16: sonst kürzt extend die neue Zeitleiste nach der alten Zeit (Sprung zurück)
         scenario = null;
         scenarioStart = Double.NaN;
@@ -237,6 +317,8 @@ public final class Weather {
 
     /** Startet ein Szenario zur Zeit t; danach geht es frei weiter. */
     public synchronized void start(Scenario s, double t) {
+        feed = null;
+        freeAfterLive = false;
         time = Double.NaN;   // seit Brocken Phase 16: ein Szenario vor der zuletzt gerechneten Zeit (Regiebuch springt zurück) bleibt ganz
         scenario = s;
         scenarioStart = t;
@@ -261,6 +343,8 @@ public final class Weather {
     public synchronized void change(Scenario s, double t) {
         if (Double.isNaN(time) || timeline.isEmpty() || snapshot == null) { start(s, t); return; }
         double tt = t - frozenOffset;
+        feed = null;
+        freeAfterLive = false;
         scenario = s;
         scenarioStart = t;
         timeline.clear();
@@ -272,6 +356,52 @@ public final class Weather {
         }
         extend(tt + s.hours() * 3600 + 72 * 3600);
         snapshot = build();
+    }
+
+    /**
+     * Seit Wetter W1: echtes Wetter ab der Zeit t aus der Quelle f. Gibt es schon einen Zustand, gleiten die Größen mit
+     * {@link #liveTauS} hinüber (wie {@link #change}); sonst stehen sie sofort auf den Werten der Quelle. Handregler
+     * bleiben. Hinter der Quelle liegt eine freie Zeitleiste ab ihrer Lage: Sie gilt, wenn die Quelle t nicht abdeckt.
+     */
+    public synchronized void startLive(Feed f, double t) {
+        boolean had = !Double.isNaN(time) && !timeline.isEmpty() && snapshot != null;
+        double tt = had ? t - frozenOffset : t;
+        feed = f;
+        freeAfterLive = false;
+        scenario = null;
+        scenarioStart = Double.NaN;
+        Phase p = f.covers(tt) ? f.phase(tt) : had ? snapshot.phase() : Phase.KLAR;
+        if (!had) { time = Double.NaN; rnd = new Random(seed); gustRnd = new Random(seed * 31 + 7); }
+        reseed(tt, p);
+        if (had) snapshot = build();
+        else settle(t);
+    }
+
+    /** Seit Wetter W1: die Quelle lösen; die Regie geht ohne Sprung frei weiter, ab der Lage, die gerade gilt. */
+    public synchronized void stopLive(double t) {
+        Phase p = snapshot != null ? snapshot.phase() : Phase.KLAR;
+        feed = null;
+        freeAfterLive = false;
+        if (Double.isNaN(time) || snapshot == null) { startFree(t, p); return; }
+        reseed(t - frozenOffset, p);
+        snapshot = build();
+    }
+
+    /** Seit Wetter W1: die angehängte Quelle oder null. */
+    public Feed feed() { return feed; }
+
+    /** Seit Wetter W1: gilt zur Zeit t (Regiezeit) die Quelle? */
+    private boolean liveAt(double t) {
+        Feed f = feed;
+        return f != null && !freeAfterLive && f.covers(t);
+    }
+
+    /** Neue freie Zeitleiste ab t in der Lage p, die Größen bleiben. */
+    private void reseed(double t, Phase p) {
+        timeline.clear();
+        double d = dwell(p);
+        timeline.add(new Segment(p, t - d * 0.3, d, null, -1));
+        extend(t + 72 * 3600);
     }
 
     /** Das laufende Szenario oder null. */
@@ -330,6 +460,13 @@ public final class Weather {
         double tt = t - frozenOffset;
         double dt = Double.isNaN(time) ? Double.NaN : t - time;
         time = t;
+        Feed f = feed;
+        if (f != null) {
+            // seit Wetter W1: setzt die Quelle aus, geht es frei weiter ab ihrer letzten Lage; kommt sie wieder, gilt sie wieder
+            boolean cov = f.covers(tt);
+            if (!cov && !freeAfterLive) { reseed(tt, snapshot != null ? snapshot.phase() : Phase.KLAR); freeAfterLive = true; }
+            else if (cov) freeAfterLive = false;
+        }
         extend(tt + 72 * 3600);
         if (Double.isNaN(dt) || dt < 0 || dt > 6 * 3600) settle(tt);
         else integrate(tt, dt);
@@ -346,7 +483,8 @@ public final class Weather {
     synchronized double regieTime() { return time - frozenOffset; }
 
     private void settle(double t) {
-        for (Var v : Var.values()) x[v.ordinal()] = Double.isNaN(override[v.ordinal()]) ? target(v, t + v.leadH * 3600) : override[v.ordinal()];
+        boolean lv = liveAt(t);
+        for (Var v : Var.values()) x[v.ordinal()] = Double.isNaN(override[v.ordinal()]) ? target(v, lv ? t : t + v.leadH * 3600) : override[v.ordinal()];
         wet = wetEquilibrium();
         histT = Double.NaN;
         histN = 0;
@@ -360,12 +498,17 @@ public final class Weather {
         double h = dt / n;
         for (int s = 1; s <= n; s++) {
             double ts = t - dt + h * s;
+            boolean lv = liveAt(ts);
+            Feed f = feed;
             for (Var v : Var.values()) {
                 int i = v.ordinal();
                 if (!Double.isNaN(override[i])) { x[i] = override[i]; continue; }
-                double g = target(v, ts + v.leadH * 3600);
+                // seit Wetter W1: die Werte der Quelle sind das Ziel, ohne Vorlauf, mit liveTauS (WF13 A)
+                double fv = lv ? f.value(v, ts) : Double.NaN;
+                double g = !Double.isNaN(fv) ? fv : target(v, lv ? ts : ts + v.leadH * 3600);
                 if (v.tauH <= 0) { x[i] = g; continue; }
-                double k = inertia <= 0 ? 1 : 1 - Math.exp(-h / (v.tauH * 3600 * inertia));
+                double k = !Double.isNaN(fv) ? (liveTauS <= 0 ? 1 : 1 - Math.exp(-h / liveTauS))
+                        : inertia <= 0 ? 1 : 1 - Math.exp(-h / (v.tauH * 3600 * inertia));
                 if (v == Var.DIRECTION) x[i] = norm(x[i] + angle(g - x[i]) * k);
                 else if (v == Var.VISIBILITY) x[i] = Math.exp(Math.log(Math.max(0.05, x[i])) + (Math.log(Math.max(0.05, g)) - Math.log(Math.max(0.05, x[i]))) * k);
                 else x[i] += (g - x[i]) * k;
@@ -464,7 +607,8 @@ public final class Weather {
     double base(Segment s, Var v) {
         double o = s.step() != null ? s.step().value(v) : Double.NaN;
         if (!Double.isNaN(o)) return o;
-        double val = targetRow(s.phase())[v.ordinal()];
+        double[] row = targetRow(s.phase());
+        double val = v.ordinal() < row.length ? row[v.ordinal()] : 0;
         if (s.step() == null) {
             if (v == Var.WIND) val *= windFactor(s);
             else if (v == Var.DIRECTION && directionSpread > 0) val = norm(val + directionSpread * gauss(s, 2));
@@ -510,7 +654,7 @@ public final class Weather {
     /** Zielwerte einer Lage mit dem Klima der App ({@link #targets}) oder dem der Deutschen Bucht. */
     double[] targetRow(Phase p) {
         double[][] t = targets;
-        return t != null && p.ordinal() < t.length && t[p.ordinal()].length == N ? t[p.ordinal()] : TARGET[p.ordinal()];
+        return t != null && p.ordinal() < t.length && t[p.ordinal()] != null && t[p.ordinal()].length >= N_OLD ? t[p.ordinal()] : TARGET[p.ordinal()];
     }
 
     /** Seit Brocken Phase 3: Schichtung einer Lage (Spalten {@code L_…}). */
@@ -522,6 +666,7 @@ public final class Weather {
 
     /** Seit Brocken Phase 3: Schichtung zur Zeit t, an den Grenzen der Lagen weich überblendet (NaN springt in der Mitte). */
     synchronized double layerAt(int col, double t) {
+        if (liveAt(t)) return layerRow(feed.phase(t))[col];
         int k = indexAt(t);
         Segment s = timeline.get(k);
         double val = layerRow(s.phase())[col];
@@ -545,6 +690,17 @@ public final class Weather {
 
     /** Zielwert der Regie zur Zeit t, an den Grenzen weich überblendet. */
     synchronized double target(Var v, double t) {
+        if (liveAt(t)) {
+            // seit Wetter W1: der Wert der Quelle; kennt sie die Größe nicht, der Zielwert ihrer Lage
+            Feed f = feed;
+            double fv = f.value(v, t);
+            if (!Double.isNaN(fv)) return fv;
+            Phase lp = f.phase(t);
+            double[] row = targetRow(lp);
+            double val = v.ordinal() < row.length ? row[v.ordinal()] : 0;
+            if (v == Var.TEMPERATURE) val += diurnal(t, row[Var.COVER.ordinal()]) + seasonShift(t, lp);
+            return val;
+        }
         int k = indexAt(t);
         Segment s = timeline.get(k);
         double val = base(s, v);
@@ -596,6 +752,7 @@ public final class Weather {
     double seasonShift(double t, Phase p) {
         double[] c = climate;
         if (c == null || c.length != 12) return 0;
+        if (p == Phase.SCHNEEFALL || p == Phase.SCHNEESTURM) return anomaly;   // seit Wetter W1: Temperaturen dieser Lagen gelten absolut
         double doy = dayOfYear(t), win = 1 - summer(doy);
         double flip = switch (p) {
             case KLAR, AUFKLAREND, NEBEL, RAUEIS -> -2.5;
@@ -663,7 +820,7 @@ public final class Weather {
                            double humidity, double dewPoint, double swellHeight, double swellPeriod, double swellFromDeg, int thunder,
                            double showerEnd, boolean[] overridden, boolean running, Phase next, double nextInH,
                            double refHeight, double lapse, double cloudBase, double cloudTop, double inversionBase, double inversionTop,
-                           double inversionDelta, double wetness) {
+                           double inversionDelta, double wetness, double snow, double hail) {
 
         /** Seit Brocken Phase 3: hat die Regie eine Bezugshöhe ({@link Weather#refHeight})? */
         public boolean hasHeight() { return !Double.isNaN(refHeight); }
@@ -732,6 +889,25 @@ public final class Weather {
 
         /** Seit LituyaBay1958 W7: Schneefallgrenze (m), nach der Faustregel rund 300 m unter der Nullgradgrenze. */
         public double snowLevel() { return Math.max(0, freezingLevel() - 300); }
+
+        /**
+         * Seit Wetter W1: die Niederschlagsart aus Regen, Schnee und Hagel: Hagel ab 0,05 (unter 0,35 Graupel), Schnee ab
+         * 0,05 cm/h (mit Regen ab 0,1 mm/h Schneeregen), Regen ab 0,05 mm/h (unter 0,3 mm/h aus Stratus oder Stratocumulus
+         * Niesel, aus Cumulus oder Cumulonimbus Schauer).
+         */
+        public PrecipType precipType() {
+            if (hail >= 0.05) return hail < 0.35 ? PrecipType.GRAUPEL : PrecipType.HAGEL;
+            if (snow >= 0.05) return rain >= 0.1 ? PrecipType.SCHNEEREGEN : PrecipType.SCHNEE;
+            if (rain >= 0.05) {
+                if (cloud == CloudKind.CUMULUS || cloud == CloudKind.CUMULONIMBUS) return PrecipType.SCHAUER;
+                if (rain < 0.3 && (cloud == CloudKind.STRATUS || cloud == CloudKind.STRATOCUMULUS)) return PrecipType.NIESEL;
+                return PrecipType.REGEN;
+            }
+            return PrecipType.KEIN;
+        }
+
+        /** Seit Wetter W1: Niederschlag als Wasser in mm/h (1 cm Neuschnee ≈ 1 mm Wasser; Hagel 1 ≈ 5 mm/h) [G]. */
+        public double precipitation() { return rain + snow + 5 * hail; }
     }
 
     private Snapshot build() {
@@ -760,13 +936,29 @@ public final class Weather {
             if (Double.isNaN(base)) base = ref + 125 * Math.max(0, temp - dewPoint(temp, hum));
             if (Double.isNaN(top) || top <= base) top = base + KIND_THICKNESS[kind.ordinal()];
         }
-        return new Snapshot(t, s.phase(), s.step() != null ? s.step().text() : s.phase().label, s.index(), scenario != null ? scenario.steps().size() : 0,
-                scenario != null ? scenario.name() : "", wind, norm(x[Var.DIRECTION.ordinal()]), gu, Math.max(0, gNow), gMax, beaufort(wind), cover,
+        // seit Wetter W1: live kommen Lage, Text und nächster Wechsel aus der Quelle
+        Feed f = feed;
+        boolean lv = liveAt(t);
+        Phase ph = lv ? f.phase(t) : s.phase(), nextP = n.phase();
+        double nextIn = (n.t0() - t) / 3600;
+        String text = lv ? f.text(t) : s.step() != null ? s.step().text() : s.phase().label;
+        String scen = lv ? f.name() : f != null ? f.name() + " – freie Regie" : scenario != null ? scenario.name() : "";
+        if (lv) {
+            // seit Wetter W1: die Tendenz aus der Reihe der Quelle (der Übergang Messung → Modell wäre sonst ein Sprung)
+            double ft = f.tendency(t);
+            if (Double.isFinite(ft)) tend = ft;
+            double nc = f.nextChange(t);
+            if (Double.isFinite(nc) && nc > t) { nextP = f.phase(nc); nextIn = (nc - t) / 3600; }
+            else { nextP = ph; nextIn = 0; }
+        }
+        return new Snapshot(t, ph, text, lv ? -1 : s.index(), !lv && scenario != null ? scenario.steps().size() : 0,
+                scen, wind, norm(x[Var.DIRECTION.ordinal()]), gu, Math.max(0, gNow), gMax, beaufort(wind), cover,
                 clamp(x[Var.HIGH.ordinal()], 0, 1), CloudKind.values()[(int) clamp(Math.round(x[Var.CLOUD.ordinal()]), 0, 4)], rain,
                 Math.max(0.05, x[Var.VISIBILITY.ordinal()]), clamp(x[Var.FOG.ordinal()], 0, 1), x[Var.PRESSURE.ordinal()], tend, temp, hum,
                 dewPoint(temp, hum), swell, 7 + 2.2 * Math.sqrt(swell * 4), norm(x[Var.DIRECTION.ordinal()] + 25),
-                (int) clamp(Math.round(x[Var.THUNDER.ordinal()]), 0, 4), shower, ov, running, n.phase(), (n.t0() - t) / 3600,
-                ref, lapse, base, top, layerAt(L_INV_BASE, t), layerAt(L_INV_TOP, t), layerAt(L_INV_DELTA, t), clamp(wet, 0, 1));
+                (int) clamp(Math.round(x[Var.THUNDER.ordinal()]), 0, 4), shower, ov, running, nextP, nextIn,
+                ref, lapse, base, top, layerAt(L_INV_BASE, t), layerAt(L_INV_TOP, t), layerAt(L_INV_DELTA, t), clamp(wet, 0, 1),
+                Math.max(0, x[Var.SNOW.ordinal()]), clamp(x[Var.HAIL.ordinal()], 0, 1));
     }
 
     // ------------------------------------------------------------------ Hilfen
@@ -809,6 +1001,19 @@ public final class Weather {
         Weather w = new Weather();
         w.seed = seed;
         w.start(s, t0);
+        List<Snapshot> out = new ArrayList<>();
+        for (double t = t0; t <= t0 + hours * 3600 + 1e-6; t += stepS) out.add(w.update(t, 1.0));
+        return out;
+    }
+
+    /**
+     * Seit Wetter W1: wie {@link #run}, aber mit echtem Wetter aus der Quelle f (etwa die nächsten 48 Stunden einer
+     * Vorhersage als Kurve).
+     */
+    public static List<Snapshot> runLive(Feed f, double t0, double hours, double stepS, long seed) {
+        Weather w = new Weather();
+        w.seed = seed;
+        w.startLive(f, t0);
         List<Snapshot> out = new ArrayList<>();
         for (double t = t0; t <= t0 + hours * 3600 + 1e-6; t += stepS) out.add(w.update(t, 1.0));
         return out;

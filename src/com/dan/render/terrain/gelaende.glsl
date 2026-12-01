@@ -35,7 +35,8 @@ layout(set = 0, binding = 2, std430) readonly buffer Stufen {
     vec4 flugLage;      // seit P10c: Südwestecke des Gitters des Flugsands relativ zum Auge (Ost, Nord), Zelle (m), 1 = Flugsand vorhanden
     ivec4 flugN;        // nx, ny, 0, 0
     vec4 flug;          // senkrechte optische Dicke des Schleiers je Fluss (m s/kg), Zeit (s), Stärke der Streifen (0 … 1), Zug der Streifen (m/s)
-    vec4 flugFarbe;     // Albedo des trockenen Sands (R, G, B), 0
+    vec4 flugFarbe;     // Albedo des trockenen Sands (R, G, B); seit W6b w: Stärke der Nahstruktur des Sands (gelaende.frag)
+    vec4 sandWind;      // seit W6d: Richtung der Windrippel (rad, im Raum Ost/Süd: quer zu den Kämmen, mit dem Wind), 1 = aus dem Wind, 0, 0
     // seit S6c-2 (Seegang Werkbuch 82, SF93 A): das Rechteck des Auflaufs (physics.swash, Bild über lauf.Auflauf)
     vec4 swLage;        // Ecke der Zelle (0, 0) relativ zum Auge (Ost, Nord), Richtung x (quer, landwärts) Ost, Nord
     vec4 swAchse;       // Richtung y (längs) Ost, Nord, Zelle (m), Kontur des Spülsaums (m)

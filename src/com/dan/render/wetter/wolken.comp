@@ -1,0 +1,148 @@
+#version 460
+// wolken.comp – render.wetter (seit Wetter W2): die Wolken in halber Auflösung (Stufe niedrig: Viertel). Je Bildpunkt ein Strahl
+// durch die Schicht der tiefen Wolken (Basis bis Obergrenze, mit der Erdkrümmung), Säulen aus der Wolkenkarte
+// (core/gpu/wetter.glsl), darüber die hohe Schicht als dünne Haut. Licht: Sonne und Mond mit der Durchlässigkeit der Luft
+// über der Wolke, nach Henyey–Greenstein gestreut (vorn 0,8, zurück −0,3, 35 %), geschwächt um die Dicke bis zur Kuppe;
+// ein Teil des vielfach gestreuten Lichts als Sockel (8 %, Abfall 0,15 τ) [G]; der Himmel von oben, der Boden von unten.
+// Integration je Schritt energieerhaltend (S (1 − e^(−σ ds)), Hillaire 2016). Luft vor der Wolke: Durchlässigkeit nach
+// der Sicht in der Höhe der Wolke, das Gestreute aus der Ansicht mit dem bedeckten Himmel [G]. Fern (über 80 km bis zur
+// Basis) gilt der Mittelwert der Bedeckung. Ausgabe: rgb Leuchtdichte mal Vorbelichtung (vor der Wolke gestreut und durch
+// sie), a Durchlässigkeit für das, was dahinter liegt (der Himmel).
+#include "/com/dan/core/gpu/luft.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D aus;
+layout(set = 0, binding = 1, std430) readonly buffer Werte { Himmelswerte hw; };
+layout(set = 0, binding = 2) uniform sampler2D durch;
+layout(set = 0, binding = 3) uniform sampler2D ansichtKlar;
+layout(set = 0, binding = 4) uniform sampler2D ansichtMix;
+#define WETTER_WERTE 5
+#define WETTER_WOLKEN 6
+#include "/com/dan/core/gpu/wetter.glsl"
+layout(push_constant) uniform Push { ivec4 p; };   // Breite, Höhe (dieses Bilds), Schritte, 0
+
+const float R_W = 6371000.0;
+
+float hg(float c, float g) { return (1.0 - g * g) / (4.0 * L_PI * pow(max(1e-4, 1.0 + g * g - 2.0 * g * c), 1.5)); }
+
+/** Weg (m) vom Auge in Höhe e bis zur Höhe H > e längs d (mit der Krümmung): s²/(2R) + s d.y − (H − e) = 0. */
+float bisHoehe(float e, float dy, float H) { return R_W * (-dy + sqrt(dy * dy + 2.0 * max(0.0, H - e) / R_W)); }
+
+/** Sonne oder Mond in der Höhe h (m über dem Boden) nach der Luft, ohne die Wolken (lx). */
+vec3 quelle(vec3 l, vec3 e, float h) {
+    float r = R_BOTTOM + h, q = qAus(h);
+    if (trifftBoden(r, q, l.y)) return vec3(0.0);
+    return e * durchlaessigkeit(durch, r, q, l.y);
+}
+
+// seit W2e weißes Rauschen statt Interleaved Gradient Noise (das legte schräge Streifen über die Wolken)
+float zufall(ivec2 q) {
+    uint h = uint(q.x) * 1973u + uint(q.y) * 9277u;
+    h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12u)) * 0x297a2d39u;
+    h ^= h >> 15u;
+    return float(h >> 8u) * (1.0 / 16777216.0);
+}
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= p.x || q.y >= p.y) return;
+    float nx = (float(q.x) + 0.5) / float(p.x) * 2.0 - 1.0, ny = (float(q.y) + 0.5) / float(p.y) * 2.0 - 1.0;
+    vec3 d = normalize(hw.vorn.xyz + hw.rechts.xyz * nx * hw.rechts.w - hw.oben.xyz * ny * hw.oben.w);
+    float vb = hw.sonneE.w, hAuge = hw.sonne.w;
+    float e = ww.an.z, base = ww.wolken.y, top = ww.wolken.z, cov = ww.wolken.x;
+    vec3 lMix = ansicht(ansichtMix, d, hAuge);
+    vec3 lZen = ansicht(ansichtKlar, vec3(0.0, 1.0, 0.0), hAuge);
+    // seit Wetter W4c (Befund Lauf WetterW4b: Gegenlicht im Gewitter weiß und gestreift): unter den Wolken ist die Luft
+    // vor ihnen grau – Zenit und Horizont abgewandt von der Sonne, ohne den Hof der Sonne, den die Ansicht zur Sonne trägt [G]
+    vec3 gg = normalize(vec3(-hw.sonne.x, 0.0, -hw.sonne.z) + vec3(1e-5, 0.0, 0.0));
+    vec3 lGrau = 0.5 * (ansicht(ansichtMix, vec3(0.0, 1.0, 0.0), hAuge) + ansicht(ansichtMix, normalize(vec3(gg.x, 0.05, gg.z)), hAuge));
+    vec3 lLuft = mix(lMix, lGrau, clamp(ww.wolken.x, 0.0, 1.0));
+    float sicht = max(50.0, ww.luft.x), bH = 3.912 / sicht;
+    vec3 L = vec3(0.0);
+    float T = 1.0;
+    // ---- tiefe Wolken
+    float s0 = bisHoehe(e, d.y, base), s1 = bisHoehe(e, d.y, top);
+    const float S_MAX = 80000.0;
+    float fern = smoothstep(0.5 * S_MAX, S_MAX, s0);
+    if (cov > 0.002 && d.y > -0.03 && fern < 1.0) {
+        int n = max(8, p.z);
+        float s1c = min(s1, s0 + 15000.0), ds = (s1c - s0) / float(n);
+        float j = zufall(q);
+        float wsum = 0.0, tauSonne = 0.0;
+        vec3 ls = hw.sonne.xyz, lm = hw.mond.xyz;
+        float cS = dot(d, ls), cM = dot(d, lm);
+        float phS = mix(hg(cS, 0.8), hg(cS, -0.3), 0.35), phM = mix(hg(cM, 0.8), hg(cM, -0.3), 0.35);
+        float dicke = top - base, beta = ww.dichte.x;
+        vec3 Es = quelle(ls, hw.sonneE.rgb, base - ww.an.w), Em = quelle(lm, hw.mondE.rgb, base - ww.an.w);
+        // Blitz: Lage des Lichts relativ zum Auge
+        vec3 bl = vec3(ww.blitz.x, ww.blitzB.y, ww.blitz.z);
+        for (int i = 0; i < 64; i++) {
+            if (i >= n || T < 0.01) break;
+            float s = s0 + (float(i) + j) * ds;
+            vec3 pos = d * s;
+            float h = e + s * d.y + s * s / (2.0 * R_W);
+            float hf = clamp((h - base) / dicke, 0.0, 1.0);
+            vec2 m = wetterKarte(pos);
+            vec2 col = wetterSaeule(m);
+            if (col.x <= hf - 0.08) continue;
+            // seit W2b: Rand in drei Dimensionen zerfranst – Feines aus drei Ebenen (Ost–Höhe, Nord–Höhe, Ost–Nord, Kachel
+            // 4,7 km) statt aus der Karte allein (die stellte senkrechte Fransen auf) [G]; die Basis bleibt flach
+            float hz = h - base;
+            float n3 = (texture(wetterKarteT, vec2(m.x, hz * 1.7) / 4700.0).b + texture(wetterKarteT, vec2(m.y, hz * 1.7) / 4700.0 + 0.5).b
+                      + texture(wetterKarteT, m / 4700.0 + 0.25).b) * (1.0 / 3.0);
+            float innen = min((col.x - hf) / 0.25, col.y * 2.0);
+            float rho = smoothstep(0.0, 0.35, innen + (n3 - 0.5) * 0.7) * smoothstep(0.0, 0.03, hf + 0.005) * (0.6 + 0.4 * col.y);
+            if (rho <= 0.002) continue;
+            float sigma = beta * rho;
+            // Licht: zur Kuppe über der Stelle (Schicht: zur Obergrenze), schräg nach der Höhe der Quelle
+            float weg = max(0.0, col.x - hf) * dicke;
+            float tauS = beta * 0.7 * weg / max(ls.y, 0.12), tauM = beta * 0.7 * weg / max(lm.y, 0.12);
+            // einfach gestreut (Ränder, Kuppen) und diffus durch die Säule darüber (Zweistrom, g 0,85: 1 / (1 + 0,1125 τ)) [G]
+            float tDiff = 1.0 / (1.0 + 0.1125 * beta * 0.7 * weg);
+            vec3 Ein = Es * max(ls.y, 0.05) + Em * max(lm.y, 0.05) + L_PI * lZen;
+            vec3 S = Es * phS * exp(-tauS) + Em * phM * exp(-tauM) + Ein * tDiff / L_PI * (0.75 + 0.25 * hf);
+            if (ww.blitz.w > 0.0) {
+                vec3 dl = pos - bl;
+                S += vec3(0.85, 0.88, 1.0) * ww.blitz.w / max(dot(dl, dl), 2.5e5) * 0.25 * exp(-beta * 0.3 * min(length(dl), 3000.0) * 0.01);
+            }
+            float a = 1.0 - exp(-sigma * ds);
+            L += T * S * a;
+            wsum += T * a * s;
+            T *= 1.0 - a;
+        }
+        // Luft vor der Wolke: Durchlässigkeit nach der Sicht, über die Höhe nach der Mie-Höhe ausgedünnt
+        float sMit = (1.0 - T) > 1e-4 ? wsum / (1.0 - T) : s0;
+        float hm = max(1.0, base - ww.an.w), dunst = MIE_H / hm * (1.0 - exp(-hm / MIE_H));
+        float Ta = exp(-bH * sMit * dunst);
+        L = L * Ta + (1.0 - T) * (1.0 - Ta) * lLuft;
+        // fern: der Mittelwert der Bedeckung, grau wie die Ansicht (seit W4c ohne den Hof der Sonne)
+        L = mix(L, cov * lLuft, fern);
+        T = mix(T, 1.0 - cov, fern);
+    } else if (cov > 0.002 && d.y > -0.03) {
+        L = cov * lLuft;
+        T = 1.0 - cov;
+    }
+    // ---- hohe Wolken: dünne Haut in hoch.y, Fasern längs des Zugs
+    if (ww.hoch.x > 0.002 && d.y > 0.0) {
+        float sh = bisHoehe(e, d.y, ww.hoch.y);
+        if (sh < 150000.0) {
+            vec3 pos = d * sh;
+            vec2 m = vec2(pos.x, -pos.z) + ww.karte.zw;
+            float c = cos(ww.boden.z), sn = sin(ww.boden.z);
+            vec2 u = vec2(c * m.x + sn * m.y, -sn * m.x + c * m.y) / ww.hoch.w;
+            vec4 f1 = texture(wetterKarteT, u * vec2(1.0, 5.0));
+            float fein = texture(wetterKarteT, u * vec2(3.0, 17.0) + 0.3).b;
+            float form = f1.r * 0.7 + fein * 0.3;
+            float dichte = smoothstep(1.0 - ww.hoch.x, 1.0 - ww.hoch.x + 0.25, form);
+            float tau = ww.hoch.z * dichte * 1.5;
+            float cS = dot(d, hw.sonne.xyz);
+            vec3 Eh = quelle(hw.sonne.xyz, hw.sonneE.rgb, ww.hoch.y - ww.an.w) * (hg(cS, 0.75) * 0.8 + 0.05)
+                    + quelle(hw.mond.xyz, hw.mondE.rgb, ww.hoch.y - ww.an.w) * (hg(dot(d, hw.mond.xyz), 0.75) * 0.8 + 0.05) + lZen * 0.7;
+            float a = 1.0 - exp(-tau);
+            float Th = exp(-bH * 0.15 * sh * 0.2);
+            L += T * Eh * a * Th;
+            T *= 1.0 - a;
+        }
+    }
+    imageStore(aus, q, vec4(min(L * vb, vec3(60000.0)), T));
+}

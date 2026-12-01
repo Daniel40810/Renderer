@@ -76,6 +76,10 @@ public final class Hausbild implements Bildteil {
     private final Puffer scheitel, haeuser, kopf, licht, werte;
     private final Bild schatten;
     private final Abtaster punkt;
+    /** Seit Wetter W4: kein Wetter ({@code core/gpu/wetter.glsl}, an = 0), leere Wolkenkarte, Abtaster der Karte (linear, wiederholt). */
+    private final Puffer ohneWetter;
+    private final Bild ohneKarte;
+    private final Abtaster wiederholt;
     private final ByteBuffer kopfB = ByteBuffer.allocateDirect(KOPF).order(ByteOrder.nativeOrder()), werteB = ByteBuffer.allocateDirect(WERTE).order(ByteOrder.nativeOrder());
     private final float[][] matrix = new float[KASKADEN][];
     private final int zahl, zahlHaeuser;
@@ -148,13 +152,18 @@ public final class Hausbild implements Bildteil {
         Kernel.Bindung P = Kernel.Bindung.PUFFER, X = Kernel.Bindung.TEXTUR;
         Zeichner.Art art = new Zeichner.Art();
         art.farben = new int[] {Bild.RGBA16F};
-        zHaus = Zeichner.lade(g, p + "haus.vert", p + "haus.frag", 0, null, art, P, P, P, P, X, P, X, X, P);
+        zHaus = Zeichner.lade(g, p + "haus.vert", p + "haus.frag", 0, null, art, P, P, P, P, X, P, X, X, P, P, X);   // 9, 10 seit Wetter W4
         Zeichner.Art st = new Zeichner.Art();
         st.farben = new int[0];
         st.vergleich = VK_COMPARE_OP_LESS_OR_EQUAL;
         zSchatten = Zeichner.lade(g, p + "schatten.vert", p + "schatten.frag", 64, null, st, P, P, P);
         kLicht = Kernel.lade(g, p + "licht.comp", 0, null, P, P, P, P, X, P, X);
         punkt = new Abtaster(g, false, false);
+        ohneWetter = Puffer.speicher(g, konto, "Häuser, ohne Wetter", 256);
+        ohneWetter.schreibe(new float[64]);
+        ohneKarte = new Bild(g, konto, "Häuser, ohne Wolkenkarte", 1, 1, Bild.R32F);
+        ohneKarte.schreibe(new float[] {0.5f});
+        wiederholt = new Abtaster(g, true, true);
     }
 
     @Override public String name() { return "Häuser"; }
@@ -292,9 +301,12 @@ public final class Hausbild implements Bildteil {
             });
         }
         // ---- Häuser
-        long satz = zHaus.satz(scheitel, haeuser, kopf, hw, punkt.an(durch), licht, punkt.an(ansicht), punkt.an(schatten), werte);
+        // seit Wetter W4: Schnee auf den Dächern, Nässe, Schatten der Wolken (core/gpu/wetter.glsl)
+        Puffer wetW = z.puffer.getOrDefault("Wetter/Werte", ohneWetter);
+        Bild wetK = z.geteilt.getOrDefault("Wetter/Wolken", ohneKarte);
+        long satz = zHaus.satz(scheitel, haeuser, kopf, hw, punkt.an(durch), licht, punkt.an(ansicht), punkt.an(schatten), werte, wetW, wiederholt.an(wetK));
         a.zeichne("Häuser", new Bild[] {z.hdr}, null, z.tiefe, null,
-                Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, scheitel, haeuser, kopf, hw, licht, werte), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, schatten)),
+                Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, scheitel, haeuser, kopf, hw, licht, werte, wetW), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, schatten, wetK)),
                 c -> {
                     int ende = Math.min(bis, pfahlErster);
                     if (ende > von) zHaus.zeichne(c, satz, null, ende - von, 1, von);
@@ -379,6 +391,9 @@ public final class Hausbild implements Bildteil {
         zSchatten.close();
         kLicht.close();
         punkt.close();
+        ohneWetter.close();
+        ohneKarte.close();
+        wiederholt.close();
         scheitel.close();
         haeuser.close();
         kopf.close();

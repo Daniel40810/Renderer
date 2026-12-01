@@ -35,6 +35,18 @@ public final class Szenario {
      * Szenendatei oder {@code szenario.<name>.koerper}; null: aus den Plätzen der Schwimmer (Flotte.koerpermitte).
      */
     public double[] koerper;
+    /**
+     * Seit Wetter W4 (Wetter-Werkbuch 7, WF29 A): das Wetter der Szene ({@code szenario.<name>.wetter}): {@code live},
+     * {@code aus}, {@code lage <Lage>} (freie Regie ab der Lage) oder der Name eines Regiebuchs (com.dan.weather.Scenario
+     * oder der Ablage); null: die Vorgabe der Anwendung (live, WF28 A).
+     */
+    public String wetter;
+    /**
+     * Seit W4 (WF30 A): woher der Wind für Bild und Physik kommt: {@code szene} (die Regie folgt dem Wind des Archivs oder
+     * des Laufs) oder {@code regie} (der Wind der Regie treibt Wasser, Seegang am Auge, Bewuchs, Kutschen und Ton); null:
+     * Wetter live oder Szenen ohne Archiv {@code regie}, sonst {@code szene}.
+     */
+    public String wetterWind;
 
     public Szenario(String schluessel, String name, File archiv, Instant start, String stufen, int[] fenster3, Instant beginn, double zeitraffer, String ansicht) {
         this.schluessel = schluessel;

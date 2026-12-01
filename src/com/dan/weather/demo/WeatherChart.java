@@ -23,7 +23,8 @@ import java.util.Locale;
 public final class WeatherChart {
     static final Color SURFACE = new Color(0xfcfcfb), INK = new Color(0x0b0b0b), INK2 = new Color(0x52514e), MUTED = new Color(0x8a8984),
             GRID = new Color(0xe6e5e1), BAND_A = new Color(0xf1f0ec), BAND_B = new Color(0xe7e6e1),
-            PRESSURE = new Color(0x2a78d6), WIND = new Color(0x1baf7a), RAIN = new Color(0x6250d6), COVER = new Color(0x52514e), THUNDER = new Color(0xeda100);
+            PRESSURE = new Color(0x2a78d6), WIND = new Color(0x1baf7a), RAIN = new Color(0x6250d6), COVER = new Color(0x52514e), THUNDER = new Color(0xeda100),
+            SNOW = new Color(0x1f9fbf), HAIL = new Color(0xd23f5a);
 
     private WeatherChart() { }
 
@@ -46,7 +47,9 @@ public final class WeatherChart {
         g.drawString("„" + s.name() + "“ · Barometer und Wetter über " + Math.round(s.hours()) + " Stunden", x0 + 24, y0 + 34);
         g.setFont(small);
         g.setColor(INK2);
-        g.drawString(String.format(Locale.GERMAN, "com.dan.weather · Zeitraffer %.0f : 1 = %.1f min · ein Punkt je 5 min Szenenzeit", s.lapse(), s.hours() * 60 / s.lapse()), x0 + 24, y0 + 54);
+        boolean live = s.name().startsWith("Live");
+        g.drawString(live ? "com.dan.weather.live · Open-Meteo (DWD ICON-D2) und Bright Sky (DWD-Stationen, MOSMIX) · ein Punkt je 5 min"
+                : String.format(Locale.GERMAN, "com.dan.weather · Zeitraffer %.0f : 1 = %.1f min · ein Punkt je 5 min Szenenzeit", s.lapse(), s.hours() * 60 / s.lapse()), x0 + 24, y0 + 54);
 
         // Lagen als Band
         int bandH = 34, by = top + 6;
@@ -64,7 +67,11 @@ public final class WeatherChart {
         // Felder
         int py = by + bandH + 34, gap = 40, fh = (y0 + h - 48 - py - 3 * gap) / 4;
         double pMin = 1e9, pMax = -1e9, wMax = 0, rMax = 0;
-        for (Weather.Snapshot r : run) { pMin = Math.min(pMin, r.pressure()); pMax = Math.max(pMax, r.pressure()); wMax = Math.max(wMax, r.gustMax()); rMax = Math.max(rMax, r.rain()); }
+        double sMax = 0, hMax = 0;
+        for (Weather.Snapshot r : run) {
+            pMin = Math.min(pMin, r.pressure()); pMax = Math.max(pMax, r.pressure()); wMax = Math.max(wMax, r.gustMax());
+            rMax = Math.max(rMax, Math.max(r.rain(), r.snow())); sMax = Math.max(sMax, r.snow()); hMax = Math.max(hMax, r.hail());
+        }
         double pLo = Math.floor((pMin - 3) / 5) * 5, pHi = Math.ceil((pMax + 3) / 5) * 5;
         // 1 Luftdruck
         panel(g, left, py, right, fh, pLo, pHi, 10, "Luftdruck", "hPa", lab, small, t0, t1, zone, false);
@@ -89,8 +96,31 @@ public final class WeatherChart {
         // 3 Regen und Gewitter
         int ry = wy + fh + gap;
         double rHi = Math.max(5, Math.ceil(rMax / 5) * 5);
-        panel(g, left, ry, right, fh, 0, rHi, 5, "Regen", "mm/h", lab, small, t0, t1, zone, false);
+        boolean winter = sMax >= 0.05 || hMax >= 0.05;
+        panel(g, left, ry, right, fh, 0, rHi, 5, winter ? "Niederschlag" : "Regen", winter ? "mm/h, Schnee cm/h" : "mm/h", lab, small, t0, t1, zone, false);
         area(g, run, Weather.Snapshot::rain, left, ry, right, fh, 0, rHi, t0, t1, new Color(RAIN.getRed(), RAIN.getGreen(), RAIN.getBlue(), 90), RAIN);
+        // seit Wetter W1: Schnee als zweite Fläche, Hagel als Band unten
+        if (sMax >= 0.05) area(g, run, Weather.Snapshot::snow, left, ry, right, fh, 0, rHi, t0, t1, new Color(SNOW.getRed(), SNOW.getGreen(), SNOW.getBlue(), 70), SNOW);
+        if (hMax >= 0.05) {
+            double ha = Double.NaN;
+            for (int i = 0; i <= run.size(); i++) {
+                boolean on = i < run.size() && run.get(i).hail() >= 0.05;
+                if (on && Double.isNaN(ha)) ha = run.get(i).time();
+                if (!on && !Double.isNaN(ha)) {
+                    int xa = xi(ha, t0, t1, left, right), xb = xi(run.get(i - 1).time(), t0, t1, left, right);
+                    g.setColor(HAIL);
+                    g.fillRoundRect(xa, ry + fh - 10, Math.max(4, xb - xa), 8, 4, 4);
+                    g.setColor(INK);
+                    g.drawString("Hagel", xa, ry + fh - 14);
+                    ha = Double.NaN;
+                }
+            }
+        }
+        if (winter) {
+            g.setFont(small);
+            g.setColor(INK2);
+            g.drawString("Regen (lila), Schnee (blau)" + (hMax >= 0.05 ? ", Hagel (rotes Band)" : ""), left + 8, ry + 14);
+        }
         double ta = Double.NaN;
         for (int i = 0; i <= run.size(); i++) {
             boolean on = i < run.size() && run.get(i).thunder() >= 2;

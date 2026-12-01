@@ -466,6 +466,7 @@ public final class Buehne implements AutoCloseable {
         pause = false;
         sprung = Double.NaN;
         szenario = s;
+        if (wetterDerSzene) wetterAusSzene(s);                               // seit Wetter W4 (WF29 A)
         // seit S3d: die neue Fläche des Seegangs in der Anwendung (nur aus einem Archiv; die Bildschleife baut sie)
         wart().szenario(s.live() ? null : s.archiv.toPath(), bild.seegang(), raffer);   // seit S3d-2 mit dem Zeitraffer (SF39 A)
         flotteNeu(s);                                                       // seit S7b-2: die Schwimmer des Szenarios
@@ -578,6 +579,7 @@ public final class Buehne implements AutoCloseable {
                         sprung = Double.NaN;
                         uhr.setze(Math.max(tAnfang, Math.min(tEnde, sp)));
                         wart().zeitsprung();                                   // seit S3d: die Fläche des Seegangs neu
+                        wetterSprung = true;                                   // seit Wetter W6a: das Wetter rechnet nach
                     }
                     uhr.zeitraffer = rueckwaerts ? -gewollt : gewollt;
                     double tVor = uhr.sekunden();
@@ -614,7 +616,7 @@ public final class Buehne implements AutoCloseable {
                 long nAuf = System.nanoTime();
                 zuLesen = com.dan.core.archiv.Archiv.messung();
                 bild.blick(bk, (double) breite() / Math.max(1, hoehe()));
-                windAnBewuchs();
+                windAnBewuchs(ts);
                 Instant jetzt = uhr.bei(ts);
                 final double dtf = dt;
                 final List<com.dan.core.gpu.Auflage> auf = auflagen(ts, true);
@@ -633,7 +635,7 @@ public final class Buehne implements AutoCloseable {
                     }
                     stoppuhr.runde(c);
                     Ablauf a = new Ablauf(g, g.grafik);
-                    rahmen.bild(a, bildteile(), auf, bk, jetzt, ziel, dtf);
+                    rahmen.bild(a, bildteile(jetzt, bk), auf, bk, jetzt, ziel, dtf);
                     a.aufnehmen(c, stoppuhr);
                 });
                 stoppuhr.sammle(false);
@@ -772,6 +774,7 @@ public final class Buehne implements AutoCloseable {
         if (bewuchs != null) bewuchs.windZeit = 0;
         boolean wellenSofort = bild.wellenSofort;
         bild.wellenSofort = true;                                                // seit S6d-1: die Wellenrippel gleich, nicht nebenher
+        wetterImStandbild = true;                                               // seit Wetter W4: Tropfen und Blitze auf der Szenenzeit
         try {
             if (messblickAn && messblick != null) {
                 // ein Standbild hat keine laufende Zeit: die Partikel neu und über eine Spur vorlaufen lassen (im Feld zur Zeit t)
@@ -790,10 +793,10 @@ public final class Buehne implements AutoCloseable {
                 rahmen.belichtung.sofort();
                 bild.zu(t, b.ost, b.nord);
                 bild.blick(b, (double) breite / Math.max(1, hoehe));
-                windAnBewuchs();
+                windAnBewuchs(t);
                 List<com.dan.core.gpu.Auflage> auf = auflagen(t, mitEinblendung);
                 Ablauf a = new Ablauf(g, g.grafik);
-                rahmen.bild(a, bildteile(), auf, b, zeit, ausgabe, 0.5);
+                rahmen.bild(a, bildteile(zeit, b), auf, b, zeit, ausgabe, 0.5);
                 g.grafik.einmal(c -> a.aufnehmen(c, null));
                 if (i == 0 && messblickAn && auf.contains(messblick)) messblick.linienAbwarten();       // die Isolinien rechnen in einem eigenen Faden
             }
@@ -801,6 +804,7 @@ public final class Buehne implements AutoCloseable {
             gelaendebild.flugZeit = flugZeit;
             if (bewuchs != null) bewuchs.windZeit = windZeit;
             bild.wellenSofort = wellenSofort;
+            wetterImStandbild = false;
         }
         return ausgabe.lies();
     }
@@ -1003,7 +1007,8 @@ public final class Buehne implements AutoCloseable {
      * Seit P12a: die Teile des Bilds in ihrer Folge. Die Häuser stehen vor dem Gelände: Sie legen beim Zeichnen ihren
      * Schatten ab, den Gelände und Wasser lesen (render.bau).
      */
-    private List<com.dan.core.gpu.Bildteil> bildteile() {
+    private List<com.dan.core.gpu.Bildteil> bildteile(Instant zeit, Blick blick) {
+        wetterStand(zeit, blick);                                           // seit Wetter W2: das Wetter zur Zeit des Bilds
         // seit P12c: der Bewuchs nach den Häusern (zeichnet sich in ihre Karte des Schattens) und vor dem Gelände
         List<com.dan.core.gpu.Bildteil> l = new ArrayList<>();
         if (haeuser != null) l.add(haeuser);
@@ -1020,18 +1025,23 @@ public final class Buehne implements AutoCloseable {
         l.add(wasser);
         if (brandung != null) l.add(brandung);
         l.addAll(List.of(himmel, kimmung));
+        // seit Wetter W2: Wolken, Nebel und ferne Vorhänge über das fertige Bild (vor den Lichtern), dann die Bahn des Blitzes
+        if (wetterbild != null) l.add(wetterbild);
+        if (blitzbild != null) l.add(blitzbild);
         // seit S7e1: die Lichter der Schwimmer nach dem Himmel (er schreibt jeden Bildpunkt ohne Tiefe neu)
         com.dan.render.schwimmer.Lichterbild lb = lichterbild;
         if (lb != null) {
-            lb.sicht = 1000 * himmel.sichtKm;
+            lb.sicht = 1000 * sichtMitWetter();
             l.add(lb);
         }
         // seit S8a (Seegang Werkbuch 104): die Gischt am Bug nach den Lichtern (testet die Tiefe, schreibt keine)
         com.dan.render.schwimmer.Gischtbild gb = gischtbild;
         if (gb != null) {
-            gb.sicht = 1000 * himmel.sichtKm;
+            gb.sicht = 1000 * sichtMitWetter();
             l.add(gb);
         }
+        // seit Wetter W2: Tropfen, Flocken, Hagel und Spritzer nah am Auge, nach der Gischt
+        if (niederschlagbild != null) l.add(niederschlagbild);
         // seit S8d (Seegang Werkbuch 104, SF160 A): im Schwimmerblick das Wasser von unten unter der Linie auf der Linse
         Kamera ka = bordKam;
         if (ka instanceof Schwimmerblick sbl && unterwasserAn) {
@@ -1069,12 +1079,14 @@ public final class Buehne implements AutoCloseable {
 
     public boolean haeuserAn() { return haeuser != null && haeuser.an; }
 
-    /** Seit P12c: der Wind aus dem Bild an den Bewuchs (Gehölze und Halme biegen sich). */
-    private void windAnBewuchs() {
+    /** Seit P12c: der Wind aus dem Bild an den Bewuchs (Gehölze und Halme biegen sich); seit W6d auch an die Windrippel im Sand (t: Szenenzeit, s). */
+    private void windAnBewuchs(double t) {
         if (bewuchs != null && bild != null) {
             bewuchs.windU = bild.windU;
             bewuchs.windV = bild.windV;
         }
+        Gelaendebild gb = gelaendebild;
+        if (gb != null && bild != null) gb.wind(bild.windU, bild.windV, t);
     }
 
     /** Seit P12c: Hat das Gebiet Bewuchs ({@code bau/gehoelz.bin})? */
@@ -1230,6 +1242,349 @@ public final class Buehne implements AutoCloseable {
     public double[] maschinen() {
         Flotte f = flotte;
         return f == null ? new double[0] : f.maschinen();
+    }
+
+    // ------------------------------------------------------------------ Wetter (seit Wetter W2)
+
+    private volatile Wetterlage wetterlage;
+    private volatile com.dan.render.wetter.Wetterbild wetterbild;
+    private volatile com.dan.render.wetter.Niederschlagbild niederschlagbild;
+    private volatile com.dan.render.wetter.Blitzbild blitzbild;
+    /** Seit Wetter W2b: die Sicht für Lichter und Gischt (km): mit Wetter die kleinere aus Himmel und Wetter. */
+    private double sichtMitWetter() {
+        Wetterlage wl = wetterlage;
+        return wl != null && wl.werte.an ? Math.min(himmel.sichtKm, wl.werte.sichtGesamt()) : himmel.sichtKm;
+    }
+
+    /**
+     * Seit Wetter W2 (Wetter-Werkbuch 5): die Wetterlage dieser Bühne, beim ersten Aufruf angelegt (aus, bis man ein Szenario,
+     * die freie Regie oder Live-Wetter wählt). Wolken, Nebel, Niederschlag und Blitze zeichnet render.wetter; Himmel,
+     * Gelände und Bewuchs bekommen ihren Teil über die Werte.
+     */
+    public synchronized Wetterlage wetter() {
+        if (wetterlage == null) {
+            Wetterlage wl = halte(new Wetterlage());
+            com.dan.render.wetter.Wetterbild wb = halte(new com.dan.render.wetter.Wetterbild(g, konto, wl.werte));
+            com.dan.render.wetter.Niederschlagbild nb = halte(new com.dan.render.wetter.Niederschlagbild(g, konto, wl.werte));
+            com.dan.render.wetter.Blitzbild bb = halte(new com.dan.render.wetter.Blitzbild(g, konto, wl.werte));
+            nb.kruemmung = gelaendebild.hoehe.curvatureRadius;
+            bb.kruemmung = gelaendebild.hoehe.curvatureRadius;
+            wetterbild = wb;
+            niederschlagbild = nb;
+            blitzbild = bb;
+            wetterlage = wl;
+        }
+        return wetterlage;
+    }
+
+    /** Seit Wetter W4: die Wetterlage, wenn es sie schon gibt (null sonst); legt nichts an (für die Oberfläche). */
+    public Wetterlage wetterOffen() { return wetterlage; }
+
+    /** Seit Wetter W2: Ist das Wetter an (Szenario, freie Regie oder live)? */
+    public boolean wetterAn() { Wetterlage wl = wetterlage; return wl != null && wl.art() != Wetterlage.Art.AUS; }
+
+    // ------------------------------------------------------------------ Wetter in der Anwendung (seit Wetter W4, Werkbuch 7)
+
+    /** Seit W4: Vorgabe des Wetters einer Szene ohne Zeile {@code wetter} (WF28 A: live); {@code -Dlauf.wetter=…}. */
+    public static final String WETTER_VORGABE = "live";
+    private volatile boolean wetterDerSzene;
+    private volatile boolean windRegie;
+    private volatile boolean windRegieVorher;
+    private double wetterUhr, wetterUhrSzene = Double.NaN;
+    /** Seit W4: im Standbild gilt für Tropfen und Blitze die Szenenzeit (wie in W2, wiederholbar), nicht die Uhr des Bilds. */
+    private volatile boolean wetterImStandbild;
+
+    /**
+     * Seit W4 (WF29 A): Folgt das Wetter der Szene? Dann setzt jedes Öffnen eines Szenarios dessen Wetter
+     * ({@link Szenario#wetter}, ohne Zeile die Vorgabe). Die Anwendung schaltet es ein; Wetterbühne und Prüfungen lassen es aus.
+     */
+    public void wetterDerSzene(boolean an) {
+        wetterDerSzene = an;
+        Szenario s = szenario;
+        if (an && s != null) wetterAusSzene(s);
+    }
+
+    public boolean wetterDerSzene() { return wetterDerSzene; }
+
+    /**
+     * Seit Wetter W5a: das Wetter vom Beginn der Szene ({@code beginn}) bis zur Szenenzeit t (s seit dem Anfang des
+     * Archivs, wie die Uhr) laufen lassen, damit ein Standbild oder ein
+     * Film mitten in der Szene das Wetter dieser Zeit zeigt, mit gewachsener Schneedecke ({@link Wetterlage#vorlauf}).
+     */
+    public void wetterVorlauf(double t) {
+        Wetterlage wl = wetterlage;
+        Uhr u = uhr;
+        if (wl == null || u == null) return;
+        double tb = u.start.toEpochMilli() / 1000.0 + t, t0 = wetterVorlaufVon(wl);
+        if (tb > t0) wl.vorlauf(t0, tb);
+        wetterUhrSzene = Double.NaN;
+    }
+
+    /**
+     * Seit W6a: ab wann der Vorlauf rechnet – wo die Regie zuletzt begann (ein Regiebuch, das man mitten in der Szene wählt,
+     * beginnt dort), sonst der Beginn der Szene.
+     */
+    private double wetterVorlaufVon(Wetterlage wl) {
+        double b = wl.beginn();
+        return Double.isNaN(b) ? wetterBeginn() : b;
+    }
+
+    private volatile boolean wetterSprung;
+    private volatile long wetterNachrechnenNs;
+
+    /** Seit W6a: wie lange die Zeit nach einem Sprung in der App ruhen muss, bis das Wetter nachrechnet (ms). */
+    public static final long WETTER_NACHRECHNEN_MS = 300;
+    private volatile double wetterVorlaufMs = Double.NaN;
+
+    /** Seit W6a: wie lange der letzte Vorlauf nach einem Sprung rechnete (ms; NaN: noch keiner). Für die Prüfung. */
+    public double wetterVorlaufMs() { return wetterVorlaufMs; }
+
+    /**
+     * Seit W5a (Befund Lauf WetterW5a): der Beginn der Szene (s seit 1970) – dort beginnt ihr Wetter, wie in der App mit
+     * dem ersten Bild. Die Uhr der Bühne zählt dagegen ab dem Anfang des Archivs.
+     */
+    private double wetterBeginn() {
+        Uhr u = uhr;
+        Szenario s = szenario;
+        double tb = s != null && s.beginn != null ? Math.max(tAnfang, Math.min(tEnde, u.t(s.beginn))) : tAnfang;
+        return u.start.toEpochMilli() / 1000.0 + tb;
+    }
+
+    private volatile boolean wetterFilm;
+
+    /**
+     * Seit Wetter W5a: die Bühne einer Aufnahme (Film, Postkarte, Vergleich). Dann gilt das Wetter der Szene ohne Live (ein
+     * Film ist aus dem Archiv; das Wetter von heute gehört nicht zu seiner Zeit – stattdessen aus), und springt die Zeit
+     * (Schnitt, Szenario, Beginn nach dem Anfang der Szene), läuft das Wetter vom Beginn der Szene vor ({@link #wetterVorlauf}).
+     */
+    public void wetterFilm(boolean an) { wetterFilm = an; }
+
+    public boolean wetterFilm() { return wetterFilm; }
+
+    /**
+     * Seit W4 (WF30 A): Treibt der Wind der Regie das Bild (Wasser, Seegang am Auge, Bewuchs, Kutschen, Schwimmer, Ton)?
+     * Sonst folgt die Regie dem Wind der Szene (Archiv oder Lauf).
+     */
+    public void windRegie(boolean an) { windRegie = an; }
+
+    public boolean windRegie() { return windRegie; }
+
+    /** Seit W4: der Text des Wetters einer Szene, wie er gilt (mit der Vorgabe). */
+    public static String wetterText(Szenario s) {
+        String w = s == null || s.wetter == null || s.wetter.isBlank() ? System.getProperty("lauf.wetter", WETTER_VORGABE) : s.wetter.strip();
+        return w;
+    }
+
+    /** Seit W4: setzt das Wetter der Szene s und die Quelle des Winds. Unbekannte Regiebücher: freie Regie, mit Meldung. */
+    public void wetterAusSzene(Szenario s) {
+        String w = wetterText(s);
+        // seit W5a: in einer Aufnahme kein Live-Wetter (ein Film ist aus dem Archiv; das Wetter von heute gehört nicht zu seiner Zeit)
+        String wk = w.toLowerCase(Locale.ROOT);
+        if (wetterFilm && (wk.equals("live") || wk.startsWith("live "))) {
+            System.out.println("Bühne: Aufnahme „" + (s == null ? "–" : s.name) + "“ – Live-Wetter gehört nicht zur Zeit des Archivs: ohne Wetter");
+            w = "aus";
+        }
+        Wetterlage wl = wetter();
+        wl.schneedecke(0);                                                  // seit W5a: eine neue Szene beginnt ohne Schnee
+        wetterUhrSzene = Double.NaN;
+        boolean regie;
+        try {
+            regie = setzeWetter(wl, w);
+        } catch (RuntimeException e) {
+            System.out.println("Bühne: Wetter der Szene „" + w + "“: " + e.getMessage() + " – freie Regie");
+            wl.frei(com.dan.weather.Weather.Phase.KLAR);
+            regie = false;
+        }
+        if (s != null && s.wetterWind != null) regie = s.wetterWind.strip().equalsIgnoreCase("regie");
+        windRegie = regie;
+    }
+
+    /**
+     * Seit W4: setzt ein Wetter aus seinem Text ({@code live}, {@code aus}, {@code lage <Lage>}, Name eines Regiebuchs der
+     * Regie oder der Ablage). Gibt zurück, ob dazu der Wind der Regie das Bild treibt (live: ja, sonst nein).
+     */
+    public static boolean setzeWetter(Wetterlage wl, String w) {
+        String t = w.strip(), k = t.toLowerCase(Locale.ROOT);
+        if (k.equals("aus")) {
+            wl.aus();
+            return false;
+        }
+        if (k.equals("live") || k.startsWith("live ")) {
+            String ort = t.length() > 4 ? t.substring(5).strip() : "";
+            com.dan.weather.live.Ort o = com.dan.weather.live.Ort.HOOGE;
+            if (!ort.isEmpty()) {
+                try {
+                    for (com.dan.weather.live.Ort x : com.dan.weather.live.Orte.laden(wl.ordner)) if (x.name().equalsIgnoreCase(ort)) o = x;
+                } catch (Exception ignore) { }
+            }
+            wl.live(o);
+            return true;
+        }
+        if (k.startsWith("datei ")) {                                       // ein Regiebuch als Datei (Szenen löst den Pfad auf)
+            try {
+                java.nio.file.Path p = java.nio.file.Path.of(t.substring(6).strip());
+                com.dan.weather.Scenario sc = com.dan.weather.db.Dateiablage.szenarioAus(java.nio.file.Files.readString(p)).szenario();
+                wl.szenario(sc);
+                return false;
+            } catch (java.io.IOException e) {
+                throw new IllegalArgumentException("Regiebuch " + t.substring(6).strip() + ": " + e.getMessage());
+            }
+        }
+        if (k.startsWith("lage ")) {
+            String n = t.substring(5).strip();
+            for (com.dan.weather.Weather.Phase p : com.dan.weather.Weather.Phase.values())
+                if (p.name().equalsIgnoreCase(n) || p.label.equalsIgnoreCase(n)) {
+                    wl.frei(p);
+                    return false;
+                }
+            throw new IllegalArgumentException("unbekannte Lage " + n);
+        }
+        for (com.dan.weather.Scenario sc : com.dan.weather.Scenario.all())
+            if (sc.name().equalsIgnoreCase(t)) {
+                wl.szenario(sc);
+                return false;
+            }
+        try {
+            for (var b : wl.ablage().szenarien())
+                if (b.name().equalsIgnoreCase(t)) {
+                    wl.szenario(b.szenario());
+                    return false;
+                }
+        } catch (Exception ignore) { }
+        throw new IllegalArgumentException("kein Regiebuch „" + t + "“");
+    }
+
+    /** Seit W4: kurzer Text des Wetters für die Statuszeile (leer ohne Wetter). */
+    public String wetterKurz() {
+        Wetterlage wl = wetterlage;
+        return wl == null ? "" : wl.kurz();
+    }
+
+    /**
+     * Seit W4 (WF31 A): was der Ton vom Wetter braucht: Regen (mm/h), Hagel (0 … 1), Schnee (cm/h), Gewitter (0 … 4) und die
+     * Uhr des Bilds (s); null ohne Wetter.
+     */
+    public double[] wetterTon() {
+        Wetterlage wl = wetterlage;
+        if (wl == null || !wl.werte.an) return null;
+        com.dan.render.wetter.Wetterwerte w = wl.werte;
+        return new double[] {w.regen, w.hagel, w.schnee, w.gewitter, w.bildzeit()};
+    }
+
+    /**
+     * Seit W4 (WF31 A): die Blitze mit Beginn in (von, bis] auf der Uhr des Bilds: je Beginn (s), Abstand (m), Art (0 zur
+     * Erde, 1 in der Wolke). Für den Donner; dieselben wie im Bild (render.wetter.Blitze, ohne Zustand).
+     */
+    public List<double[]> blitzeZwischen(double von, double bis) {
+        List<double[]> l = new ArrayList<>();
+        Wetterlage wl = wetterlage;
+        if (wl == null || !wl.werte.an || wl.werte.gewitter <= 0 || !(bis > von) || bis - von > 120) return l;
+        com.dan.render.wetter.Wetterwerte w = wl.werte;
+        double f = com.dan.render.wetter.Blitze.FACH;
+        for (long k = (long) Math.floor(von / f) - 1; k <= (long) Math.floor(bis / f); k++) {
+            com.dan.render.wetter.Blitze.Blitz b = com.dan.render.wetter.Blitze.im(k, w.gewitter, w.saat);
+            if (b != null && b.t0() > von && b.t0() <= bis) l.add(new double[] {b.t0(), b.abstand(), b.art()});
+        }
+        return l;
+    }
+
+    /** Seit Wetter W2: die Bildteile des Wetters (null, bis {@link #wetter()} sie anlegt), für Prüfungen. */
+    public com.dan.render.wetter.Wetterbild wetterbild() { return wetterbild; }
+
+    public com.dan.render.wetter.Niederschlagbild niederschlagbild() { return niederschlagbild; }
+
+    public com.dan.render.wetter.Blitzbild blitzbild() { return blitzbild; }
+
+    /**
+     * Seit Wetter W2: der Stand des Wetters für ein Bild zur Zeit zeit mit dem Blick b: die Werte für render.wetter, dazu
+     * Himmel (Bedeckung, Licht unter der Decke; seit W2b nicht mehr die Sicht) und Wind im Bewuchs. Ohne Wetter stellt es
+     * zurück, was es verstellt hat.
+     */
+    private void wetterStand(Instant zeit, Blick b) {
+        Wetterlage wl = wetterlage;
+        if (wl == null) return;
+        double tS = zeit.toEpochMilli() / 1000.0;
+        // seit Wetter W4: die Uhr des Bilds geht mit der Szene, um den Zeitraffer langsamer (Tropfen und Blitze in wirklicher Zeit)
+        double dS = Double.isNaN(wetterUhrSzene) ? 0 : tS - wetterUhrSzene;
+        // seit W5a: nach einem Sprung der Zeit läuft das Wetter vom Beginn der Regie vor (die Schneedecke wächst nur Schritt
+        // für Schritt); auch, wenn das erste Bild nach dem Anfang der Szene liegt. In einer Aufnahme sofort (der Film hängt
+        // nur von seiner Folge ab), seit W6a auch in der App – dort, sobald die Zeit 0,3 s ruht (wer am Schieber zieht,
+        // springt bei jedem Bild; ein Vorlauf über zwei Tage rechnet 10 bis 35 ms)
+        Uhr uw = uhr;
+        if (uw != null) {
+            double t0 = wetterVorlaufVon(wl);
+            boolean zeitSprung = wetterSprung || (Double.isNaN(wetterUhrSzene) ? tS - t0 > 900 : Math.abs(dS) > 900);
+            wetterSprung = false;
+            boolean jetzt = false;
+            if (zeitSprung) {
+                if (wetterFilm) jetzt = true;
+                else wetterNachrechnenNs = System.nanoTime() + WETTER_NACHRECHNEN_MS * 1_000_000L;
+            } else if (wetterNachrechnenNs != 0 && System.nanoTime() >= wetterNachrechnenNs) {
+                wetterNachrechnenNs = 0;
+                jetzt = true;
+            }
+            if (jetzt && tS > t0) {
+                long n0 = System.nanoTime();
+                wetterVorlauf(tS - uw.start.toEpochMilli() / 1000.0);
+                wetterVorlaufMs = (System.nanoTime() - n0) / 1e6;
+                dS = 0;
+            }
+        }
+        wetterUhrSzene = tS;
+        if (dS > 0 && dS < 6 * 3600) wetterUhr += dS / Math.max(1, raffer);
+        // seit W4 (WF30 A): eine Quelle des Winds. Szene: die Regie folgt dem Wind der Daten; Regie: ihr Wind treibt das Bild
+        Bild bi = bild;
+        boolean regie = windRegie && wl.art() != Wetterlage.Art.AUS;
+        if (regie != windRegieVorher || wl.art() == Wetterlage.Art.AUS) {
+            wl.regie.release(com.dan.weather.Weather.Var.WIND);
+            wl.regie.release(com.dan.weather.Weather.Var.DIRECTION);
+            if (bi != null) bi.windAussen = null;
+            windRegieVorher = regie;
+        }
+        if (!regie && wl.art() != Wetterlage.Art.AUS && wl.art() != Wetterlage.Art.FEST && bi != null && !Double.isNaN(bi.windDatenU)) {
+            double u = bi.windDatenU, v = bi.windDatenV, s = Math.hypot(u, v);
+            wl.regie.set(com.dan.weather.Weather.Var.WIND, s);
+            if (s > 0.2) wl.regie.set(com.dan.weather.Weather.Var.DIRECTION, (Math.toDegrees(Math.atan2(-u, -v)) + 360) % 360);
+        }
+        // seit W5a: die Böen nach der Uhr des Bilds (ein Film hängt nur von seiner Folge ab, nicht von der Uhr des Rechners)
+        wl.stand(tS, dS > 0 && dS < 6 * 3600 ? dS / Math.max(1, raffer) : 0);
+        com.dan.render.wetter.Wetterwerte w = wl.werte;
+        w.uhr = wetterImStandbild ? Double.NaN : wetterUhr;
+        w.raffer = Math.max(1, raffer);
+        if (regie && bi != null && w.an) bi.windAussen = new double[] {w.windOst, w.windNord};
+        Wasserbild wb = wasser;
+        if (wb != null) {
+            wb.regen = w.an ? w.regen + 4 * w.hagel : 0;                     // Hagel spritzt wie kräftiger Regen [G]
+            wb.regenUhr = wetterImStandbild ? tS : wetterUhr;
+        }
+        if (!w.an) {
+            himmel.wolken = 0;
+            himmel.wolkenDiffus = himmel.wolkenSonne = himmel.wolkenStreu = 1;
+            if (bewuchs != null) bewuchs.boeig = 0.3;
+            return;
+        }
+        if (b != null) {
+            float h = gelaende.hoehe(b.ost, b.nord, 1.0);
+            w.boden = Float.isNaN(h) ? 0 : h;
+        }
+        // seit W2b: die Sicht des Himmels bleibt (jede neue rechnet die Streuordnungen, rund 100 s); Dunst und Nebel darunter
+        // legt render.wetter über das Bild
+        w.sichtHimmelKm = himmel.sichtKm;
+        w.sinSonne = Math.sin(Math.toRadians(himmel.hoeheSonne()));
+        double bed = w.bedeckt(), td = w.diffus();
+        himmel.wolken = bed;
+        himmel.wolkenDiffus = td;
+        himmel.wolkenSonne = w.sonne();
+        himmel.wolkenStreu = 1 - bed * (1 - td);
+        if (bewuchs != null) {
+            double boe = Math.max(1, w.boe);
+            bewuchs.windU = w.windOst;
+            bewuchs.windV = w.windNord;
+            bewuchs.boeig = Math.max(0.15, Math.min(0.8, 0.2 + 0.5 * (boe - 1)));
+        }
+        Gelaendebild gb = gelaendebild;                                     // seit W6d: die Windrippel wie der Bewuchs
+        Uhr ur = uhr;
+        if (gb != null && ur != null) gb.wind(w.windOst, w.windNord, zeit.toEpochMilli() / 1000.0 - ur.start.toEpochMilli() / 1000.0);
     }
 
     /** Seit S8a: die Gischt am Bug (null ohne Flotte). */
@@ -1764,6 +2119,7 @@ public final class Buehne implements AutoCloseable {
             uhr.setze(Math.max(tAnfang, Math.min(tEnde, sp)));
             wart().zeitsprung();                                               // seit S8e2: wie im Fenster
             filmVorlauf = true;
+            wetterSprung = true;                                               // seit Wetter W6a
         }
         double gewollt = pause ? 0 : raffer;
         uhr.zeitraffer = rueckwaerts ? -gewollt : gewollt;
@@ -1784,7 +2140,7 @@ public final class Buehne implements AutoCloseable {
         if (zeichnen) {
             bild.zu(ts, bk.ost, bk.nord);
             bild.blick(bk, (double) breite / Math.max(1, hoehe));
-            windAnBewuchs();
+            windAnBewuchs(ts);
             gelaendebild.flugZeit = filmZeit;
             if (bewuchs != null) bewuchs.windZeit = filmZeit;
             List<com.dan.core.gpu.Auflage> auf = auflagen(ts, filmMitEinblendung);
@@ -1797,7 +2153,7 @@ public final class Buehne implements AutoCloseable {
             if (brandung != null) brandung.fuesse = fw.fusswellen();
             fw.vorBild(bk, ts, filmUhrNs);
             Ablauf a = new Ablauf(g, g.grafik);
-            rahmen.bild(a, bildteile(), auf, bk, jetzt, ausgabe, Math.max(1e-4, filmOffen));
+            rahmen.bild(a, bildteile(jetzt, bk), auf, bk, jetzt, ausgabe, Math.max(1e-4, filmOffen));
             g.grafik.einmal(c -> a.aufnehmen(c, null));
             fw.nachBild();
             filmOffen = 0;
@@ -2162,11 +2518,11 @@ public final class Buehne implements AutoCloseable {
             try (Stoppuhr su = new Stoppuhr(g, g.grafik, 64)) {         // je Bild eine eigene: nur dessen Abschnitte zählen
                 bild.zu(t, b.ost, b.nord);
                 bild.blick(b, (double) breite / Math.max(1, hoehe));
-                windAnBewuchs();
+                windAnBewuchs(t);
                 List<com.dan.core.gpu.Auflage> auf = auflagen(t, true);
                 long n0 = System.nanoTime();
                 Ablauf a = new Ablauf(g, g.grafik);
-                rahmen.bild(a, bildteile(), auf, b, zeit, ausgabe, bildzeitenDt);
+                rahmen.bild(a, bildteile(zeit, b), auf, b, zeit, ausgabe, bildzeitenDt);
                 g.grafik.einmal(c -> {
                     su.runde(c);
                     a.aufnehmen(c, su);

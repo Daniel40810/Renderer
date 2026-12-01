@@ -66,6 +66,8 @@ layout(set = 0, binding = 0, std430) readonly buffer Kopf {
     // seit S8b (Seegang Werkbuch 104, SF156 A): Katzenpfoten (katzen.glsl); boe.w = 0: aus
     vec4 boe;             // Gitterkoordinaten des Böenfelds am Auge qx, qy, τ (mod 256), Streuung σ (ln)
     vec4 boeMehr;         // Wind der Szene U (m/s), 1 / Fleckgröße (1/m), Gewicht des Felds; w seit S9a: Messschalter (Bits, 0 = alles an)
+    // seit Wetter W4 (WF33 A): Ringe der Regentropfen; regen.x = 0: keine
+    vec4 regen;           // Regen (mm/h), Uhr des Bilds (s, modulo 1024), Ost und Nord des Auges modulo 64 m
 };
 // Seit S9a (Seegang Werkbuch 106, SF168 A): Messschalter je Teil der Schattierung (Wasserbild.mess); ein gesetztes Bit lässt
 // den Teil weg (nur für die Messung; das Bild ändert sich dann). 0: alles wie bisher.
@@ -375,8 +377,49 @@ vec3 daempfung() { return aW.rgb + aP.rgb + bb.rgb; }
 // eines Bildpunkts auf dem Wasser (m). rest: Neigungsvarianz, die der Bildpunkt nicht auflöst (für das Glitzern).
 // lang (P8b): Neigung der langen Wellen nach Ost und Nord und ihre Restvarianz; null ohne Seegang (dann wie Stufe 1).
 // seit P10d (F103 A): aufgK gibt die aufgelöste Varianz der Kräuselung zurück (für die ganze Varianz der Fläche)
+// Seit Wetter W4 (WF33 A): die Ringe der Regentropfen am Ort q (Ost, Nord in m, modulo 64 m) [G]. Tropfen fallen in
+// Zellen von 0,35 m, je Zelle einer alle 0,8 s mit einer Wahrscheinlichkeit nach der Regenrate (8 mm/h: in fast jeder);
+// der Ring läuft mit 0,25 m/s nach außen, Wellenlänge 3 cm, Breite 2 cm, klingt in 0,35 s ab, Neigung bis 0,15.
+// Ergebnis: x, y Neigung (∂η/∂Ost, ∂η/∂Nord), soweit der Bildpunkt sie auflöst; z die Restvarianz der übrigen.
+float regenHash(vec2 c) { return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453); }
+vec3 regenRinge(vec2 q, float fuss) {
+    float rate = regen.x;
+    float dichte = clamp(rate / 8.0, 0.04, 0.9);
+    const float ZELLE = 0.35, T = 0.8, C = 0.25, LAM = 0.03, SIG = 0.02, TAU = 0.35, NEIG = 0.15;
+    float g = clamp(LAM / (2.0 * fuss) - 1.0, 0.0, 1.0);
+    float restR = (1.0 - g) * 0.5 * NEIG * NEIG * dichte * 0.35;
+    if (g <= 0.0) return vec3(0.0, 0.0, restR);
+    vec2 zelle = floor(q / ZELLE);
+    vec2 s = vec2(0.0);
+    for (int j = -1; j <= 1; j++)
+        for (int i = -1; i <= 1; i++) {
+            vec2 c = zelle + vec2(i, j);
+            float ph = regenHash(c + 0.37) * T;
+            float lauf = floor((regen.y + ph) / T);
+            vec2 k = c + vec2(lauf * 7.13, lauf * 3.71);
+            if (regenHash(k + 1.9) > dichte) continue;
+            float alter = mod(regen.y + ph, T);
+            vec2 m = (c + vec2(0.2 + 0.6 * regenHash(k + 5.3), 0.2 + 0.6 * regenHash(k + 8.1))) * ZELLE;
+            vec2 d = q - m;
+            float r = length(d);
+            float x = r - C * alter;
+            float h = exp(-alter / TAU) * exp(-(x * x) / (SIG * SIG));
+            if (h < 1e-3 || r < 1e-4) continue;
+            float dr = -NEIG * h * sin(2.0 * L_PI * x / LAM);
+            s += dr * d / r;
+        }
+    return vec3(s * g, restR);
+}
+
 vec3 kraeuselungMit(vec2 p, vec3 oben, float fuss, vec3 lang, out float rest, out float aufgK) {
     float gx = 0.0, gn = 0.0, aufg = 0.0;
+    float restRegen = 0.0;
+    if (regen.x > 0.0) {
+        vec3 rr = regenRinge(vec2(p.x + regen.z, -p.y + regen.w), fuss);    // p: x Ost, y Süd relativ zum Auge
+        gx += rr.x;
+        gn += rr.y;
+        restRegen = rr.z;
+    }
     // seit S8b: Katzenpfoten – Varianz der Kräusel am Ort, die Wellen mit √(σ²_Ort / σ²)
     float s2 = bild.z, amp = 1.0;
     if (boe.w > 0.0 && boeMehr.z > 0.0) {
@@ -397,7 +440,7 @@ vec3 kraeuselungMit(vec2 p, vec3 oben, float fuss, vec3 lang, out float rest, ou
         gn += c * w.y / kk;
         aufg += g * g * 0.5 * w.w * w.w * amp * amp;
     }
-    rest = max(s2 - aufg, bild.w) + lang.z;
+    rest = max(s2 - aufg, bild.w) + lang.z + restRegen;
     aufgK = aufg;
     gx += lang.x;
     gn += lang.y;

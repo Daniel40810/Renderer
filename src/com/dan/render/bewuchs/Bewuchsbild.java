@@ -89,6 +89,10 @@ public final class Bewuchsbild implements Bildteil {
     private final Zeichner zBaum, zSchatten;
     private final Kernel kLicht;
     private final Abtaster punkt;
+    /** Seit Wetter W4: kein Wetter, leere Wolkenkarte, Abtaster der Karte (linear, wiederholt) – Schnee auf Halmen und Laub. */
+    private final Puffer ohneWetter;
+    private final Bild ohneKarte;
+    private final Abtaster wiederholt;
     private final ByteBuffer kopfB, listeB;
     private final long start = System.nanoTime();
 
@@ -168,7 +172,8 @@ public final class Bewuchsbild implements Bildteil {
         Kernel.Bindung P = Kernel.Bindung.PUFFER, X = Kernel.Bindung.TEXTUR;
         Zeichner.Art art = new Zeichner.Art();
         art.farben = new int[] {Bild.RGBA16F};
-        zBaum = Zeichner.lade(g, pf + "baum.vert", pf + "baum.frag", 0, null, art, P, P, P, P, P, P, X, P, X, X);
+        // seit Wetter W4: 12 und 13 das Wetter (baum.frag); 10 und 11 sind die Plätze der Halme, für die Gehölze unbenutzt
+        zBaum = Zeichner.lade(g, pf + "baum.vert", pf + "baum.frag", 0, null, art, P, P, P, P, P, P, X, P, X, X, P, P, P, X);
         Zeichner.Art st = new Zeichner.Art();
         st.farben = new int[0];
         st.vergleich = VK_COMPARE_OP_LESS_OR_EQUAL;
@@ -178,7 +183,12 @@ public final class Bewuchsbild implements Bildteil {
         bueschel = Puffer.speicher(g, konto, "Bewuchs, Büschel", 48L * BUESCHEL_MAX);
         halmKopf = Puffer.speicher(g, konto, "Bewuchs, Halme", 16);
         bueschelB = ByteBuffer.allocateDirect(48 * BUESCHEL_MAX).order(ByteOrder.nativeOrder());
-        zHalm = Zeichner.lade(g, pf + "halm.vert", pf + "baum.frag", 0, null, art, P, P, P, P, P, P, X, P, X, X, P, P);
+        zHalm = Zeichner.lade(g, pf + "halm.vert", pf + "baum.frag", 0, null, art, P, P, P, P, P, P, X, P, X, X, P, P, P, X);
+        ohneWetter = Puffer.speicher(g, konto, "Bewuchs, ohne Wetter", 256);
+        ohneWetter.schreibe(new float[64]);
+        ohneKarte = new Bild(g, konto, "Bewuchs, ohne Wolkenkarte", 1, 1, Bild.R32F);
+        ohneKarte.schreibe(new float[] {0.5f});
+        wiederholt = new Abtaster(g, true, true);
         baue(300);
     }
 
@@ -516,19 +526,24 @@ public final class Bewuchsbild implements Bildteil {
         // ---- Gehölze
         Bild bauB = atlas != null && bauW != null ? atlas : leer;
         Puffer bw = atlas != null && bauW != null ? bauW : ohneBau;
-        long satz = zBaum.satz(scheitel, pflanzen, kopf, liste, bw, hw, punkt.an(durch), licht, punkt.an(ansicht), punkt.an(bauB));
+        Puffer wetW = z.puffer.getOrDefault("Wetter/Werte", ohneWetter);        // seit Wetter W4
+        Bild wetK = z.geteilt.getOrDefault("Wetter/Wolken", ohneKarte);
+        long satz = zBaum.satz(scheitel, pflanzen, kopf, liste, bw, hw, punkt.an(durch), licht, punkt.an(ansicht), punkt.an(bauB), halmKopf, halmKopf, wetW,
+                wiederholt.an(wetK));
         a.zeichne("Bewuchs", new Bild[] {z.hdr}, null, z.tiefe, null,
-                Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, scheitel, pflanzen, kopf, liste, bw, hw, licht), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, bauB)),
+                Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, scheitel, pflanzen, kopf, liste, bw, hw, licht, halmKopf, wetW),
+                        Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, bauB, wetK)),
                 c -> {
                     for (int g2 = 0; g2 < G; g2++)
                         if (zaehl[0][g2] > 0 && zahl[g2] > 0) zBaum.zeichne(c, satz, null, zahl[g2], zaehl[0][g2], erster[g2], anfang[0][g2]);
                 });
         if (halme && bueschelZahl > 0) {
-            long satzH = zHalm.satz(scheitel, pflanzen, kopf, liste, bw, hw, punkt.an(durch), licht, punkt.an(ansicht), punkt.an(bauB), bueschel, halmKopf);
+            long satzH = zHalm.satz(scheitel, pflanzen, kopf, liste, bw, hw, punkt.an(durch), licht, punkt.an(ansicht), punkt.an(bauB), bueschel, halmKopf, wetW,
+                    wiederholt.an(wetK));
             int bz = bueschelZahl;
             a.zeichne("Bewuchs, Halme", new Bild[] {z.hdr}, null, z.tiefe, null,
-                    Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, scheitel, pflanzen, kopf, liste, bw, hw, licht, bueschel, halmKopf),
-                            Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, bauB)),
+                    Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, scheitel, pflanzen, kopf, liste, bw, hw, licht, bueschel, halmKopf, wetW),
+                            Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, bauB, wetK)),
                     c -> zHalm.zeichne(c, satzH, null, 15 * HALME, bz, 0, 0));
         }
     }
@@ -541,6 +556,9 @@ public final class Bewuchsbild implements Bildteil {
         zSchatten.close();
         kLicht.close();
         punkt.close();
+        ohneWetter.close();
+        ohneKarte.close();
+        wiederholt.close();
         scheitel.close();
         pflanzen.close();
         kopf.close();

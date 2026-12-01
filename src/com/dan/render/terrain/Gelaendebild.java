@@ -50,7 +50,7 @@ public final class Gelaendebild implements Bildteil {
     public static final String VERSION = "0.3";
     public static final int EBENEN = 5, GITTER = 257, BLOECKE = 8;
     /** Kopf des Puffers der Stufen (Bytes) und Bytes je Stufe (gelaende.glsl). */
-    static final int KOPF = 64 + 15 * 16, JE_STUFE = 48;
+    static final int KOPF = 64 + 16 * 16, JE_STUFE = 48;                     // seit W6d ein vec4 mehr (sandWind)
 
     public final Gelaende gelaende;
     public final Material material;
@@ -81,6 +81,9 @@ public final class Gelaendebild implements Bildteil {
     private final Bild leer;
     /** Seit P12a: Werte „kein Schatten der Häuser“ ({@code core/gpu/bauschatten.glsl}). */
     private final Puffer ohneBau;
+    /** Seit Wetter W2: kein Wetter ({@code core/gpu/wetter.glsl}, an = 0) und der Abtaster der Wolkenkarte (linear, wiederholt). */
+    private final Puffer ohneWetter;
+    private final Abtaster wiederholt;
     // Seit P12b (F132 A): die Gestaltkarte als Atlas der Kacheln, ihre Tafel und der Schalter
     private Bild gestaltBild, gestaltLeer;
     private Puffer gestaltOhne;
@@ -227,7 +230,7 @@ public final class Gelaendebild implements Bildteil {
         Kernel.Bindung P = Kernel.Bindung.PUFFER, X = Kernel.Bindung.TEXTUR;
         Zeichner.Art art = new Zeichner.Art();
         art.farben = new int[] {Bild.RGBA16F};
-        zeichner = Zeichner.lade(g, p + "gelaende.vert", p + "gelaende.frag", 16, null, art, P, P, P, P, X, P, X, X, X, X, X, P, X, P, X, P);
+        zeichner = Zeichner.lade(g, p + "gelaende.vert", p + "gelaende.frag", 16, null, art, P, P, P, P, X, P, X, X, X, X, X, P, X, P, X, P, P, X);   // seit Wetter W2 16, 17
         swashLeer = Puffer.speicher(g, konto, "Gelände, ohne Auflauf", 64);
         swashLeer.schreibe(new float[16]);
         kSicht = Kernel.lade(g, p + "sicht.comp", 0, null, P, P, P, P, X);
@@ -238,6 +241,9 @@ public final class Gelaendebild implements Bildteil {
         // seit P12a: ohne Häuser liest gelaende.frag diese Werte (Zahl der Karten 0: Faktor genau 1)
         ohneBau = Puffer.speicher(g, konto, "Gelände, ohne Schatten der Häuser", 256);
         ohneBau.schreibe(new float[64]);
+        ohneWetter = Puffer.speicher(g, konto, "Gelände, ohne Wetter", 256);     // seit Wetter W2: an = 0
+        ohneWetter.schreibe(new float[64]);
+        wiederholt = new Abtaster(g, true, true);
         gestaltLeer = new Bild(g, konto, "Gelände, ohne Gestalt", 1, 1, Bild.RG8);
         gestaltLeer.schreibe(ByteBuffer.allocateDirect(2));
         gestaltOhne = Puffer.speicher(g, konto, "Gelände, ohne Gestalt (Kopf)", 64);
@@ -504,6 +510,53 @@ public final class Gelaendebild implements Bildteil {
         return new double[] {Math.sin(az) * d, -Math.cos(az) * d};
     }
 
+    /**
+     * Seit Wetter W6b (Wetter-Werkbuch 9): Stärke der Nahstruktur des Sands – Körnung der Farbe und Windrippel auf Watt und
+     * Sand (1: an, 0: aus, für Prüfungen); {@code -Dlauf.sand=aus} schaltet sie ab. Befund W6a: trockener Sand war aus
+     * wenigen Metern eine glatte, einfarbige Fläche.
+     */
+    public volatile double sandStruktur = "aus".equalsIgnoreCase(System.getProperty("lauf.sand")) ? 0 : 1;
+
+    /** Seit W6d: Richtung der Windrippel (rad, Ost = 0, gegen den Uhrzeigersinn: wohin der Wind weht); NaN: noch kein Wind. */
+    private double rippelRichtung = Double.NaN, rippelT = Double.NaN;
+
+    /** Seit W6d: ab diesem Wind (m/s in 10 m) bewegt er trockenen Sand und formt die Rippel um [G]; Zeit dafür bei der Schwelle (s) [G]. */
+    public static final double RIPPEL_SCHWELLE = 5, RIPPEL_TAU = 3600;
+
+    /**
+     * Seit Wetter W6d (Wetter-Werkbuch 9): der Wind der Szene (m/s nach Ost und Nord) zur Szenenzeit t (s). Die Windrippel
+     * stehen quer zu ihm. Sie folgen ihm nur, solange er Sand bewegt (ab {@link #RIPPEL_SCHWELLE}), mit der Zeitkonstante
+     * {@link #RIPPEL_TAU} bei der Schwelle, schneller mit dem Quadrat des Winds; nach einem Sprung der Zeit (rückwärts oder
+     * über 6 h) stehen sie gleich quer zu einem Wind über der Schwelle; der erste Wind legt sie fest. Gleiche Zeit: nichts.
+     */
+    public synchronized void wind(double u, double v, double t) {
+        double s = Math.hypot(u, v), ziel = Math.atan2(v, u);
+        if (Double.isNaN(s)) return;
+        if (Double.isNaN(rippelRichtung)) {
+            rippelRichtung = s > 0.5 ? ziel : 0;
+            rippelT = t;
+            return;
+        }
+        double dt = Double.isNaN(t) || Double.isNaN(rippelT) ? Double.NaN : t - rippelT;
+        rippelT = t;
+        rippelRichtung = rippelNach(rippelRichtung, u, v, dt);
+    }
+
+    /**
+     * Seit W6d: die Richtung der Windrippel (rad) nach dt Sekunden Wind (u, v) – rein gerechnet, für die Prüfung. dt = 0:
+     * wie sie war; unter der Schwelle: wie sie war; dt NaN, negativ oder über 6 h (ein Sprung): quer zum Wind.
+     */
+    public static double rippelNach(double richtung, double u, double v, double dt) {
+        double s = Math.hypot(u, v), ziel = Math.atan2(v, u);
+        if (Double.isNaN(s) || dt == 0 || s < RIPPEL_SCHWELLE) return richtung;
+        if (Double.isNaN(richtung) || Double.isNaN(dt) || dt < 0 || dt > 6 * 3600) return ziel;
+        double d = Math.IEEEremainder(ziel - richtung, 2 * Math.PI), q = s / RIPPEL_SCHWELLE, k = 1 - Math.exp(-dt / RIPPEL_TAU * q * q);
+        return Math.IEEEremainder(richtung + d * k, 2 * Math.PI);
+    }
+
+    /** Seit W6d: Richtung der Windrippel (rad, Ost = 0, gegen den Uhrzeigersinn); NaN: noch kein Wind. */
+    public synchronized double rippelRichtung() { return rippelRichtung; }
+
     /** Bildwinkel (Grad), unter dem die Mitte der Clipmap zum Zielpunkt rückt, und die größte Weite (m) [G]. */
     public double fernglasWinkel = 27, fernglasWeit = 8000;
 
@@ -635,7 +688,9 @@ public final class Gelaendebild implements Bildteil {
         if (Double.isNaN(fz)) fz = (System.nanoTime() - flugStart) * 1e-9;
         kopf.putFloat((float) flugDicke()).putFloat((float) (fz % 3600)).putFloat((float) flugStreifen).putFloat((float) flugZug);
         double[] sand = material.albedo != null && material.albedo.length > 2 && material.albedo[2] != null && !Double.isNaN(material.albedo[2][0]) ? material.albedo[2] : new double[] {0.45, 0.40, 0.32};
-        kopf.putFloat((float) sand[0]).putFloat((float) sand[1]).putFloat((float) sand[2]).putFloat(0);
+        kopf.putFloat((float) sand[0]).putFloat((float) sand[1]).putFloat((float) sand[2]).putFloat((float) sandStruktur);   // w seit W6b
+        double rr = rippelRichtung;                                          // seit W6d: die Windrippel quer zum Wind
+        kopf.putFloat(Double.isNaN(rr) ? 0 : (float) -rr).putFloat(Double.isNaN(rr) ? 0 : 1).putFloat(0).putFloat(0);
         // seit S6c-2: das Rechteck des Auflaufs (relativ zum Auge dieses Bilds)
         double[] sw = swashAn && z.puffer.containsKey(SWASH_BILD) ? z.werte.get(SWASH_BILD) : null;
         if (sw != null && sw.length >= 12) {
@@ -708,12 +763,15 @@ public final class Gelaendebild implements Bildteil {
                     c -> vkCmdUpdateBuffer(c, gestaltPuffer.handle, 0, gestaltKopf));
         }
         Puffer swP = swashAn && z.werte.containsKey(SWASH_BILD) ? z.puffer.getOrDefault(SWASH_BILD, swashLeer) : swashLeer;   // seit S6c-2
+        Puffer wetW = z.puffer.getOrDefault("Wetter/Werte", ohneWetter);       // seit Wetter W2
+        Bild wetK = z.geteilt.getOrDefault("Wetter/Wolken", leer);
         long satz = zeichner.satz(daten, sicht, stufenPuffer, werte, punkt.an(durch), licht, punkt.an(nb), punkt.an(bb), punkt.an(db), punkt.an(fb), punkt.an(bauB), bauW,
-                punkt.an(gb), gp, punkt.an(ansicht), swP);
+                punkt.an(gb), gp, punkt.an(ansicht), swP, wetW, wiederholt.an(wetK));
         List<int[]> wahl = waehle(z.blick);
         ByteBuffer push = ByteBuffer.allocateDirect(16 * Math.max(1, wahl.size())).order(ByteOrder.nativeOrder());
         a.zeichne("Gelände", new Bild[] {z.hdr}, null, z.tiefe, null,
-                Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, daten, sicht, stufenPuffer, werte, licht, bauW, gp, swP), Ablauf.textur(Ablauf.ZEICHNEN, durch, nb, bb, db, fb, bauB, gb, ansicht)), c -> {
+                Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, daten, sicht, stufenPuffer, werte, licht, bauW, gp, swP, wetW),
+                        Ablauf.textur(Ablauf.ZEICHNEN, verschieden(durch, nb, bb, db, fb, bauB, gb, ansicht, wetK))), c -> {
                     int i = 0;
                     for (int[] w : wahl) {
                         ByteBuffer p = push.slice(16 * i++, 16).order(ByteOrder.nativeOrder());
@@ -783,6 +841,8 @@ public final class Gelaendebild implements Bildteil {
         for (Puffer p : zwischen) p.close();
         leer.close();
         ohneBau.close();
+        ohneWetter.close();
+        wiederholt.close();
         gestaltLeer.close();
         gestaltOhne.close();
         swashLeer.close();
@@ -793,5 +853,12 @@ public final class Gelaendebild implements Bildteil {
         if (nassBild != null) nassBild.close();
         if (flugBild != null) flugBild.close();
         punkt.close();
+    }
+
+    /** Seit Wetter W2: jedes Bild nur einmal in der Liste der Texturen (das leere steht für mehrere). */
+    private static Bild[] verschieden(Bild... b) {
+        java.util.List<Bild> l = new java.util.ArrayList<>();
+        for (Bild x : b) if (!l.contains(x)) l.add(x);
+        return l.toArray(new Bild[0]);
     }
 }
