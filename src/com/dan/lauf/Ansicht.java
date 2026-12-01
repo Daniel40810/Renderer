@@ -52,6 +52,11 @@ public final class Ansicht {
      * Fahrtrichtung, die Maus dreht frei, ohne Wiegen (F290 B).
      */
     public String kutsche;
+    /**
+     * Seit FG1 (Werkbuch HalligHooge 192): zu Fuß ab hier ({@code ansicht.<name>.gang = 1}). Die Bühne setzt dann einen
+     * {@link Gehblick} am Ort ab; Richtung, Neigung und Bildwinkel gelten als erster Blick.
+     */
+    public boolean gang;
 
     public Ansicht(String schluessel, String name, double ost, double nord, double hoehe, boolean ueberBoden, double richtung, double neigung, double bildwinkel) {
         this.schluessel = schluessel;

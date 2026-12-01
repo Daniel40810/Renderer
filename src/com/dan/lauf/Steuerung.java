@@ -16,7 +16,8 @@ import java.time.Instant;
  * Die Kamera mit Maus und Tasten (Werkbuch HalligHooge Teil B, B.3; aus {@code lauf.demo.BildDemo} herausgezogen):
  * Ziehen mit der Maus dreht und neigt, das Rad ändert den Bildwinkel; W A S D bewegen (mit Umschalt zehnmal
  * schneller), Q und E heben und senken. Die Geschwindigkeit wächst mit der Höhe über dem Boden. Seit S3c-5 (SF29 A)
- * bleibt das Auge über dem Wasser ({@link #wasser}).
+ * bleibt das Auge über dem Wasser ({@link #wasser}). Seit FG1 (Werkbuch HalligHooge 192) gibt es dazu den Modus zu Fuß
+ * ({@link #zuFuss(boolean)}): Dann dreht die Steuerung nur, und die Tasten gehen als Wunsch an den {@link Gehblick}.
  * <p>
  * Die Ereignisse kommen im Faden der Oberfläche, {@link #bewegen} ruft die Bildschleife; beides ist gesperrt.
  */
@@ -31,6 +32,23 @@ public final class Steuerung {
     /** Mindesthöhe über dem Wasser (m), aus der zuletzt gesetzten Ansicht. */
     private double ueberWasser = Ansicht.UEBER_WASSER;
     private int mx, my;
+    /**
+     * Seit FG1 (Werkbuch HalligHooge 192, F318 A): zu Fuß. Die Steuerung dreht und neigt dann nur (Maus wie sonst, dazu die
+     * Pfeiltasten); W A S D gehen als Wunsch an den {@link Gehblick} ({@link #wunsch}), Q und E sind ohne Wirkung, und das
+     * Auge wird weder über den Boden noch über das Wasser gehoben (wer watet, bleibt im Wasser).
+     */
+    private volatile boolean zuFuss;
+    private double pfeilDreh, pfeilNeig;
+    /** Zu Fuß: Drehen und Neigen mit den Pfeiltasten (Grad je s) [G]. */
+    public static final double PFEIL_DREH = 60, PFEIL_NEIG = 40;
+
+    /** Seit FG1: schaltet den Modus zu Fuß (die Bühne, solange ein {@link Gehblick} gilt). */
+    public void zuFuss(boolean an) { zuFuss = an; }
+
+    public boolean zuFuss() { return zuFuss; }
+
+    /** Seit FG1: der Wunsch der Tasten {vor, seit, schnell}: −1 … 1, −1 … 1, 10 mit Umschalt, sonst 1. */
+    public synchronized double[] wunsch() { return new double[] {vor, seit, schnell}; }
 
     /** Hängt Maus und Tasten an eine Komponente (die Leinwand). */
     public void anbringen(Component c) {
@@ -65,6 +83,15 @@ public final class Steuerung {
 
             @Override public void keyReleased(KeyEvent e) { taste(e, 0); }
         });
+        // seit FG1: verliert die Leinwand den Fokus, kommt kein keyReleased mehr; ohne dies ginge die Person weiter
+        c.addFocusListener(new java.awt.event.FocusAdapter() {
+            @Override public void focusLost(java.awt.event.FocusEvent e) {
+                synchronized (Steuerung.this) {
+                    vor = seit = hoch = pfeilDreh = pfeilNeig = 0;
+                    schnell = 1;
+                }
+            }
+        });
     }
 
     private synchronized void taste(KeyEvent e, int an) {
@@ -76,12 +103,23 @@ public final class Steuerung {
             case KeyEvent.VK_A -> seit = -an;
             case KeyEvent.VK_Q -> hoch = an;
             case KeyEvent.VK_E -> hoch = -an;
+            // seit FG1 (F318 A): die Pfeiltasten drehen und neigen, nur zu Fuß und nie mit Strg oder Alt (Zeitleiste)
+            case KeyEvent.VK_RIGHT -> pfeilDreh = an == 1 && (e.isControlDown() || e.isAltDown()) ? pfeilDreh : an;
+            case KeyEvent.VK_LEFT -> pfeilDreh = an == 1 && (e.isControlDown() || e.isAltDown()) ? pfeilDreh : -an;
+            case KeyEvent.VK_UP -> pfeilNeig = an == 1 && (e.isControlDown() || e.isAltDown()) ? pfeilNeig : an;
+            case KeyEvent.VK_DOWN -> pfeilNeig = an == 1 && (e.isControlDown() || e.isAltDown()) ? pfeilNeig : -an;
             default -> { }
         }
     }
 
     /** Je Bild: wendet Maus und Tasten seit dem vorigen Bild an; das Auge bleibt mindestens 1 m über dem Boden. */
     public synchronized void bewegen(double dt, Gelaende gel) {
+        if (zuFuss) {                                                       // seit FG1: nur drehen und neigen
+            blick.richtung = ((blick.richtung + dreh + pfeilDreh * PFEIL_DREH * dt) % 360 + 360) % 360;
+            blick.neigung = Math.max(-89, Math.min(89, blick.neigung + neig + pfeilNeig * PFEIL_NEIG * dt));
+            dreh = neig = 0;
+            return;
+        }
         blick.richtung = (blick.richtung + dreh + 360) % 360;
         blick.neigung = Math.max(-89, Math.min(89, blick.neigung + neig));
         dreh = neig = 0;

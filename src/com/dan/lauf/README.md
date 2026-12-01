@@ -755,3 +755,26 @@ zusätzlich Kohärenz fein in den geraden Stücken ≥ 0,8 [G].
 | `demo.GespanneCheck` | Prüfsteine K3: Strecken, ein Tag nach der Physik (gedachte Welt), Wasser, Saison, Sturm; auf Hooge mit Bühne, Bildern und Vorschau. Attest `docs/status/K3_Kutschen.md` |
 | `Kutschen` (0.2, seit K4) | Belag je Meter aus der Datei (`strecke.<n>.belag`, aus OSM); jeder Tritt als Ereignis „Huf Asphalt“, „Huf Pflaster“, „Huf weich“ an `Buehne.tonEreignisse` (nur Schritt für Schritt), rollende Wagen (`Buehne.rollen`); Halteplätze eben (Längsneigung ≤ 3°); für den Rundgang `abfahrt`, `stehtAn`; für die Ausgabe `stellen`, `setze` |
 | `Buehne` (seit K4) | `kutscheAb`, `kutscheSteht`, `kutscheAbstand` (Befehle `kutsche`, `warte kutsche` im Regiebuch); `kutschenStellen`, `kutschenSetze` (Ausgabe `--gespanne`); ein Standbild nimmt laufende Gespanne, wie sie fahren |
+
+## Zu Fuß (seit FG1, Werkbuch HalligHooge 192/193)
+
+| Teil | Inhalt |
+|---|---|
+| `Gehwelt` | füllt `physics.gang.Umwelt` aus dem Gebiet: Boden = Gelände oder Deck einer Brücke (das Höhere); Häuser als Grundrisse aus den Wänden von `bau/gebaeude.bin`; Gräben, Priele im Land und Fethinge der Gestaltkarte gesperrt, außer auf einem Deck (F322 A; wo ein Weg quert, trägt die Karte den Belag); Belag aus Gestaltkarte und Rauheitsklassen; Wasser und Strom von außen |
+| `Gehblick` (0.1) | Kamera an der Stelle der Kamera an Bord: Auge 1,70 m über dem Boden, wo der `Geher` steht; `absetzen(ost, nord, …)` sucht den nächsten Ort im Umkreis von 25 m, an dem man stehen kann; Stand als Zahlen und als Zeile (`text()`); `vorgabe` für ein geführtes Gehen |
+| `Steuerung` | Modus zu Fuß (`zuFuss(boolean)`): dreht und neigt nur (Maus wie sonst, dazu die Pfeiltasten mit 60 und 40 °/s), gibt W A S D und Umschalt als `wunsch()` heraus, hebt das Auge nicht über Boden oder Wasser; verliert die Leinwand den Fokus, gelten alle Tasten als losgelassen |
+| `Ansicht` | `ansicht.<n>.gang = 1`: zu Fuß ab hier |
+| `Buehne` | `zuFuss(ost, nord, richtung, neigung, bildwinkel)`, `zuFussEnde()`, `gehblick()`, `gangMeldung()`, `gangPerson(auge, groesse, masse)`, `gangKopf(an)`; `bordKamera(Ansicht)` setzt bei `gang` den Gehblick; die Bildschleife schaltet die Steuerung um. Ein Wechsel des Szenarios lässt die Person stehen, wo sie ist |
+
+Seit FG2 (Werkbuch HalligHooge 194/195; F324–F330):
+
+| Teil | Inhalt |
+|---|---|
+| `Gehwelt` | dazu die Decks der Körper „Anleger“ und „Steg“ aus `bau/koerper.bin` (`Koerperdecks`: Dreiecke mit der Normalen nach oben): Boden, auch wo das Gelände keinen Wert hat; `koerperdeck(ost, nord)`, `aufDeck`; `fuerFaden()` gibt dieselbe Welt für einen zweiten Faden; die Kachel der Gestaltkarte des letzten Orts bleibt gemerkt |
+| `Gehblick` (0.2) | `gehezu(ost, nord)`: sucht in einem eigenen Faden den Weg (`physics.gang.Wegsuche`, Wasser aus `wasserSuche`) und geht ihn: auf einen Punkt 1,5 m voraus auf der Linie zu; der Blick folgt dem Weg 8 m voraus (Verzug 0,7 s), die Maus schaut frei und kehrt 1,5 s nach der letzten Bewegung zurück; W A S D beenden; steht die Person 2,5 s an, wird neu gesucht (höchstens zweimal). `gangart(Gangart)`: Rad oder zu Fuß, ein geführter Weg wird neu gesucht. Stand: `fuehrt`, `sucht`, `rest`, `restzeit`, `linie`, `gegangen`, `radelt`, `deck` |
+| `Buehne` | `gehezu(ost, nord)`, `gangRad(boolean)`, `gangRadWerte(tempo, auge)`, `gangReichweiten(bock, schiff)`; Mitfahren: `gangReichweite()` (ein Pferdebus, der an einem Halt steht, näher als 8 m am Bock; auf einem Anleger eine Fähre oder der Adler-Express, die dort liegen, näher als 15 m an der Rampe), `einsteigen()`, `mitfahrt()`, `aussteigen(zurueck)` (vom Bock nur im Stand, neben den Wagen; vom Schiff nur am Anleger, an den Ort des Einstiegs; `zurueck` auch unterwegs). Verlässt das Schiff das Gebiet oder geht der Pferdebus in den Stall, steht die Person wieder am Einstieg |
+
+Gegangen wird in echter Zeit, bei jedem Zeitraffer. Lahnungen und Buhnen sind noch kein Hindernis, Pferdebusse und
+Schiffe auch nicht (FG3). Prüfung der Mitfahrt mit der Karte: `demo.MitfahrtCheck`. Prüfung: `demo.GehweltCheck --gebiet … [--weg …]` (ohne Karte: der Weg eines Rundgangs zu Fuß,
+alle Decks, Häuser, Wasser, Gräben, Kosten), `demo.GehblickCheck` (mit Karte: Bild ohne Gehen wie vorher, im Landunter
+ins Wasser der Bühne, der steile Blick vor die Füße als Tafeln `FG1_Blick_<Belag>.png`).

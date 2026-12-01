@@ -552,6 +552,7 @@ public final class Buehne implements AutoCloseable {
                     steuerung.setze(na, gelaende, utm, uhr != null ? uhr.jetzt() : Instant.now());
                     bord(na);                                                   // seit S7c: an Bord eines Schwimmers
                 }
+                steuerung.zuFuss(bordKam instanceof Gehblick);                 // seit FG1: zu Fuß dreht die Steuerung nur
                 steuerung.bewegen(dt, gelaende);
                 Blick bk0 = steuerung.blick();
                 Zustand z = new Zustand();
@@ -1672,6 +1673,11 @@ public final class Buehne implements AutoCloseable {
      * {@link Schwimmerblick}, sonst eine {@link Bordkamera}. Null ohne Ansicht an Bord oder ohne den Schwimmer.
      */
     public Kamera bordKamera(Ansicht a) {
+        mitfahrt = null;                                                    // seit FG2: eine Ansicht beendet die Mitfahrt
+        if (a != null && a.gang) {                                          // seit FG1: zu Fuß ab dem Ort der Ansicht
+            zuFuss(a.ost, a.nord, Double.isNaN(a.richtung) ? Double.NaN : a.richtung, a.neigung, a.bildwinkel);
+            return bordKam;
+        }
         if (a != null && a.kutsche != null) {                               // seit K3: auf dem Bock eines Pferdebusses
             bordAnsicht = a;
             Kutschen k = kutschen;
@@ -1712,6 +1718,270 @@ public final class Buehne implements AutoCloseable {
                 return bk;
             }
         fehler = "Bordkamera: Schwimmer „" + a.bord + "“ fehlt";
+        return null;
+    }
+
+    // ------------------------------------------------------------------ seit FG1: zu Fuß
+
+    private Gehwelt gehwelt;
+    private volatile String gangMeldung;
+    private volatile double gangAuge = 1.70, gangGroesse = 1.80, gangMasse = 75;
+    private volatile boolean gangKopf = true;
+
+    /**
+     * Seit FG1 (Werkbuch HalligHooge 192): die Welt des Fußgängers aus dem Gebiet (Gelände, Decks, Häuser, Gestaltkarte,
+     * Klassen), mit dem Wasser und dem Strom dieser Bühne. Beim ersten Mal gebaut.
+     */
+    private synchronized Gehwelt gehwelt() throws java.io.IOException {
+        if (gehwelt == null) {
+            File bau = new File(ordner, "bau");
+            // seit FG2: dazu die Körper der Gestalt; ihre Anleger und Stege sind begehbar
+            Gehwelt w = new Gehwelt(gelaende, bruecken, com.dan.core.szene.Bauten.lies(bau), gelaendebild != null ? gelaendebild.gestalt() : null,
+                    com.dan.core.szene.Bauten.lies(bau, com.dan.core.szene.Bauten.KOERPER));
+            com.dan.core.szene.Boden bo = gelaendebild != null && gelaendebild.material != null ? gelaendebild.material.boden : null;
+            if (bo != null) w.klasse = (o, n) -> bo.klasse(o, n, true);
+            w.wasserQuelle = this::wasserUndSeegang;
+            w.stromQuelle = (o, n) -> {
+                Gehblick g = gehblick();
+                return g == null ? null : stromAm(g.zeit, o, n);
+            };
+            gehwelt = w;
+        }
+        return gehwelt;
+    }
+
+    /**
+     * Seit FG1 (F323 A): setzt den Blick zu Fuß ab, am nächsten Ort um (ost, nord), an dem man stehen kann
+     * ({@link Gehblick#UMKREIS}); Richtung, Neigung und Bildwinkel als erster Blick (NaN: wie jetzt). Wer schon zu Fuß ist,
+     * wird versetzt. Gibt es keinen Platz, bleibt alles, wie es war, und {@link #gangMeldung} sagt es. Aus jedem Faden; der
+     * Blick gilt ab dem nächsten Bild. Falsch nur, wenn die Welt nicht gebaut werden konnte ({@link #fehler}).
+     */
+    public boolean zuFuss(double ost, double nord, double richtung, double neigung, double bildwinkel) {
+        try {
+            Gehblick g = gehblick();
+            if (g == null) {
+                g = new Gehblick(gehwelt(), steuerung::wunsch);
+                g.geher.auge = gangAuge;
+                g.geher.groesse = gangGroesse;
+                g.geher.masse = gangMasse;
+                g.geher.kopf.an = gangKopf;
+                g.geher.augeRad = gangAugeRad;                              // seit FG2: Rad und Wasser für die Wegsuche
+                g.geher.radTempo = gangRadTempo;
+                g.gangart(gangRad ? com.dan.physics.gang.Gangart.RAD : com.dan.physics.gang.Gangart.FUSS);
+                g.wasserSuche = this::wasserSpiegel;
+            }
+            g.absetzen(ost, nord, richtung, neigung, bildwinkel);
+            bordAnsicht = null;
+            mitfahrt = null;
+            bordKam = g;
+            return true;
+        } catch (Exception e) {
+            fehler = "Zu Fuß: " + e.getMessage();
+            return false;
+        }
+    }
+
+    /** Seit FG1: beendet das Gehen; der Blick bleibt, wo er ist, und die Steuerung fliegt wieder. */
+    public void zuFussEnde() {
+        if (bordKam instanceof Gehblick) bordKam = null;
+    }
+
+    /** Seit FG1: der Blick zu Fuß (null: nicht zu Fuß). */
+    public Gehblick gehblick() { return bordKam instanceof Gehblick g ? g : null; }
+
+    /** Seit FG1: eine Meldung des Gehens für die Oberfläche (etwa ein Absetzen ohne Platz); danach ist sie weg. */
+    public String gangMeldung() {
+        String m = gangMeldung;
+        gangMeldung = null;
+        return m;
+    }
+
+    /** Seit FG1: die Person: Auge über dem Boden (m), Größe (m), Masse (kg); gilt sofort. */
+    public void gangPerson(double auge, double groesse, double masse) {
+        gangAuge = auge;
+        gangGroesse = groesse;
+        gangMasse = masse;
+        Gehblick g = gehblick();
+        if (g != null) {
+            g.geher.auge = auge;
+            g.geher.groesse = groesse;
+            g.geher.masse = masse;
+        }
+    }
+
+    /** Seit FG1 (F319 B): die Kopfbewegung beim Gehen an oder aus; gilt sofort. */
+    public void gangKopf(boolean an) {
+        gangKopf = an;
+        Gehblick g = gehblick();
+        if (g != null) g.geher.kopf.an = an;
+    }
+
+    public boolean gangKopf() { return gangKopf; }
+
+    // ------------------------------------------------------------------ seit FG2: geführt gehen, Rad, mitfahren
+
+    private volatile boolean gangRad;
+    private volatile double gangAugeRad = 1.90, gangRadTempo = com.dan.physics.gang.Tempo.RAD, bockNah = 8, schiffNah = 15;
+    private volatile Mitfahrt mitfahrt;
+    private volatile double[] einstieg;
+
+    /**
+     * Seit FG2 (Werkbuch HalligHooge 194, F328 A, F329 A): eine Mitfahrt, die zu Fuß in Reichweite ist oder gerade läuft:
+     * Art („kutsche“ oder „schiff“), Nummer (Gespann 1 …, Schwimmer 0 …), Name für die Oberfläche, Halt oder Anleger.
+     */
+    public record Mitfahrt(String art, int nummer, String name, String wo) { }
+
+    /** Seit FG2: Wasser am Ort für die Wegsuche in ihrem Faden: {Spiegel m NHN, 0}; null: trocken. Liest nur den letzten Stand. */
+    private double[] wasserSpiegel(double ost, double nord) {
+        try {
+            Wasserbild w = wasser;
+            com.dan.core.szene.Spiegelbild sb = w != null ? w.spiegelbild() : null;
+            if (sb == null) return null;
+            float f = sb.etaBildUtm(ost, nord, null);
+            return Float.isNaN(f) || f < -1e29f ? null : new double[] {f, 0};
+        } catch (RuntimeException x) {
+            return null;
+        }
+    }
+
+    /**
+     * Seit FG2 (F324 A, F325 A): zu Fuß von selbst nach (ost, nord) gehen, auf dem schnellsten Weg über das begehbare
+     * Gelände; die Suche läuft in einem eigenen Faden, ihr Ergebnis sagt {@link #gangMeldung}. Falsch, wer nicht zu Fuß ist.
+     */
+    public boolean gehezu(double ost, double nord) {
+        Gehblick g = gehblick();
+        if (g == null) return false;
+        g.gehezu(ost, nord);
+        return true;
+    }
+
+    /** Seit FG2 (F327 A): mit dem Rad oder zu Fuß; gilt sofort und für das nächste Absetzen. */
+    public void gangRad(boolean rad) {
+        gangRad = rad;
+        Gehblick g = gehblick();
+        if (g != null) g.gangart(rad ? com.dan.physics.gang.Gangart.RAD : com.dan.physics.gang.Gangart.FUSS);
+    }
+
+    public boolean gangRad() { return gangRad; }
+
+    /** Seit FG2: das Rad: Tempo auf ebenem Weg (m/s) und Auge über dem Boden (m); gilt sofort. */
+    public void gangRadWerte(double tempo, double auge) {
+        gangRadTempo = tempo;
+        gangAugeRad = auge;
+        Gehblick g = gehblick();
+        if (g != null) {
+            g.geher.radTempo = tempo;
+            g.geher.augeRad = auge;
+        }
+    }
+
+    /** Seit FG2: Reichweiten zum Mitfahren (m): bis zum Bock eines stehenden Pferdebusses, bis zur Rampe eines Schiffs am Anleger. */
+    public void gangReichweiten(double bock, double schiff) {
+        bockNah = bock;
+        schiffNah = schiff;
+    }
+
+    /** Näher als so viele Meter an seinem Liegeplatz gilt ein Schiff als dort liegend [G]. */
+    private static final double LIEGEPLATZ = 25;
+
+    /**
+     * Liegt das Schiff i am Anleger? Es zählt, was im Bild zu sehen ist, nicht allein der Plan (Läufe FG2 bis FG2c): Es ist im
+     * Gebiet, steht näher als {@link #LIEGEPLATZ} m an seinem Liegeplatz, und es liegt fest an den Leinen oder sein Lotse
+     * meldet die Phase LIEGT. (Am 30.10. lag die Fähre um 13:11 fest am Anleger, seit dem Niedrigwasser, und der Plan nannte
+     * bis 13:30 die Phase WEG.) Ohne Lotsen liegt ein Schiff mit {@code fest = anleger} immer.
+     */
+    private static boolean liegt(Flotte f, int i) {
+        Flotte.Schwimmer s = f.schwimmer.get(i);
+        if (s.weg) return false;
+        double[] l = f.lagen();
+        if (16 * i + 13 >= l.length || !(Math.hypot(l[16 * i + 12] - s.angabe.ost, l[16 * i + 13] - s.angabe.nord) <= LIEGEPLATZ)) return false;
+        String ph = s.phase();
+        if (ph == null) return "anleger".equals(s.angabe.fest);
+        return s.fest || ph.startsWith("LIEGT");
+    }
+
+    /**
+     * Seit FG2 (F328 A, F329 A): was zu Fuß gerade zum Mitfahren in Reichweite ist: ein Pferdebus, der an einem Halt steht
+     * und dessen Bock näher als die Reichweite liegt, oder – wer auf einem Anleger steht – eine Fähre oder der
+     * Adler-Express, die dort liegen und deren Rampe näher als die Reichweite ist. Null: nichts, oder nicht zu Fuß.
+     */
+    public Mitfahrt gangReichweite() {
+        Gehblick g = gehblick();
+        if (g == null || !g.steht) return null;
+        double o = g.ost, n = g.nord;
+        Kutschen k = kutschen;
+        if (k != null)
+            for (int i = 0; i < k.gespanne.length; i++) {
+                if (!k.sichtbar(i) || !k.steht(i)) continue;
+                double[] a = k.gespanne[i].kutschblick();
+                if (Math.hypot(a[0] - o, a[1] - n) <= bockNah) return new Mitfahrt("kutsche", i + 1, "Pferdebus " + (i + 1), k.halt(i));
+            }
+        Flotte f = flotte;
+        if (f != null && "Anleger".equals(g.deck))
+            for (int i = 0; i < f.schwimmer.size(); i++) {
+                Flotte.Schwimmer s = f.schwimmer.get(i);
+                String art = s.angabe.art;
+                if (!"faehre".equals(art) && !"adlerExpress".equals(art)) continue;
+                double[] z = s.angabe.festZahlen;
+                if (!"anleger".equals(s.angabe.fest) || z == null || z.length < 2 || !liegt(f, i)) continue;
+                if (Math.hypot(z[0] - o, z[1] - n) <= schiffNah)
+                    return new Mitfahrt("schiff", i, s.angabe.titel != null && !s.angabe.titel.isBlank() ? s.angabe.titel : s.angabe.name, "Anleger");
+            }
+        return null;
+    }
+
+    /** Seit FG2: die laufende Mitfahrt (über {@link #einsteigen}); null: keine. */
+    public Mitfahrt mitfahrt() { return mitfahrt; }
+
+    /**
+     * Seit FG2 (F328 A, F329 A): steigt auf den Bock oder geht an Bord dessen, was in Reichweite ist ({@link #gangReichweite}).
+     * Null, wenn es gelang; sonst der Grund in Worten. Der Ort des Einstiegs bleibt gemerkt.
+     */
+    public String einsteigen() {
+        Gehblick g = gehblick();
+        Mitfahrt m = gangReichweite();
+        if (g == null || m == null) return "Nichts zum Mitfahren in Reichweite";
+        double[] e = {g.ost, g.nord};
+        Ansicht a = new Ansicht("mitfahrt", m.name(), g.ost, g.nord, 0, true, 0, "kutsche".equals(m.art()) ? -4 : -3, 60);
+        if ("kutsche".equals(m.art())) a.kutsche = String.valueOf(m.nummer());
+        else a.bord = flotte.schwimmer.get(m.nummer()).angabe.name;
+        fehler = null;
+        Kamera k = bordKamera(a);
+        if (k == null || k instanceof Gehblick) return fehler != null ? fehler : "Mitfahren geht hier nicht";
+        einstieg = e;
+        mitfahrt = m;
+        return null;
+    }
+
+    /**
+     * Seit FG2 (F328 A, F329 A): steigt ab oder geht von Bord, wieder zu Fuß. Vom Bock nur im Stand; man steht dann rechts
+     * neben dem Wagen. Vom Schiff nur, wenn es am Anleger liegt; man steht dann, wo man an Bord ging. {@code zurueck}: vom
+     * Schiff auch unterwegs, zurück an den Ort des Einstiegs (F329 A: Esc). Null, wenn es gelang; sonst der Grund in Worten.
+     */
+    public String aussteigen(boolean zurueck) {
+        Mitfahrt m = mitfahrt;
+        if (m == null) return "Keine Mitfahrt";
+        double[] e = einstieg;
+        if ("kutsche".equals(m.art())) {
+            Kutschen k = kutschen;
+            int i = m.nummer() - 1;
+            if (k == null || i < 0 || i >= k.gespanne.length) {
+                if (e != null) zuFuss(e[0], e[1], Double.NaN, -3, 60);
+                return null;
+            }
+            if (!k.steht(i)) {
+                String h = k.halt(i);
+                return "Der Pferdebus fährt – absteigen erst am Halt" + (h != null ? " " + h : "") + " (oder eine Ansicht wählen)";
+            }
+            double[] a = k.gespanne[i].kutschblick();
+            zuFuss(a[0] + 2.2 * Math.cos(a[3]), a[1] - 2.2 * Math.sin(a[3]), (Math.toDegrees(a[3]) % 360 + 360) % 360, -3, 60);
+            return null;
+        }
+        Flotte f = flotte;
+        boolean da = f != null && m.nummer() < f.schwimmer.size() && liegt(f, m.nummer());
+        if (!da && !zurueck) return "Unterwegs geht es nicht von Bord – Esc setzt dich auf den Anleger zurück";
+        if (e != null) zuFuss(e[0], e[1], Double.NaN, -3, 60);
+        else bordKamera(null);
         return null;
     }
 
@@ -2394,6 +2664,27 @@ public final class Buehne implements AutoCloseable {
             if (bk != null) {
                 Blick c = bk.weiter(dt, ts, (b != null ? b : jetzt).kopie());
                 if (c != null) b = c;
+                if (bk instanceof Gehblick gb) {                             // seit FG1: Meldung holen; ohne Platz zum Stehen weg
+                    String m = gb.meldung;
+                    if (m != null) {
+                        gb.meldung = null;
+                        gangMeldung = m;
+                    }
+                    if (gb.gescheitert() && bordKam == bk) bordKam = null;
+                }
+                Mitfahrt mf = mitfahrt;                                      // seit FG2: das Schiff verlässt das Gebiet: zurück
+                Flotte fl = flotte;
+                if (mf != null && "schiff".equals(mf.art()) && fl != null && mf.nummer() < fl.schwimmer.size() && fl.schwimmer.get(mf.nummer()).weg) {
+                    aussteigen(true);
+                    gangMeldung = mf.name() + " hat das Gebiet verlassen – zurück auf dem Anleger";
+                }
+                Kutschen kk = kutschen;                                      // … oder der Pferdebus ist im Stall
+                if (mf != null && "kutsche".equals(mf.art()) && (kk == null || mf.nummer() > kk.gespanne.length || !kk.sichtbar(mf.nummer() - 1))) {
+                    double[] e = einstieg;
+                    if (e != null) zuFuss(e[0], e[1], Double.NaN, -3, 60);
+                    else bordKamera(null);
+                    gangMeldung = mf.name() + " ist im Stall – zurück am Einstieg";
+                }
             }
         } catch (RuntimeException e) {
             bordKam = null;
