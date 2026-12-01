@@ -181,3 +181,16 @@ Erzeugt und nach Gehör gebaut [G], keine Aufnahmen (`Hufe`, `Roll`).
 - **Hufschlag** (`HUF`, tone = Belag): Asphalt (auch Beton) dumpf um 180 Hz mit einem kurzen Klick um 1,6 kHz, 84 dB in 1 m; Pflaster (Klinker, Betonstein) heller, das Eisen klingt auf dem Stein (3,4 und 5,2 kHz), ein zweiter, leiser Anschlag 15 bis 30 ms später, 88 dB; weicher Weg fast nur ein Stoß um 110 Hz, 70 dB. Stärke mit 6 · lg(Stärke).
 - **Rollen** (`rolls`, `Roll`): Gummireifen als dauernde Quelle; die App setzt Ort, Fahrt und Belag je Bild. Asphalt rauscht um 900 Hz, Pflaster rumpelt im Takt der Fugen (Fahrt / 0,2 m), weich knirscht es. 60, 68 und 62 dB in 1 m bei 1,6 m/s, mit 20 · lg(Fahrt / 1,6).
 - Prüfung (`SoundscapeCheck`, Hufe und Räder): Pegel in 10 m, Pflaster heller als Asphalt, weich am dumpfsten; Rollen in 10 m gegen die Rechnung.
+
+## Tritte und Fahrrad (seit HalligHooge FG3)
+
+Erzeugt und nach Gehör gebaut [G], keine Aufnahmen (`Tritte`, `Roll`).
+
+- **Tritt** (`TRITT`, tone = Boden): zwei Anschläge, Ferse und rund 90 ms später die Sohle. Zehn Böden (`TRITT_BODEN`):
+  harter Weg 62 dB in 1 m, Klinker 64, Schotter 66 (knirscht), Gras 50, Holz 66 (hohl, 110 und 320 Hz), Sand 52, Watt 58
+  (nasser Schlag), Schlick 62 (schmatzt beim Lösen: ein Band von 350 auf 1100 Hz), Wasser 66 (platscht, mit der Stärke
+  länger), Stein 60. Stärke mit 10 · lg(Stärke).
+- **Fahrrad** (`Roll`): `gainDb` verschiebt den Pegel des Rollens (die App: −12 dB gegen den Wagen), `freilauf` lässt den
+  Freilauf ticken, 9 Ticks je m Fahrt.
+- Prüfung (`SoundscapeCheck`, Tritte und Fahrrad): Pegel in 10 m, Klinker heller als Asphalt, Holz dumpf, Schlick und
+  Wasser länger, Gras und Sand leiser; Fahrrad gegen die Rechnung, mit Freilauf heller.

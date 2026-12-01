@@ -280,6 +280,7 @@ public final class SoundscapeCheck {
         coast(sr);
         bucht(sr);
         hufe(sr);
+        tritte(sr);
         // seit Brocken Phase 5: Wind von außen – am Ohr auf dem Gipfel laut, im Lee leise
         double[] lf = new double[2];
         for (int k = 0; k < 2; k++) {
@@ -982,6 +983,56 @@ public final class SoundscapeCheck {
         }
         double soll = com.dan.soundscape.Roll.level(0, 1.6) - 20 * Math.log10(Math.hypot(10, 1));
         check(Math.abs(lr[0] - soll) < 4 && lr[1] > lr[0] && lr[1] > lr[2], f("Rollen in 10 m bei 1,6 m/s: Asphalt %.1f dB (gerechnet %.1f ± 4), Pflaster %.1f, weich %.1f (Pflaster am lautesten)", lr[0], soll, lr[1], lr[2]));
+    }
+
+    /** Seit HalligHooge FG3 (Werkbuch 196, F338 A): Tritte eines Menschen auf zehn Böden, der Freilauf eines Fahrrads. */
+    private void tritte(int sr) {
+        lines.add("Tritte und Fahrrad (seit HalligHooge FG3)");
+        int nb = Soundscape.TRITT_BODEN.length;
+        double worst = 0;
+        String worstK = "";
+        double[] cen = new double[nb], lang = new double[nb];
+        for (int b = 0; b < nb; b++) {
+            Soundscape q = quiet();
+            q.render(0.05);
+            q.event(Soundscape.Kind.TRITT, 0, 2, -10, 1, b);
+            float[] o = q.render(1);
+            double dev = max100(o, sr) - (Soundscape.trittLevel(b) - 23);
+            if (Math.abs(dev) > Math.abs(worst)) { worst = dev; worstK = Soundscape.TRITT_BODEN[b]; }
+            double on = Analysis.onset(o, sr, 0, Dsp.amp(-20));
+            if (Double.isNaN(on)) on = 0;
+            double[] sp = Analysis.spectrum(Analysis.mono(o, sr, Math.max(0, on - 0.01), 0.5), 16384);
+            cen[b] = Analysis.centroid(sp, sr, 16384);
+            // Dauer: vom ersten bis zum letzten Wert über einem Zehntel des größten
+            double gr = 0;
+            for (float v : o) gr = Math.max(gr, Math.abs(v));
+            int i0 = -1, i1 = -1;
+            for (int i = 0; i < o.length / 2; i++) if (Math.max(Math.abs(o[2 * i]), Math.abs(o[2 * i + 1])) > 0.1 * gr) { if (i0 < 0) i0 = i; i1 = i; }
+            lang[b] = (i1 - i0) / (double) sr;
+        }
+        check(Math.abs(worst) < 2.5, f("Tritt in 10 m auf zehn Böden: lauteste 100 ms wie angegeben (größte Abweichung %+.1f dB, %s)", worst, worstK));
+        check(cen[1] > cen[0] && cen[4] < cen[1] && cen[2] > cen[0], f("Klinker heller als Asphalt, Holz dumpfer als Klinker, Schotter knirscht hell (Schwerpunkt Asphalt %.0f, Klinker %.0f, Schotter %.0f, Holz %.0f Hz)", cen[0], cen[1], cen[2], cen[4]));
+        check(lang[7] > lang[0] + 0.1 && lang[8] > lang[0] + 0.05, f("Schlick schmatzt nach, Wasser platscht länger als ein Tritt auf Asphalt (%.2f, %.2f gegen %.2f s)", lang[7], lang[8], lang[0]));
+        check(Soundscape.trittLevel(3) < Soundscape.trittLevel(0) - 6 && Soundscape.trittLevel(5) < Soundscape.trittLevel(0) - 6, f("Gras und Sand leiser als Asphalt (%.0f, %.0f gegen %.0f dB in 1 m)", Soundscape.trittLevel(3), Soundscape.trittLevel(5), Soundscape.trittLevel(0)));
+        // das Fahrrad: leiser als der Wagen um gainDb; der Freilauf bringt Höhen
+        double[] hell = new double[2], laut = new double[2];
+        for (int k = 0; k < 2; k++) {
+            Soundscape q = quiet();
+            com.dan.soundscape.Roll r = new com.dan.soundscape.Roll("Fahrrad", 0, 1, -3);
+            r.speed = 5;
+            r.belag = 0;
+            r.gainDb = -12;
+            r.freilauf = k == 1;
+            q.rolls.add(r);
+            q.render(0.5);
+            float[] o = q.render(2);
+            double e = 0;
+            for (int i = 0; i < o.length / 2; i++) e += 0.5 * (o[2 * i] * o[2 * i] + o[2 * i + 1] * o[2 * i + 1]);
+            laut[k] = db(Math.sqrt(e / (o.length / 2.0)));
+            hell[k] = Analysis.centroid(Analysis.spectrum(Analysis.mono(o, sr, 0.2, 1.5), 16384), sr, 16384);
+        }
+        double soll = com.dan.soundscape.Roll.level(0, 5) - 12 - 20 * Math.log10(Math.hypot(3, 1));
+        check(Math.abs(laut[0] - soll) < 4 && hell[1] > hell[0] * 1.15, f("Fahrrad in 3 m bei 5 m/s: %.1f dB (gerechnet %.1f ± 4); mit Freilauf heller (Schwerpunkt %.0f gegen %.0f Hz)", laut[0], soll, hell[1], hell[0]));
     }
 
     private void bucht(int sr) {

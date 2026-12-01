@@ -37,8 +37,15 @@ import static com.dan.core.pruef.Attest.f;
  * Lücke einer Wand, nie näher als 0,30 m an ihr; nicht über eine dünne Wand genau zwischen den Zellen; über den Weg, wo der
  * schneller ist als die Wiese, mit dem Rad erst recht; hinter einem Graben endet der Weg am nächsten Ufer; Abbruch von
  * außen; zwei gleiche Suchen bitgleich.</li>
+ * <li>Wind, Sturm, Boden (seit FG3, Werkbuch 196, F331–F336; Grenzen dort in Abschnitt 4): zu Fuß gegen und mit dem Wind
+ * nach der Tabelle (± 2 %), ohne Wind 1,40 m/s (± 0,5 %), Seitenwind bremst nicht; Rad nach Leistung: 82 W für 5,0 m/s,
+ * gegen und mit dem Wind nach der Tabelle (± 2 %), eben 5,00 m/s (± 1 %); ab 20 m/s gebückt mit halbem Tempo und 0,25 m
+ * tieferem Auge, wieder aufrecht unter 17 m/s; Sandwatt 0,8, Mischwatt 0,6 und 5 cm tiefer, Schlick 0,35 und 20 cm tiefer,
+ * Stein 0,3.</li>
+ * <li>Wegsuche weit und fein (seit FG3): 4 km über offenes Watt mit dem groben Gitter, die Luftlinie auf 0,1 %; um das
+ * Ende einer Lahnung, nie näher als 0,30 m; über einen Steg von 0,9 m Breite hin und zurück.</li>
  * </ol>
- * Dazu: gleicher Lauf, gleiche Zahlen (bitgleich); Kosten je Schritt. Attest {@code docs/status/FG2_Gang.md}.
+ * Dazu: gleicher Lauf, gleiche Zahlen (bitgleich); Kosten je Schritt. Attest {@code docs/status/FG3_Gang.md}.
  */
 public final class GangCheck {
     static final Attest A = new Attest("com.dan.physics.gang", Geher.VERSION);
@@ -54,11 +61,14 @@ public final class GangCheck {
         double stromJeM, strom0;                            // Strom nach Nord = strom0 + stromJeM · Ost
         double grabenVon = Double.NaN, grabenBis;           // seit FG2: gesperrt für grabenVon < Ost < grabenBis
         java.util.function.BiFunction<Double, Double, Belag> belagAm;   // seit FG2: Belag nach Ort (null: belag)
+        double windOst, windNord;                           // seit FG3: Wind (m/s, wohin er weht)
+        java.util.function.BiFunction<Double, Double, Boolean> flaeche; // seit FG3: nur hier ist Boden (null: überall)
 
         @Override public double boden(double o, double n) { return steigungOst * o + (!Double.isNaN(stufeBei) && o >= stufeBei ? stufe : 0); }
 
         @Override public boolean begehbar(double o, double n, double r) {
             if (!Double.isNaN(grabenVon) && o + r > grabenVon && o - r < grabenBis) return false;
+            if (flaeche != null && !(flaeche.apply(o, n) && flaeche.apply(o + r, n) && flaeche.apply(o - r, n) && flaeche.apply(o, n + r) && flaeche.apply(o, n - r))) return false;
             return haeuser == null || haeuser.frei(o, n, r);
         }
 
@@ -69,6 +79,8 @@ public final class GangCheck {
         }
 
         @Override public Belag belag(double o, double n) { return belagAm != null ? belagAm.apply(o, n) : belag; }
+
+        @Override public double[] wind(double o, double n) { return windOst == 0 && windNord == 0 ? null : new double[] {windOst, windNord}; }
     }
 
     public static void main(String[] args) {
@@ -82,13 +94,15 @@ public final class GangCheck {
             kopf();
             rad();
             wegsuche();
+            wind();
+            wegsucheWeit();
             bitgleich();
         } catch (Throwable e) {
             A.fehler(e);
         }
         try {
             A.befund(f("Laufzeit %.1f s", (System.nanoTime() - t0) / 1e9));
-            Path p = A.schreibe(Path.of("docs", "status", "FG2_Gang.md"), "FG1, FG2 – Gehen, Rad, Wegsuche (physics.gang " + Geher.VERSION + ")");
+            Path p = A.schreibe(Path.of("docs", "status", "FG3_Gang.md"), "FG1 bis FG3 – Gehen, Rad, Wegsuche, Wind (physics.gang " + Geher.VERSION + ")");
             if (p != null) System.out.println("\nAttest: " + p);
         } catch (Exception e) {
             System.out.println("Attest nicht geschrieben: " + e);
@@ -479,6 +493,138 @@ public final class GangCheck {
         }
         A.pruefe(Math.hypot(g.ost - 100, g.nord - 20) <= 0.7 && Math.abs(t - a1.dauer()) <= 0.05 * a1.dauer(), "die Linie abgegangen: Ankunft, Zeit gegen die Schätzung (s)",
                 f("%.2f m vor dem Ziel, %.1f gegen %.1f", Math.hypot(g.ost - 100, g.nord - 20), t, a1.dauer()), "≤ 0,7 m; ± 5 %");
+    }
+
+    // ------------------------------------------------------------------ 10, 11 (seit FG3)
+
+    /** Geht in einer Welt mit dem Wind (nach Ost, m/s) nach Osten und gibt das Tempo zurück. */
+    static double imWind(double windOst, double windNord, Gangart art) {
+        Welt w = new Welt();
+        w.windOst = windOst;
+        w.windNord = windNord;
+        Geher g = neu(w);
+        g.gangart = art;
+        return gehe(g, 20, 1, 0, 90, false);
+    }
+
+    static void wind() {
+        A.teil("10 Wind, Sturm, Boden (FG3)");
+        pruefe("ohne Wind (m/s)", imWind(0, 0, Gangart.FUSS), 1.40, 0.005);
+        // die Tabelle aus Werkbuch 196, 2.2: Wind, zu Fuß gegen, zu Fuß mit
+        double[][] t = {{5, 1.34, 1.42}, {10, 1.23, 1.51}, {15, 1.07, 1.65}};
+        for (double[] z : t) {
+            pruefe(f("zu Fuß gegen %.0f m/s Wind (m/s)", z[0]), imWind(-z[0], 0, Gangart.FUSS), z[1], 0.02);
+            pruefe(f("zu Fuß mit %.0f m/s Wind (m/s)", z[0]), imWind(z[0], 0, Gangart.FUSS), z[2], 0.02);
+        }
+        // 20 und 30 m/s: die Zahl der Tabelle gilt aufrecht (Tempo.imWind); der Geher geht dort gebückt
+        pruefe("aufrecht gegen 20 m/s (m/s)", Tempo.imWind(0, false, 1, -20, 75), 0.89, 0.02);
+        pruefe("aufrecht mit 20 m/s (m/s)", Tempo.imWind(0, false, 1, 20, 75), 1.38, 0.02);
+        pruefe("aufrecht gegen 30 m/s (m/s)", Tempo.imWind(0, false, 1, -30, 75), 0.53, 0.02);
+        pruefe("aufrecht mit 30 m/s (m/s)", Tempo.imWind(0, false, 1, 30, 75), 0.81, 0.02);
+        pruefe("Seitenwind 15 m/s bremst nicht (m/s)", imWind(0, 15, Gangart.FUSS), 1.40, 0.005);
+        double kraft = 0.5 * Tempo.RHO * Tempo.CWA_FUSS * 16.5 * 16.5;
+        A.pruefe(Math.abs(kraft - 60) <= 3, "Kraft bei 15 m/s Gegenwind und 1,5 m/s (N)", f("%.1f", kraft), "60 ± 3 (Windkanal)");
+        // Rad nach Leistung
+        A.pruefe(Math.abs(Tempo.leistung(5.0, 75) - 82) <= 1, "Leistung für 5,0 m/s auf ebenem Weg (W)", f("%.1f", Tempo.leistung(5.0, 75)), "82 ± 1");
+        pruefe("Rad ohne Wind (m/s)", imWind(0, 0, Gangart.RAD), 5.00, 0.01);
+        double[][] r = {{5, 4.03, 7.90}, {10, 2.36, 8.00}, {15, 1.41, 8.00}};
+        for (double[] z : r) {
+            pruefe(f("Rad gegen %.0f m/s Wind (m/s)", z[0]), imWind(-z[0], 0, Gangart.RAD), z[1], 0.02);
+            pruefe(f("Rad mit %.0f m/s Wind (m/s)", z[0]), imWind(z[0], 0, Gangart.RAD), z[2], 0.02);
+        }
+        pruefe("Rad gegen 20 m/s, aufrecht gerechnet (m/s)", Tempo.radFahrt(0, -20, 5.0, 75), 0.89, 0.02);
+        pruefe("Rad gegen 30 m/s, aufrecht gerechnet (m/s)", Tempo.radFahrt(0, -30, 5.0, 75), 0.43, 0.02);
+        pruefe("Rad 5 % bergauf (m/s)", Tempo.rad(0.05), 2.70, 0.02);
+        pruefe("Rad 5 % bergab (m/s)", Tempo.rad(-0.05), 8.00, 0.01);
+        boolean schiebt = !Tempo.faehrt(Gangart.RAD, 0, Belag.WEG, 0, 1, 5.0, -25, 75), faehrt = Tempo.faehrt(Gangart.RAD, 0.10, Belag.WEG, 0, 1, 5.0, 0, 75);
+        A.pruefe(schiebt && faehrt, "gegen 25 m/s wäre Fahren langsamer als Schieben: geschoben; 10 % bergauf wird gefahren", schiebt + ", " + faehrt, "ja, ja");
+        // Sturm (F336 A): ab 20 m/s gebückt, unter 17 m/s wieder aufrecht
+        Welt w = new Welt();
+        Geher g = neu(w);
+        w.windOst = -19;
+        double v19 = gehe(g, 10, 1, 0, 90, false);
+        A.pruefe(!g.gebueckt, "bei 19 m/s aufrecht", f("%s, %.2f m/s", g.gebueckt ? "gebückt" : "aufrecht", v19), "aufrecht");
+        w.windOst = -21;
+        double v21 = gehe(g, 10, 1, 0, 90, false), soll = 0.5 * Tempo.imWind(0, false, 1, -21, 75);
+        A.pruefe(g.gebueckt && Math.abs(v21 - soll) <= 0.02 * soll, "bei 21 m/s gebückt mit halbem Tempo (m/s)", f("%s, %.3f", g.gebueckt ? "gebückt" : "aufrecht", v21), f("gebückt, %.3f ± 2 %%", soll));
+        A.pruefe(Math.abs(g.augeHoehe - (1.70 - Geher.BUECKEN)) <= 0.02, "Auge gebückt (m)", f("%.3f", g.augeHoehe), f("%.2f ± 0,02", 1.70 - Geher.BUECKEN));
+        w.windOst = -18;
+        gehe(g, 5, 1, 0, 90, false);
+        boolean noch = g.gebueckt;
+        w.windOst = -16;
+        gehe(g, 5, 1, 0, 90, false);
+        A.pruefe(noch && !g.gebueckt && Math.abs(g.augeHoehe - 1.70) <= 0.02, "bei 18 m/s noch gebückt, bei 16 m/s aufrecht (Auge m)", f("%s, %s, %.3f", noch, !g.gebueckt, g.augeHoehe), "ja, ja, 1,70 ± 0,02");
+        // im Sturm wird das Rad geschoben
+        Geher rg = neu(w);
+        rg.gangart = Gangart.RAD;
+        w.windOst = -22;
+        gehe(rg, 6, 1, 0, 90, false);
+        A.pruefe(!rg.radelt && rg.gebueckt, "im Sturm wird das Rad geschoben", f("fährt %s, gebückt %s", rg.radelt, rg.gebueckt), "nein, ja");
+        // der Blick schwankt im Sturm, abgeschaltet nicht
+        Geher k = new Geher(w);
+        k.setze(0, 0);
+        double seitMax = 0, rollMax = 0;
+        for (int i = 0; i < 900; i++) {
+            k.schritt(DT, 0, 0, 90, false);
+            seitMax = Math.max(seitMax, Math.abs(k.kopf.seit));
+            rollMax = Math.max(rollMax, Math.abs(k.kopf.rollen));
+        }
+        A.pruefe(seitMax > 0.02 && seitMax <= Kopf.SCHWANKEN + 1e-9 && rollMax > 0.7 && rollMax <= Kopf.ROLLEN + 1e-9, "im Sturm schwankt der Blick im Stand: zur Seite (m), Rollen (Grad)",
+                f("%.3f, %.2f", seitMax, rollMax), f("0,02 … %.2f; 0,7 … %.1f", Kopf.SCHWANKEN, Kopf.ROLLEN));
+        k.kopf.an = false;
+        k.schritt(DT, 0, 0, 90, false);
+        A.pruefe(k.kopf.seit == 0 && k.kopf.rollen == 0, "Kopfbewegung aus: kein Schwanken", f("%.4f, %.4f", k.kopf.seit, k.kopf.rollen), "0, 0");
+        // Boden (F331 A, F333 A)
+        A.pruefe(Belag.watt(0.05) == Belag.SANDWATT && Belag.watt(0.12) == Belag.MISCHWATT && Belag.watt(0.6) == Belag.SCHLICK && Belag.watt(Double.NaN) == Belag.WATT,
+                "Watt nach dem Schlickanteil 5, 12, 60 %, ohne Angabe", Belag.watt(0.05) + ", " + Belag.watt(0.12) + ", " + Belag.watt(0.6) + ", " + Belag.watt(Double.NaN), "SANDWATT, MISCHWATT, SCHLICK, WATT");
+        Object[][] bo = {{Belag.SANDWATT, 0.8, 0.0}, {Belag.MISCHWATT, 0.6, 0.05}, {Belag.SCHLICK, 0.35, 0.20}, {Belag.STEIN, 0.3, 0.0}};
+        for (Object[] z : bo) {
+            Welt b = new Welt();
+            b.belag = (Belag) z[0];
+            Geher q = neu(b);
+            double v = gehe(q, 10, 1, 0, 90, false);
+            A.pruefe(Math.abs(v - 1.40 * (double) z[1]) <= 0.01 * 1.40 * (double) z[1] && Math.abs(q.augeHoehe - (1.70 - (double) z[2])) <= 0.02, z[0] + ": Tempo (m/s), Auge (m)",
+                    f("%.3f, %.3f", v, q.augeHoehe), f("%.3f ± 1 %%, %.2f ± 0,02", 1.40 * (double) z[1], 1.70 - (double) z[2]));
+        }
+    }
+
+    static void wegsucheWeit() {
+        A.teil("11 Wegsuche weit und fein (FG3)");
+        // offenes Sandwatt, 4 km
+        Welt w = new Welt();
+        w.belag = Belag.SANDWATT;
+        Wegsuche ws = suche(w, Gangart.FUSS);
+        Wegsuche.Weg r = ws.suche(0, 0, 3900, 900);
+        double luft = Math.hypot(3900, 900);
+        A.pruefe(r != null && ws.grob == 1 && Math.abs(r.laenge() - luft) <= 0.001 * luft, "4 km über offenes Watt: grobes Gitter, Länge (m)",
+                r == null ? "kein Weg" : f("grob %d, %.1f", ws.grob, r.laenge()), f("grob 1, %.1f ± 0,1 %%", luft));
+        A.pruefe(r != null && Math.abs(r.dauer() - luft / (1.40 * 0.8)) <= 0.01 * luft / (1.40 * 0.8), "… Gehzeit auf Sandwatt (s)", r == null ? "–" : f("%.0f", r.dauer()), f("%.0f ± 1 %%", luft / 1.12));
+        A.befund(r == null ? "kein Weg" : f("4 km über offenes Watt (Zellen, ms): %d, %.0f", r.zellen(), r.ms()));
+        // quer eine Lahnung von 600 m: um ihr Ende, nie näher als 0,30 m
+        Welt l = new Welt();
+        l.belag = Belag.SANDWATT;
+        l.haeuser = new Grundrisse(List.of(new double[] {1500.3, -400, 1500.3, 200.4}));
+        ws = suche(l, Gangart.FUSS);
+        r = ws.suche(0, 0, 3000, 0);
+        double um = Math.hypot(1500.3, 200.7) * 2;
+        A.pruefe(r != null && ws.grob == 1 && frei(l, r, 0.299) && r.laenge() >= um - 1 && r.laenge() <= um * 1.01, "um das Ende einer Lahnung: Länge (m), Abstand gehalten",
+                r == null ? "kein Weg" : f("grob %d, %.1f, %s", ws.grob, r.laenge(), frei(l, r, 0.299)), f("grob 1, %.1f … %.1f, ja", um - 1, um * 1.01));
+        // das Land im Watt bleibt genau: beide Enden an Land, kein grobes Gitter
+        Welt la = new Welt();
+        ws = suche(la, Gangart.FUSS);
+        r = ws.suche(0, 0, 900, 0);
+        A.pruefe(r != null && ws.grob == 0, "an Land ohne das grobe Gitter", r == null ? "kein Weg" : "grob " + ws.grob, "grob 0");
+        // ein Steg von 0,9 m Breite: Land für Ost ≤ 0, Steg bis Ost 30, dahinter eine Plattform von 4 × 4 m
+        Welt st = new Welt();
+        st.flaeche = (o, n) -> o <= 0 || (o > 0 && o <= 30 && Math.abs(n) <= 0.45) || (o > 30 && o <= 34 && Math.abs(n) <= 2);
+        ws = suche(st, Gangart.FUSS);
+        r = ws.suche(-20, 5, 32, 0);
+        // die Linie wird beim Begradigen alle 0,125 m getastet: dazwischen darf der Kreis dem Rand um 2 cm näher kommen
+        A.pruefe(r != null && r.fehlt() < 0.5 && ws.fein >= 1 && frei(st, r, 0.28), "über einen Steg von 0,9 m auf die Plattform (m fehlen, feines Gitter, Kreis 0,28 m frei)",
+                r == null ? "kein Weg: " + ws.grund : f("%.1f, fein %d, frei %s, %.1f m", r.fehlt(), ws.fein, frei(st, r, 0.28), r.laenge()), "0, fein ≥ 1, frei");
+        ws = suche(st, Gangart.FUSS);
+        r = ws.suche(32, 0, -20, 5);
+        A.pruefe(r != null && r.fehlt() < 0.5 && ws.fein >= 1 && frei(st, r, 0.28), "… und zurück an Land", r == null ? "kein Weg: " + ws.grund : f("%.1f, fein %d, %.1f m", r.fehlt(), ws.fein, r.laenge()), "0, fein ≥ 1, frei");
     }
 
     static void bitgleich() {

@@ -9,6 +9,7 @@ import com.dan.lauf.Gehblick;
 import com.dan.lauf.Gehwelt;
 import com.dan.lauf.Szenario;
 import com.dan.lauf.Szenen;
+import com.dan.physics.gang.Geher;
 import com.dan.physics.gang.Tempo;
 
 import javax.imageio.ImageIO;
@@ -27,7 +28,9 @@ import java.util.Random;
  * <li><b>9</b> Ohne Gehen ist das Bild wie vorher: das Standbild einer Ansicht vor und nach einem Gang (absetzen, 3 s
  * gehen, beenden) ist gleich, so genau wie zwei Standbilder hintereinander.</li>
  * <li><b>6, 12</b> Im Landunter (Szenario {@code sturm}, 25.10.2026 23:30 UTC) von der Hanswarft ins Wasser der Bühne:
- * Die Person erreicht das Wasser und geht nicht tiefer als 0,9 m; der Gehblick kostet je Bild höchstens 0,1 ms.</li>
+ * Die Person erreicht das Wasser und geht nicht tiefer als 0,9 m; der Gehblick kostet je Bild höchstens 0,1 ms. Seit FG3
+ * nach dem Umherirren gezielt vom Ringdeich nach Südwesten in die Fenne (im Sturm geht die Person langsamer; der Zufall
+ * allein erreicht das Wasser nicht mehr sicher).</li>
  * <li><b>13</b> Der steile Blick vor die Füße (1,70 m; −3°, −30°, −60°, −89°) auf Klinker, Asphalt, Fenne, Deich und Warft:
  * Tafeln {@code FG1_Blick_<Belag>.png} und Kennzahlen. Ein Befund; geprüft wird nur, dass ein Bild da ist (kein NaN,
  * nicht schwarz).</li>
@@ -148,10 +151,27 @@ public final class GehblickCheck {
                 tief = Math.max(tief, g.tiefe);
                 produkt = Math.max(produkt, g.produkt);
                 strom = Math.max(strom, g.strom);
-                auge = Math.max(auge, Math.abs(x.hoehe - g.geher.boden() - g.geher.auge));
+                auge = Math.max(auge, Math.abs(x.hoehe - g.geher.boden() - g.geher.auge + Geher.BUECKEN * g.geher.sturm));   // seit FG3: im Sturm gebückt
                 if (g.sperre != null) sperre = g.sperre;
             }
             pruefe(g.steht, "FG1: auf der Hanswarft abgesetzt", g.steht ? String.format(Locale.GERMAN, "%.0f %.0f, gegangen %.0f m", g.ost, g.nord, g.weg) : String.valueOf(g.meldung), "steht");
+            // seit FG3: Im Sturm geht die Person gebückt und langsamer; das Umherirren erreicht das Wasser nicht mehr sicher. Darum
+            // danach gezielt: vom Ringdeich der Hanswarft nach Südwesten in die überflutete Fenne (wie die Ansicht fuss_landunter).
+            double tiefIrren = tief;
+            b.zuFuss(470850, 6046542.5, 215, -4, 60);
+            lauf.richtung = 215;
+            for (int i = 0; i < 30 * 300; i++) {
+                Blick x = g.weiter(1.0 / 30, t, lauf);
+                if (x == null) break;
+                lauf = x;
+                lauf.richtung = 215;
+                tief = Math.max(tief, g.tiefe);
+                produkt = Math.max(produkt, g.produkt);
+                strom = Math.max(strom, g.strom);
+                auge = Math.max(auge, Math.abs(x.hoehe - g.geher.boden() - g.geher.augeJetzt() + Geher.BUECKEN * g.geher.sturm));
+                if (g.sperre != null) sperre = g.sperre;
+            }
+            System.out.printf(Locale.GERMAN, "  info   Umherirren: größte Tiefe %.3f m; danach vom Ringdeich nach Südwesten: %.3f m, Wind am Kopf %.1f m/s%s, Stand „%s“%n", tiefIrren, tief, g.wind, g.gebueckt ? " (gebückt)" : "", g.text());
             pruefe(tief > 0.3, "FG1 Prüfstein 6: die Person erreicht das Wasser der Bühne (größte Tiefe, m)", String.format(Locale.GERMAN, "%.3f", tief), "> 0,3");
             pruefe(tief <= Tempo.TIEFE_MAX + 0.02, "FG1 Prüfstein 6: größte Tiefe in 15 min Umherirren (m)", String.format(Locale.GERMAN, "%.3f (Sperre: %s)", tief, sperre), "≤ 0,92");
             pruefe(produkt <= g.geher.grenze() * 1.01 + 1e-9, "FG1 Prüfstein 6: größtes Produkt aus Tiefe und Strom (m²/s)",

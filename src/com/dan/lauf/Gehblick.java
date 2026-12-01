@@ -1,6 +1,9 @@
 package com.dan.lauf;
 
 import com.dan.core.raum.Blick;
+import com.dan.core.szene.Gestalt;
+import com.dan.core.szene.Tonereignisse;
+import com.dan.physics.gang.Belag;
 import com.dan.physics.gang.Gangart;
 import com.dan.physics.gang.Geher;
 import com.dan.physics.gang.Wegsuche;
@@ -26,10 +29,15 @@ import java.util.function.Supplier;
  * <p>
  * <b>Rad</b> (F327 A): {@link #gangart} schaltet zwischen Gehen und Fahrrad; ein geführter Weg wird dann neu gesucht.
  * <p>
+ * <b>Watt, Wind, Ton</b> (seit FG3, Werkbuch 196, F331–F338): Der Wind der Welt wirkt auf den {@link Geher}; im Sturm
+ * schwankt der Blick. Im trockenen Watt sagt {@link #trockenBis}, bis wann der Ort trocken bleibt ({@link Tideort}), und
+ * {@link #WARNUNG} s vorher kommt eine Meldung. Kommt ein bewegliches Hindernis (ein Pferdebus) der Person zu nahe, weicht
+ * sie zur Seite. Je Schritt meldet {@link #tonMelder} einen Tritt mit dem Boden.
+ * <p>
  * {@link #weiter} ruft die Bildschleife; die Zahlen des Stands ({@link #tempo}, {@link #untergrund} …) liest jeder Faden.
  */
 public final class Gehblick implements Kamera {
-    public static final String VERSION = "0.2";
+    public static final String VERSION = "0.3";
     /** Seit FG2: so weit voraus auf der Linie liegt der Punkt, auf den die Person zugeht (m) [G]; mit dem Rad 0,6 s Fahrt, mindestens dies. */
     public static final double VORAUS = 1.5;
     /** Seit FG2: näher am Ziel gilt es als erreicht (m). */
@@ -44,6 +52,10 @@ public final class Gehblick implements Kamera {
     public static final double BIEGUNG = 40, BIEGUNG_TEMPO = 0.5;
     /** Umkreis (m), in dem beim Absetzen ein Ort zum Stehen gesucht wird [G]. */
     public static final double UMKREIS = 25;
+    /** Seit FG3 (F337 A): so lange vor dem Wasser kommt die Warnung (s der Szene). */
+    public static final double WARNUNG = 1800;
+    /** Seit FG3 (F334 A): so weit weicht die Person einem beweglichen Hindernis höchstens aus (m). */
+    public static final double AUSWEICHEN = 6;
 
     public final Gehwelt welt;
     public final Geher geher;
@@ -89,6 +101,36 @@ public final class Gehblick implements Kamera {
     /** Zahl der Suchen seit dem Absetzen und die Dauer der letzten (ms). */
     public volatile int suchen;
     public volatile double suchMs;
+    // ---- seit FG3: Watt, Wind, Ton
+    /** Meldet einen Tritt: Art ({@code Tonereignisse.TRITT + " " + Boden}), Ost, Nord, Höhe (m NHN), Stärke 0 … 1. */
+    public interface Tonmelder {
+        void tritt(String art, double ost, double nord, double hoehe, double staerke);
+    }
+
+    /** Wohin die Tritte gemeldet werden (null: nirgends). */
+    public volatile Tonmelder tonMelder;
+    /** Bis wann ein Ort trocken bleibt (null: keine Angabe); die Uhrzeit zu einer Zeit der Szene, „14:10“ (null: keine). */
+    public volatile Tideort tide;
+    public volatile java.util.function.DoubleFunction<String> uhrzeit;
+    /** Stand nach dem letzten Bild: Wind am Kopf (m/s), sein Teil längs des Wegs (m/s, Rückenwind positiv), gebückt im Sturm? */
+    public volatile double wind, windLaengs;
+    public volatile boolean gebueckt;
+    /** Stand nach dem letzten Bild: der Belag; so tief eingesunken (m); der Boden des letzten Tritts (Index in {@code Tonereignisse.TRITT_BODEN}; −1: keiner). */
+    public volatile Belag belag = Belag.WEG;
+    public volatile double sinkt;
+    public volatile int trittBoden = -1;
+    /** Zahl der Tritte seit dem Absetzen; wie oft die Person einem Hindernis ausgewichen ist. */
+    public volatile long tritte;
+    public volatile int ausgewichen;
+    /**
+     * Im trockenen Watt: bis wann der Ort trocken bleibt (s der Szene); NaN: keine Angabe (nicht im Watt, nass, noch nicht
+     * gelesen); +∞: bis zum Ende der Daten.
+     */
+    public volatile double trockenBis = Double.NaN;
+    /** Rollt das Rad, ohne dass getreten wird (für den Freilauf im Ton)? */
+    public volatile boolean freilauf;
+    private long letzterTritt = Long.MIN_VALUE;
+    private boolean gewarnt, hochGemeldet;
     private volatile double[] gehziel;
     private volatile boolean gehEnde;
     private volatile Object[] ergebnis;
@@ -149,6 +191,8 @@ public final class Gehblick implements Kamera {
             } else {
                 fuehrungEnde();
                 geher.setze(p[0], p[1]);
+                letzterTritt = Long.MIN_VALUE;
+                gewarnt = hochGemeldet = false;
                 richtung = z[2];
                 neigung = z[3];
                 bildwinkel = z[4];
@@ -173,6 +217,14 @@ public final class Gehblick implements Kamera {
         }
         if (fuehrt && geher.gangart != suchArt) sucheStarten(zielort[0], zielort[1]);   // die Gangart hat gewechselt: neu suchen
         double[] vg = vorgabe, w = vg != null ? vg : wunsch == null ? null : wunsch.get();
+        // seit FG3 (F334 A): ein bewegliches Hindernis ist der Person zu nahe gekommen: zur Seite
+        if (!welt.freiVonHindernissen(geher.ost, geher.nord, geher.halbmesser)) {
+            double[] p = geher.platz(geher.ost, geher.nord, AUSWEICHEN);
+            if (p != null) {
+                geher.versetze(p[0], p[1]);
+                ausgewichen++;
+            }
+        }
         Blick b = jetzt.kopie();
         if (!Double.isNaN(richtung)) b.richtung = (richtung % 360 + 360) % 360;
         if (!Double.isNaN(neigung)) b.neigung = neigung;
@@ -192,7 +244,15 @@ public final class Gehblick implements Kamera {
         b.ost = geher.augeOst;
         b.nord = geher.augeNord;
         b.hoehe = geher.augeHoehe;
-        b.rollen = 0;
+        b.rollen = geher.kopf.rollen;                                       // seit FG3: im Sturm schwankt der Blick
+        wind = geher.wind;
+        windLaengs = geher.windLaengs;
+        gebueckt = geher.gebueckt;
+        belag = geher.belag;
+        sinkt = geher.sinkt;
+        freilauf = geher.radelt && geher.tempo > 1 && (geher.soll < geher.tempo - 0.1 || geher.tempo >= Math.max(com.dan.physics.gang.Tempo.RAD_MAX, geher.radTempo) - 0.02);
+        tritt();
+        tide(szenenzeit);
         tempo = geher.tempo;
         tiefe = geher.tiefe;
         strom = geher.strom;
@@ -205,6 +265,70 @@ public final class Gehblick implements Kamera {
         double ms = (System.nanoTime() - n0) / 1e6;
         kostenMs = kostenMs == 0 ? ms : kostenMs + (ms - kostenMs) * 0.01;
         return b;
+    }
+
+    // ------------------------------------------------------------------ seit FG3: Tritte, Tide
+
+    /** Der Boden unter den Füßen für den Ton: Index in {@code Tonereignisse.TRITT_BODEN}. */
+    public int boden() {
+        if (geher.tiefe > 0.03) return Tonereignisse.WASSER;
+        double o = geher.ost, n = geher.nord;
+        String kd = welt.koerperdeck(o, n);
+        if (kd != null) return kd.equals("Anleger") ? Tonereignisse.HART : Tonereignisse.HOLZ;
+        if (welt.bruecken != null && !Double.isNaN(welt.bruecken.deck(o, n))) return Tonereignisse.HOLZ;
+        int a = welt.art(o, n);
+        if (a == Gestalt.ASPHALT || a == Gestalt.BETON) return Tonereignisse.HART;
+        if (a == Gestalt.KLINKER) return Tonereignisse.KLINKER;
+        if (a == Gestalt.SCHOTTER) return Tonereignisse.SCHOTTER;
+        if (a == Gestalt.HOLZ) return Tonereignisse.HOLZ;
+        return switch (geher.belag) {
+            case STEIN -> Tonereignisse.STEIN;
+            case SAND -> Tonereignisse.SAND;
+            case WATT, SANDWATT -> Tonereignisse.WATT;
+            case MISCHWATT, SCHLICK -> Tonereignisse.SCHLICK;
+            default -> Tonereignisse.GRAS;
+        };
+    }
+
+    /** Je Schritt ein Tritt: wenn die Phase des Kopfs über eine ganze Zahl geht (dort setzt der Fuß auf). */
+    private void tritt() {
+        long tr = (long) Math.floor(geher.kopf.phase);
+        if (letzterTritt == Long.MIN_VALUE || geher.tempo < 0.2 || geher.radelt) {
+            letzterTritt = tr;
+            return;
+        }
+        if (tr == letzterTritt) return;
+        letzterTritt = tr;
+        tritte++;
+        int bo = boden();
+        trittBoden = bo;
+        Tonmelder m = tonMelder;
+        if (m == null) return;
+        double st = bo == Tonereignisse.WASSER ? Math.max(0.2, Math.min(1, geher.tiefe / 0.4)) : Math.max(0.3, Math.min(1, 0.35 + 0.25 * geher.tempo));
+        m.tritt(Tonereignisse.TRITT + " " + Tonereignisse.TRITT_BODEN[bo], geher.ost, geher.nord, geher.boden(), st);
+    }
+
+    /** Im trockenen Watt: bis wann der Ort trocken bleibt, die Warnung davor; im zu tiefen Wasser eine Meldung. */
+    private void tide(double ts) {
+        Tideort td = tide;
+        double bis = Double.NaN;
+        boolean watt = geher.belag.watt() || geher.belag == Belag.SAND;
+        if (td != null && watt && geher.tiefe <= 0.02) {
+            td.frage(geher.ost, geher.nord);
+            bis = td.bis(geher.ost, geher.nord, ts, welt.boden(geher.ost, geher.nord));
+        }
+        trockenBis = bis;
+        if (!Double.isNaN(bis) && !Double.isInfinite(bis)) {
+            if (bis - ts <= WARNUNG && !gewarnt) {
+                gewarnt = true;
+                java.util.function.DoubleFunction<String> u = uhrzeit;
+                meldung = "Das Wasser kommt: hier trocken bis " + (u != null ? u.apply(bis) : dauer(Math.max(0, bis - ts)) + " von jetzt");
+            } else if (bis - ts > WARNUNG + 600) gewarnt = false;
+        } else if (!watt || Double.isInfinite(bis)) gewarnt = false;
+        // das Wasser ist über die Grenze gestiegen, wo die Person steht (F337 A): Sie bleibt stehen
+        boolean hoch = geher.tiefe > com.dan.physics.gang.Tempo.TIEFE_MAX || geher.produkt > geher.grenze();
+        if (hoch && !hochGemeldet) meldung = "Wasser zu hoch zum Gehen – Umschalt+Klick in die Karte setzt um";
+        hochGemeldet = hoch;
     }
 
     // ------------------------------------------------------------------ seit FG2: geführt gehen
@@ -394,9 +518,17 @@ public final class Gehblick implements Kamera {
      */
     public String text() {
         if (!steht) return "";
-        String vor = geher.gangart == Gangart.RAD && !radelt && tempo >= 0.05 && tempo <= 2 ? "geschoben " : "";
+        String vor = (gebueckt ? "gebückt " : "") + (geher.gangart == Gangart.RAD && !radelt && tempo >= 0.05 && tempo <= 2 ? "geschoben " : "");
         StringBuilder s = new StringBuilder(vor + String.format(java.util.Locale.GERMAN, "%.1f m/s · %s", tempo, untergrund));
+        if (sinkt > 0.01) s.append(String.format(java.util.Locale.GERMAN, " (sinkt %.0f cm ein)", 100 * sinkt));
+        // seit FG3: der Wind, wenn er zu spüren ist (ab 5 m/s), und woher er gegen den Weg steht
+        double wi = wind, wl = windLaengs;
+        if (wi >= 5) s.append(String.format(java.util.Locale.GERMAN, " · Wind am Kopf %.0f m/s%s", wi, tempo < 0.05 ? "" : wl < -0.5 * wi ? " von vorn" : wl > 0.5 * wi ? " im Rücken" : " von der Seite"));
         if (tiefe > 0.02) s.append(String.format(java.util.Locale.GERMAN, " · Wasser %.2f m, Strom %.1f m/s", tiefe, strom));
+        double tb = trockenBis;
+        java.util.function.DoubleFunction<String> u = uhrzeit;
+        if (Double.isInfinite(tb)) s.append(" · bleibt trocken");
+        else if (!Double.isNaN(tb)) s.append(" · hier trocken bis ").append(u != null ? u.apply(tb) : "in " + dauer(Math.max(0, tb - zeit)));
         String sp = sperre;
         if (sp != null && !fuehrt) s.append(" · ").append(sp);
         if (sucht) s.append(" · sucht den Weg");

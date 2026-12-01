@@ -1745,6 +1745,9 @@ public final class Buehne implements AutoCloseable {
                 Gehblick g = gehblick();
                 return g == null ? null : stromAm(g.zeit, o, n);
             };
+            // seit FG3 (Werkbuch 196): der Boden des Sediments für das Watt, der Wind am Kopf
+            if (com.dan.core.gitter.Kornfeld.vorhanden(ordner)) w.korn = com.dan.core.gitter.Kornfeld.lies(ordner);
+            w.windQuelle = this::gangWind;
             gehwelt = w;
         }
         return gehwelt;
@@ -1769,6 +1772,13 @@ public final class Buehne implements AutoCloseable {
                 g.geher.radTempo = gangRadTempo;
                 g.gangart(gangRad ? com.dan.physics.gang.Gangart.RAD : com.dan.physics.gang.Gangart.FUSS);
                 g.wasserSuche = this::wasserSpiegel;
+                // seit FG3: Tritte für den Ton, die Tide am Ort, die Uhrzeit dazu
+                g.tonMelder = (art, o, n, h, st) -> { if (gangTonAn) tonEreignisse.melde(art, o, n, h, st, gangTonZeit); };
+                g.tide = new Tideort(() -> { Bild bi = bild; return bi == null ? null : bi.quelle; }, () -> { Uhr u = uhr; return u == null ? java.time.Instant.EPOCH : u.start; });
+                g.uhrzeit = ts -> {
+                    Uhr u = uhr;
+                    return u == null ? "" : java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(gangZone).format(u.start.plusMillis(Math.round(ts * 1000)));
+                };
             }
             g.absetzen(ost, nord, richtung, neigung, bildwinkel);
             bordAnsicht = null;
@@ -1779,6 +1789,98 @@ public final class Buehne implements AutoCloseable {
             fehler = "Zu Fuß: " + e.getMessage();
             return false;
         }
+    }
+
+    // ---- seit FG3 (Werkbuch 196): Wind, Hindernisse, Ton, Tide
+
+    /**
+     * Die Art eines Tritts in {@link #toene} ist {@code TRITT + " " + Boden} mit einem Boden aus {@link #trittBoeden} (wie
+     * {@code core.szene.Tonereignisse}; hier für das Steuerhaus, das {@code core.szene} nicht einbindet).
+     */
+    public static final String TRITT = com.dan.core.szene.Tonereignisse.TRITT;
+
+    /** Die Böden der Tritte in der Folge der Stimmen des Tons. */
+    public static String[] trittBoeden() { return com.dan.core.szene.Tonereignisse.TRITT_BODEN.clone(); }
+
+    /** Der Wind in Kopfhöhe durch den Wind in 10 m [S]: logarithmisches Profil, 1,7 m über einer Rauheit von 1 cm. */
+    public static final double GANG_WIND_KOPF = Math.log(1.7 / 0.01) / Math.log(10 / 0.01);
+    /** Halbmesser um die Achse eines Pferdebusses und seiner Pferde, der gesperrt ist (m) [G]: die halbe Breite des Wagens. */
+    public static final double GANG_BUS = 1.05;
+    private volatile java.time.ZoneId gangZone = java.time.ZoneId.of("Europe/Berlin");
+    private volatile double[] gangWindVorgabe;
+    private volatile double gangTonZeit;
+    private volatile boolean gangWindAn = true, gangTonAn = true;
+
+    /** Seit FG3 (F335 A): Wirkt der Wind auf den Fußgänger (Vorgabe: ja)? */
+    public void gangWind(boolean an) { gangWindAn = an; }
+
+    public boolean gangWindAn() { return gangWindAn; }
+
+    /** Seit FG3 (F338 A): Klingen die Tritte und das Rad (Vorgabe: ja)? */
+    public void gangTon(boolean an) { gangTonAn = an; }
+
+    public boolean gangTonAn() { return gangTonAn; }
+
+    /** Seit FG3: die Zone für Uhrzeiten in der Zeile des Gehens („hier trocken bis 14:10“). */
+    public void gangZone(java.time.ZoneId zone) { if (zone != null) gangZone = zone; }
+
+    /** Seit FG3: ein fester Wind am Kopf {nach Ost, nach Nord} (m/s) statt des Winds der Szene, für Prüfungen; null: der der Szene. */
+    public void gangWindVorgabe(double[] uv) { gangWindVorgabe = uv == null ? null : uv.clone(); }
+
+    /**
+     * Seit FG3 (F335 A): der Wind am Kopf des Fußgängers jetzt {nach Ost, nach Nord} (m/s): der Wind des Wetters mit seiner
+     * Böe des Augenblicks, ohne Wetter der Wind der Daten; von 10 m auf Kopfhöhe mit {@link #GANG_WIND_KOPF}. Null ohne Wind.
+     */
+    public double[] gangWind() {
+        if (!gangWindAn) return null;
+        double[] vg = gangWindVorgabe;
+        if (vg != null) return vg;
+        Wetterlage wl = wetterlage;
+        Bild bi = bild;
+        double u, v, boe = 1;
+        if (wl != null && wl.werte.an) {
+            u = wl.werte.windOst;
+            v = wl.werte.windNord;
+            boe = Math.max(1, wl.werte.boe);
+        } else if (bi != null) {
+            u = bi.windU;
+            v = bi.windV;
+        } else return null;
+        if (Double.isNaN(u) || Double.isNaN(v)) return null;
+        double f = GANG_WIND_KOPF * boe;
+        return new double[] {u * f, v * f};
+    }
+
+    /**
+     * Seit FG3 (F334 A): die Pferdebusse mit ihren Pferden als Hindernisse für den Fußgänger: je sichtbarem Gespann der Zug
+     * vom Heck über den Drehzapfen bis vor die Deichsel, mit {@link #GANG_BUS} m Halbmesser. Null ohne Kutschen.
+     */
+    public double[][] gangHindernisse() {
+        Kutschen k = kutschen;
+        if (k == null) return null;
+        java.util.List<double[]> l = new java.util.ArrayList<>();
+        for (int i = 0; i < k.gespanne.length; i++) {
+            if (!k.sichtbar(i)) continue;
+            com.dan.physics.gespann.Gespann g = k.gespanne[i];
+            double hx = g.hinten[0], hy = g.hinten[1], vx = g.vorn[0], vy = g.vorn[1], sx = g.spitze[0], sy = g.spitze[1];
+            double a = Math.hypot(vx - hx, vy - hy), b = Math.hypot(sx - vx, sy - vy);
+            if (!(a > 0.1) || Double.isNaN(sx + sy + hx + hy)) continue;
+            double heck = 0.5 * (g.bauart.kastenLaenge() - g.bauart.radstand());
+            l.add(new double[] {hx - (vx - hx) / a * heck, hy - (vy - hy) / a * heck, vx, vy, b > 0.1 ? sx + (sx - vx) / b * 0.8 : sx, b > 0.1 ? sy + (sy - vy) / b * 0.8 : sy, GANG_BUS});
+        }
+        return l.toArray(new double[0][]);
+    }
+
+    /**
+     * Seit FG3 (F338 A): das Fahrrad für den Ton {Ost, Nord, Höhe (m NHN), Fahrt (m/s), Belag (0 Asphalt, 1 Pflaster, 2 weich),
+     * Freilauf (1/0)}; null, wenn niemand fährt.
+     */
+    public double[] gangRadTon() {
+        Gehblick g = gehblick();
+        if (g == null || !gangTonAn || !g.radelt || g.tempo < 0.3) return null;
+        int a = g.welt.art(g.ost, g.nord);
+        int belag = a == com.dan.core.szene.Gestalt.KLINKER ? Kutschen.PFLASTER : a == com.dan.core.szene.Gestalt.GRASWEG || a == com.dan.core.szene.Gestalt.SCHOTTER ? Kutschen.WEICH : Kutschen.ASPHALT;
+        return new double[] {g.ost, g.nord, g.geher.boden() + 0.3, g.tempo, belag, g.freilauf ? 1 : 0};
     }
 
     /** Seit FG1: beendet das Gehen; der Blick bleibt, wo er ist, und die Steuerung fliegt wieder. */
@@ -2662,6 +2764,10 @@ public final class Buehne implements AutoCloseable {
         }
         try {                                                               // seit S8e: an Bord nach der Kamera
             if (bk != null) {
+                if (bk instanceof Gehblick gb) {                             // seit FG3: Pferdebusse als Hindernis, die Zeit für die Tritte
+                    gb.welt.hindernisse = gangHindernisse();
+                    gangTonZeit = ts;
+                }
                 Blick c = bk.weiter(dt, ts, (b != null ? b : jetzt).kopie());
                 if (c != null) b = c;
                 if (bk instanceof Gehblick gb) {                             // seit FG1: Meldung holen; ohne Platz zum Stehen weg

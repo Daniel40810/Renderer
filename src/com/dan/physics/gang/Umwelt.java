@@ -26,4 +26,10 @@ public interface Umwelt {
 
     /** Der Belag am Ort (nie null). */
     Belag belag(double ost, double nord);
+
+    /**
+     * Seit FG3 (Werkbuch 196, F335 A): der Wind am Ort in Kopfhöhe, wie er jetzt weht, mit der Böe: {nach Ost, nach Nord}
+     * (m/s, wohin er weht); null: kein Wind.
+     */
+    default double[] wind(double ost, double nord) { return null; }
 }
