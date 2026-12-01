@@ -129,6 +129,8 @@ public final class Szenen {
         a.ueberWasser = zahl(v + "wasser", Ansicht.UEBER_WASSER);       // seit S3c-5 (SF29 A): Mindesthöhe über dem Wasser
         if (!(a.ueberWasser >= 0)) throw new IOException(datei + ": " + v + "wasser = Meter über dem Wasser (≥ 0) erwartet");
         a.kutsche = text(v + "kutsche", null);                              // seit K3: auf dem Bock eines Pferdebusses
+        String gang = text(v + "gang", "").strip();                         // seit FG1: zu Fuß ab hier
+        a.gang = !gang.isEmpty() && !gang.equals("0") && !gang.equalsIgnoreCase("aus") && !gang.equalsIgnoreCase("nein");
         String bord = text(v + "bord", null);                               // seit S7c: an Bord eines Schwimmers
         if (bord != null) {
             String[] t = bord.strip().split("\\s+");
