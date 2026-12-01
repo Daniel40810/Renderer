@@ -1,0 +1,127 @@
+#version 460
+// wetter.comp – render.wetter (seit Wetter W2): nach Himmel und Kimmung über das ganze Bild. (1) Wo die Tiefe 0 ist (Himmel):
+// die Wolken aus wolken.comp, bilinear aus halber Auflösung: HDR · T + L. (2) Überall Dunst und Nebel, die die Luft des
+// Himmels nicht trägt (seit W2b bleibt dessen Sicht fest): mit der Höhe abnehmend (exp(−h / H), H die Mie-Höhe oder im
+// Nebel seine Höhe; analytisch längs des Strahls) [G], am Himmel bis zur Basis der Wolken; Licht aus der bedeckten Ansicht
+// und der Sonne vorwärts gestreut (g 0,7). (3) Ferne Vorhänge unter
+// Schauerzellen: zwölf Proben längs des Strahls ab 150 m (näher zeigt render.wetter.Niederschlagbild die Tropfen), unter
+// der Basis, wo die Säule dick ist; Auslöschung nach der Sicht im Regen 12 km · R^−0,63, im Schnee 1,5 km · S^−0,7 [G].
+// (4) Der Blitz erhellt das Gelände (E = I / r², Albedo 0,2) [G]. Ausgabe wie der Himmel: Leuchtdichte mal Vorbelichtung.
+#include "/com/dan/core/gpu/luft.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba16f) uniform image2D hdr;
+layout(set = 0, binding = 1) uniform sampler2D tiefe;
+layout(set = 0, binding = 2) uniform sampler2D wolkenT;
+layout(set = 0, binding = 3, std430) readonly buffer Werte { Himmelswerte hw; };
+layout(set = 0, binding = 4) uniform sampler2D ansichtMix;
+#define WETTER_WERTE 5
+#define WETTER_WOLKEN 6
+#include "/com/dan/core/gpu/wetter.glsl"
+const float HDR_MAX = 60000.0, R_W = 6371000.0;
+
+float hg(float c, float g) { return (1.0 - g * g) / (4.0 * L_PI * pow(max(1e-4, 1.0 + g * g - 2.0 * g * c), 1.5)); }
+
+/** Weg (m) vom Auge in Höhe e bis zur Höhe H > e längs d (mit der Krümmung), wie wolken.comp. */
+float bisHoehe(float e, float dy, float H) { return R_W * (-dy + sqrt(dy * dy + 2.0 * max(0.0, H - e) / R_W)); }
+
+// seit Wetter W5a weißes Rauschen wie wolken.comp: Interleaved Gradient Noise legte über den Himmel im Regen eine feine Schraffur
+// (Befund W4d: Muster zu 0,76 mit dem Zittern der Vorhänge verbunden)
+float zufall(ivec2 q) {
+    uint h = uint(q.x) * 1973u + uint(q.y) * 9277u;
+    h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12u)) * 0x297a2d39u;
+    h ^= h >> 15u;
+    return float(h >> 8u) * (1.0 / 16777216.0);
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int W = int(hw.bild.x), H = int(hw.bild.y);
+    if (p.x >= W || p.y >= H) return;
+    float nx = (float(p.x) + 0.5) / float(W) * 2.0 - 1.0, ny = (float(p.y) + 0.5) / float(H) * 2.0 - 1.0;
+    vec3 d = normalize(hw.vorn.xyz + hw.rechts.xyz * nx * hw.rechts.w - hw.oben.xyz * ny * hw.oben.w);
+    float t = texelFetch(tiefe, p, 0).r, vb = hw.sonneE.w, hAuge = hw.sonne.w;
+    vec3 o = imageLoad(hdr, p).rgb;
+    bool himmel = t <= 0.0;
+    float D = himmel ? 1e9 : hw.vorn.w / t / max(1e-6, dot(d, hw.vorn.xyz));
+    // (1) Wolken
+    if (himmel) {
+        // seit W2e: vier Proben um den Punkt (je ¾ Texel versetzt), sie glätten das Zittern der Schritte (Befund W2d: Schraffur)
+        vec2 uv = (vec2(p) + 0.5) / vec2(W, H), tx = 0.75 / vec2(textureSize(wolkenT, 0));
+        vec4 w = 0.25 * (texture(wolkenT, uv + tx) + texture(wolkenT, uv - tx) + texture(wolkenT, uv + vec2(tx.x, -tx.y)) + texture(wolkenT, uv + vec2(-tx.x, tx.y)));
+        o = o * w.a + w.rgb;
+    }
+    float e = ww.an.z, g0 = ww.an.w;
+    vec3 lHor = ansicht(ansichtMix, normalize(vec3(d.x, 0.03, d.z) + vec3(1e-5, 0.0, 0.0)), hAuge);
+    vec3 lZen = ansicht(ansichtMix, vec3(0.0, 1.0, 0.0), hAuge);
+    // seit Wetter W4c (Befund Lauf WetterW4b: Gegenlicht im Gewitter weiß und gestreift): unter den Wolken kommt das Licht
+    // am Horizont grau, ohne den Hof der Sonne – Zenit und Horizont abgewandt von der Sonne [G]; Vorhänge stehen immer darunter
+    vec3 gg = normalize(vec3(-hw.sonne.x, 0.0, -hw.sonne.z) + vec3(1e-5, 0.0, 0.0));
+    vec3 lGrau = 0.5 * (lZen + ansicht(ansichtMix, normalize(vec3(gg.x, 0.05, gg.z)), hAuge));
+    lHor = mix(lHor, lGrau, clamp(ww.wolken.x, 0.0, 1.0));
+    // (2) Nebel unter 1 km Sicht: β(h) = β0 exp(−(h − Boden) / Hn)
+    float b0 = ww.luft.y;
+    if (b0 > 0.0) {
+        float Hn = max(5.0, ww.luft.z), S = min(D, 60000.0);
+        if (himmel && ww.wolken.x > 0.01) S = min(S, bisHoehe(e, d.y, ww.wolken.y));
+        float a0 = exp(-max(0.0, e - g0) / Hn), k = d.y / Hn;
+        float tau = abs(k) * S < 1e-3 ? b0 * a0 * S : b0 * a0 * (1.0 - exp(-k * S)) / k;
+        float Tn = exp(-min(tau, 60.0));
+        // seit W2b: Sonne und Mond durch den Nebel über dem Auge geschwächt (τ bis oben längs der Quelle), unter einer fast
+        // geschlossenen Decke streut der Dunst nur gestreutes Licht (1 − b²) [G] (Befund W2b: heller Schein zur Sonne)
+        float tauOben = b0 * Hn * a0, deck = 1.0 - ww.wolken.x * ww.wolken.x;
+        // seit Wetter W4b (Befund Lauf WetterW4: Gegenlicht im Gewitter weiß): wo es regnet oder schneit, liegt der Dunst unter
+        // der Wolke, aus der es fällt – die Sonne kommt durch sie (e^−τ), nicht durch ihre Lücken [G]
+        float tauW = ww.dichte.x * max(0.0, ww.wolken.z - ww.wolken.y) * 0.6;
+        float unterWolke = clamp(exp(-min(tauW, 60.0)) / max(ww.dichte.z, 0.02), 0.0, 1.0);
+        float nass = clamp(ww.nieder.x / 4.0 + ww.nieder.y + ww.nieder.z, 0.0, 1.0);
+        deck *= mix(1.0, unterWolke, nass);
+        vec3 Es = hw.sonneE.rgb * hw.farbe.rgb * exp(-min(30.0, tauOben / max(hw.sonne.y, 0.05))) * deck;
+        vec3 Em = hw.mondE.rgb * hw.farbeM.rgb * exp(-min(30.0, tauOben / max(hw.mond.y, 0.05))) * deck;
+        // seit W2d: im dichten Nebel und unter der Decke ist das Licht von allen Seiten gleich (Mittel aus fünf Richtungen),
+        // nicht der Himmel in Blickrichtung (Befund W2c: der Hof der Sonne im Nebel)
+        vec3 lMit = 0.2 * (lZen + ansicht(ansichtMix, vec3(1.0, 0.05, 0.0), hAuge) + ansicht(ansichtMix, vec3(-1.0, 0.05, 0.0), hAuge)
+                + ansicht(ansichtMix, vec3(0.0, 0.05, 1.0), hAuge) + ansicht(ansichtMix, vec3(0.0, 0.05, -1.0), hAuge));
+        float gleich = clamp(max(tauOben * 0.5, ww.wolken.x), 0.0, 1.0);
+        // im Nebel kommt das Licht des Himmels nur gestreut an (Zweistrom, g 0,85: 1 / (1 + 0,1125 τ)) [G] (Befund W2d: zu hell)
+        vec3 Ln = mix(0.5 * (lHor + lZen), lMit, gleich) / (1.0 + 0.1125 * tauOben) + 0.9 * (Es * hg(dot(d, hw.sonne.xyz), 0.7) + Em * hg(dot(d, hw.mond.xyz), 0.7));
+        o = o * Tn + Ln * vb * (1.0 - Tn);
+    }
+    // (3) ferne Vorhänge unter den Schauerzellen
+    float sch = ww.nieder.w;
+    if (sch > 0.0 && ww.wolken.x > 0.01) {
+        float S = min(D, 20000.0), s0 = 150.0;
+        // seit Wetter W5a: nur bis zur Basis der Wolken abtasten – darüber gibt es keinen Vorhang; vorher lagen bei steilem
+        // Blick nur ein, zwei der zwölf Proben unter der Basis, und welche, entschied das Zittern (Befund W4d: Schraffur)
+        if (d.y > 1e-4) S = min(S, bisHoehe(e, d.y, ww.wolken.y));
+        if (S > s0) {
+            float r = max(ww.nieder.x, 3.0), sn = ww.nieder.y, hg2 = ww.nieder.z;
+            float bR = 3.912 / (1000.0 * 12.0 * pow(r, -0.63)) * (sn > 0.05 ? 0.3 : 1.0);
+            float bS = sn > 0.05 ? 3.912 / (1000.0 * 1.5 * pow(max(sn, 1.0), -0.7)) : 0.0;
+            float beta = (bR + bS + 0.002 * hg2) * (0.6 + 0.8 * sch);
+            const int K = 12;
+            float ds = (S - s0) / float(K), j = zufall(p), tau = 0.0;
+            for (int i = 0; i < K; i++) {
+                float s = s0 + (float(i) + j) * ds;
+                float h = e + s * d.y + s * s / (2.0 * R_W);
+                if (h > ww.wolken.y || h < g0 - 5.0) continue;
+                vec2 col = wetterSaeule(wetterKarte(d * s));
+                float c = smoothstep(0.45, 0.8, col.x) * smoothstep(0.2, 0.6, col.y);
+                // unten dichter, an der Basis dünner (Fallstreifen) [G]
+                c *= 1.0 - smoothstep(0.55, 1.0, (h - g0) / max(1.0, ww.wolken.y - g0));      // seit W2e weich bis 0 an der Basis
+                tau += beta * c * ds;
+            }
+            float Tv = exp(-min(tau, 30.0));
+            vec3 Lv = lGrau * 0.85 + lZen * 0.1;                                   // seit W4c grau statt des Horizonts zur Sonne
+            o = o * Tv + Lv * vb * (1.0 - Tv);
+        }
+    }
+    // (4) der Blitz erhellt den Boden
+    if (!himmel && ww.blitz.w > 0.0) {
+        vec3 P = d * D, bl = vec3(ww.blitz.x, ww.blitzB.y, ww.blitz.z);
+        vec3 dl = P - bl;
+        float E = ww.blitz.w / max(dot(dl, dl), 1e4);
+        o += vec3(0.85, 0.88, 1.0) * E * 0.2 / L_PI * vb * exp(-(3.912 / max(50.0, ww.luft.x) + ww.luft.y) * D);
+    }
+    imageStore(hdr, p, vec4(min(o, vec3(HDR_MAX)), 1.0));
+}

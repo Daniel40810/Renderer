@@ -59,6 +59,8 @@ public final class Himmel implements Bildteil {
      * wahren Höhe.
      */
     public static final String SONNE = "Himmel/Sonne", MOND = "Himmel/Mond";
+    /** Seit Wetter W2: die klare Ansicht (ohne Wolken), für die Wolken selbst; „Himmel/Ansicht“ trägt dann den bedeckten Himmel. */
+    public static final String ANSICHT_KLAR = "Himmel/AnsichtKlar";
     public static final int TRANS_W = 256, TRANS_H = 64, ANSICHT_W = 256, ANSICHT_H = 128;
     /** Größe der Bilder von J (2 NPHI NMS × NMU NR) und Zahl der Gruppen der Himmelsansicht (je drei Wellenlängen). */
     public static final int J_W = 2 * Streuordnungen.NPHI * Streuordnungen.NMS, J_H = Streuordnungen.NMU * Streuordnungen.NR, GRUPPEN = Streuordnungen.N_SPEKTRAL / 3;
@@ -73,6 +75,15 @@ public final class Himmel implements Bildteil {
 
     /** Sicht in km [G] und Bodenalbedo (seit P7l 0,23, siehe oben); Änderung rechnet die Tabellen neu. */
     public double sichtKm = 30, albedo = 0.23;
+    /**
+     * Seit Wetter W2 (Wetter-Werkbuch 5): die Wolken, wie die Anwendung sie aus dem Wetter setzt (lauf.Wetterlage; dieses
+     * Modul kennt render.wetter nicht). {@code wolken}: Gewicht des bedeckten Himmels in „Himmel/Ansicht“ (0 klar … 1 ganz
+     * bedeckt; Umgebungslicht und Spiegelung aller Module); {@code wolkenDiffus}: Durchlässigkeit der Decke T_d für das
+     * gestreute Licht (Zweistrom); {@code wolkenSonne}: mittlere Durchlässigkeit T̄ für Sonne und Mond (die Farbe in den
+     * Werten, also für alle, die sie lesen); {@code wolkenStreu}: Faktor auf das Licht, das die Luft vor dem Gelände
+     * streut (Luftperspektive unter der Decke). Mit 0, 1, 1, 1 ist das Bild wie vorher (bitgleich).
+     */
+    public volatile double wolken = 0, wolkenDiffus = 1, wolkenSonne = 1, wolkenStreu = 1;
     /** Seit P10d (Messung d): Bodenalbedo über Wasser und über trockenem Land (Watt) [G]. */
     public static final double ALB_WASSER = 0.06, ALB_LAND = 0.23;
     /**
@@ -104,7 +115,7 @@ public final class Himmel implements Bildteil {
     public int zone = 32;
 
     private final Geraet g;
-    private final Kernel kDurch, kAnsicht, kHimmel, kMisch;
+    private final Kernel kDurch, kAnsicht, kHimmel, kMisch, kBedeckt;
     /** Seit P10d: J für Wasser und Land, je drei Kanäle und fünf Gruppen (erst angelegt, wenn {@link #wasserAnteil} gesetzt ist). */
     private Bild[] jWasser, jLand;
     private final Konto konto;
@@ -116,7 +127,9 @@ public final class Himmel implements Bildteil {
     private double[] saeuleWert;
     public int mischungen;
     private boolean jNeu;
-    private final Bild durch, mehr, ansicht;
+    private final Bild durch, mehr, ansicht, ansichtW;
+    /** Seit Wetter W2: Bestrahlung einer waagerechten Fläche durch Sonne und Mond ohne Wolken (lx), aus {@link #werte}. */
+    private final double[] direktH = new double[3];
     /** Spektral: Durchlässigkeit und J je Gruppe. */
     private final Bild[] spD = new Bild[GRUPPEN], spJ = new Bild[GRUPPEN];
     /** F62 A: je Gruppe ein Kernel und ihr Bild (drei Wellenlängen der Sonne je Einheit Bestrahlung). */
@@ -182,6 +195,8 @@ public final class Himmel implements Bildteil {
         }
         spektrum = Puffer.speicher(g, konto, "Himmel/Spektrum", 16L * (2 * GRUPPEN + SP_NM));
         ansicht = new Bild(g, konto, ANSICHT, ANSICHT_W, ANSICHT_H, Bild.RGBA32F);
+        ansichtW = new Bild(g, konto, "Himmel/Ansicht, bedeckt", ANSICHT_W, ANSICHT_H, Bild.RGBA32F);   // seit Wetter W2
+        kBedeckt = Kernel.lade(g, p + "bedeckt.comp", 32, null, Kernel.Bindung.BILD, Kernel.Bindung.TEXTUR, Kernel.Bindung.PUFFER);
         werte = Puffer.speicher(g, konto, WERTE, 4L * WERTE_FLOATS);
         punkt = new Abtaster(g, false, false);
     }
@@ -363,8 +378,11 @@ public final class Himmel implements Bildteil {
         long n0 = System.nanoTime();
         double[] fS = farbe(at, sS[1], 0), fM = farbe(at, mS[1], 1);
         farbeNs = System.nanoTime() - n0;
-        set(w, 52, fS[0], fS[1], fS[2], 0);
-        set(w, 56, fM[0], fM[1], fM[2], 0);
+        // seit Wetter W2: die Decke schwächt Sonne und Mond im Mittel (T̄), w die Schwächung des Gestreuten vor dem Gelände
+        for (int c = 0; c < 3; c++) direktH[c] = eS * fS[c] * Math.max(0, sS[1]) + eM[c] * fM[c] * Math.max(0, mS[1]);
+        double ts = Math.max(0, Math.min(1, wolkenSonne)), tstreu = Math.max(0, Math.min(1, wolkenStreu));
+        set(w, 52, fS[0] * ts, fS[1] * ts, fS[2] * ts, 1 - tstreu);
+        set(w, 56, fM[0] * ts, fM[1] * ts, fM[2] * ts, 0);
         double hsS = Math.toDegrees(Math.asin(Math.max(-1, Math.min(1, sS[1])))), hmS = Math.toDegrees(Math.asin(Math.max(-1, Math.min(1, mS[1]))));
         hoeheSonne = hsS;
         hoeheMond = hmS;
@@ -500,8 +518,18 @@ public final class Himmel implements Bildteil {
         }
         z.geteilt.put(DURCH, durch);
         z.geteilt.put(MEHR, mehr);
-        z.geteilt.put(ANSICHT, ansicht);
         z.puffer.put(WERTE, werte);
+        // seit Wetter W2: unter Wolken die bedeckte Ansicht für alle; die klare für den Himmel selbst und die Wolken
+        z.geteilt.put(ANSICHT_KLAR, ansicht);
+        double gw = Math.max(0, Math.min(1, wolken));
+        if (gw > 1e-4) {
+            java.nio.ByteBuffer pc = java.nio.ByteBuffer.allocateDirect(32).order(java.nio.ByteOrder.nativeOrder());
+            pc.putFloat(0, (float) direktH[0]).putFloat(4, (float) direktH[1]).putFloat(8, (float) direktH[2]).putFloat(12, (float) gw);
+            pc.putFloat(16, (float) Math.max(0, Math.min(1, wolkenDiffus))).putFloat(20, (float) albedo).putFloat(24, 0).putFloat(28, 0);
+            a.rechne("Himmel, bedeckt", kBedeckt, kBedeckt.satz(ansichtW, punkt.an(ansicht), werte), pc, 1, 1, 1,
+                    Ablauf.und(Ablauf.schreibt(ansichtW), Ablauf.textur(Ablauf.RECHNEN, ansicht), Ablauf.liest(Ablauf.RECHNEN, werte)));
+            z.geteilt.put(ANSICHT, ansichtW);
+        } else z.geteilt.put(ANSICHT, ansicht);
     }
 
     /** Eine Gruppe der Ansicht: drei Wellenlängen der Sonne mit den Werten dieses Bilds. */
@@ -510,6 +538,9 @@ public final class Himmel implements Bildteil {
                 Kernel.gruppen(ANSICHT_W, 8), Kernel.gruppen(ANSICHT_H, 8), 1,
                 Ablauf.und(Ablauf.schreibt(spL[i]), Ablauf.textur(Ablauf.RECHNEN, spD[i], spJ[i]), Ablauf.liest(Ablauf.RECHNEN, werte, spektrum)));
     }
+
+    /** Seit Wetter W2b: Höhe der Sonne (Grad, mit der Hebung) im letzten Bild. */
+    public double hoeheSonne() { return hoeheSonne; }
 
     /** Für Prüfungen: Die nächste Ansicht wird neu und in einem Zug gerechnet. */
     public void verwirfAnsicht() {
@@ -558,6 +589,8 @@ public final class Himmel implements Bildteil {
         }
         kAnsicht.close();
         kHimmel.close();
+        kBedeckt.close();
+        ansichtW.close();
         durch.close();
         mehr.close();
         for (int i = 0; i < GRUPPEN; i++) {

@@ -152,3 +152,28 @@ himmelheller Spiegel mit Zähnen (L4o).
 
 - `swashAmOrt` nimmt Film, Glanz, Nässe, Stand und Wasser als quadratischen B-Spline über 3 × 3 Zellen, wie `swFlaeche` im Wasser; die Neigung des Films aus der Ableitung.
 - Der Spülsaum liegt zwischen den Mitten zweier Zeilen linear. Je Zeile fest gab an 1-m-Zellen eine Treppe (L4y).
+
+## Nahstruktur des Sands (seit Wetter W6b, Wetter-Werkbuch 9)
+
+Befund W6a: Trockener Sand (Japsand, hohe Sände) hatte außer den Rippeln aus dem Sediment – die es nur gibt, wo Wasser sie
+formte – keine Struktur; aus wenigen Metern füllte er das Bild glatt und einfarbig („der steile Blick zeigt kein Bild“).
+`gelaende.frag` legt jetzt auf Watt und Sand (Kanal Watt) die Körnung der Farbe in vier Maßstäben (50 cm bis 8 mm,
+Mittel 1) und, wo der Sand trocken ist und das Sediment keine Rippel trägt, Windrippel (Länge 10 cm, Höhe rund 4 mm,
+Kämme leicht gebogen [G]). Beides blendet mit dem Fuß des Bildpunkts aus wie die Muster der
+Gestalt; der Ort ist fest in der Welt (Index der feinsten Stufe, periodisch nach 4096 Zellen ohne Naht). Stärke:
+`Gelaendebild.sandStruktur` (im Kopf `flugFarbe.w`; 0 aus), `-Dlauf.sand=aus`. Prüfung: `lauf.demo.BlickBefund`.
+
+Seit W6d stehen die Windrippel quer zum Wind der Szene: Die Bühne gibt den Wind wie an den Bewuchs an
+`Gelaendebild.wind(u, v, t)`; die Rippel folgen ihm nur, solange er Sand bewegt (ab `RIPPEL_SCHWELLE` 5 m/s [G]), mit der
+Zeitkonstante `RIPPEL_TAU` 1 h bei der Schwelle, schneller mit dem Quadrat des Winds; nach einem Sprung der Zeit stehen sie
+gleich quer zu einem Wind über der Schwelle (`rippelNach`, rein gerechnet). Im Kopf `sandWind` (ein vec4 mehr, KOPF
+64 + 16 · 16 Byte). Ohne Wind (Prüfungen ohne Bühne) eine feste Richtung (seit W6f: Kämme Nord–Süd).
+
+Seit W6f (Lauf W6e: die Rippel waren je nach Ort zwei- bis zehnmal zu fein und flimmerten, im Nordwind kreuz und quer):
+Bis dahin drehte ein Rauschen die Richtung selbst, und gedreht wird um den Ursprung des Orts, Kilometer entfernt – die Phase
+änderte sich dadurch über einen Bildpunkt um ein Vielfaches. Jetzt hat jede Richtung ein festes Feld in der Welt, in
+Schritten von 15°; die Kämme biegt eine Verzerrung der Phase (Rauschen über rund 8 m längs der Kämme, 32 m quer; meist 5°,
+höchstens rund 20°, ohne Wind das Doppelte [G]), deren Verlauf die Neigung mitnimmt. Dreht der Wind, blendet ein Feld über
+ein Zehntel des Schritts ins nächste (kurz zwei Scharen übereinander). Die Phase wird in Umläufen gerechnet und vor dem
+Sinus auf einen Umlauf gekürzt. `BlickBefund` prüft seitdem Länge (10 cm ± 20 %) und Lage der Streifen im Bild
+(geglättet, Verlauf quer/längs > 2 bzw. < 0,5).

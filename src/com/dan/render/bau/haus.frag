@@ -13,6 +13,10 @@ layout(set = 0, binding = 6) uniform sampler2D ansichtT;
 #define BAU_SCHATTEN_BILD 7
 #define BAU_SCHATTEN_WERTE 8
 #include "/com/dan/core/gpu/bauschatten.glsl"
+// seit Wetter W4 (WF33 A): Schnee auf den Dächern, Nässe, Schatten der Wolken
+#define WETTER_WERTE 9
+#define WETTER_WOLKEN 10
+#include "/com/dan/core/gpu/wetter.glsl"
 layout(location = 0) in vec3 vRel;
 layout(location = 1) in vec3 vN;
 layout(location = 2) in vec3 vUv;
@@ -155,9 +159,12 @@ void main() {
             a = alb * m;
         } else a = alb;
     }
-    // Licht: Sonne und Mond (mit dem Schatten der Häuser), Himmel und Boden
+    // seit Wetter W4: nasse Wand und nasses Dach dunkler (um ein Viertel [G]), Schnee auf dem Dach (Albedo 0,86 [G])
+    if (glas < 0.5 && vArt.x <= 1) a *= 1.0 - 0.25 * wetterNass();
+    if (vArt.x == 1) a = mix(a, vec3(0.86), wetterSchneeDach(vRel, n));
+    // Licht: Sonne und Mond (mit dem Schatten der Häuser und seit W4 der Wolken), Himmel und Boden
     float bs = bauSchatten(vRel, n);
-    float bsS = bauInfo.y < 0.5 ? bs : 1.0, bsM = bauInfo.y > 0.5 ? bs : 1.0;
+    float bsS = (bauInfo.y < 0.5 ? bs : 1.0) * wetterSonne(vRel, hw.sonne.xyz), bsM = (bauInfo.y > 0.5 ? bs : 1.0) * wetterSonne(vRel, hw.mond.xyz);
     vec3 E = sonne(hw.sonne.xyz, hw.sonneE.rgb * hw.farbe.rgb, h) * max(0.0, dot(n, hw.sonne.xyz)) * bsS
            + sonne(hw.mond.xyz, hw.mondE.rgb * hw.farbeM.rgb, h) * max(0.0, dot(n, hw.mond.xyz)) * bsM
            + himmelE(n);

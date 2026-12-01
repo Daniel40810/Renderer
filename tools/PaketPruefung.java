@@ -40,7 +40,8 @@ import java.util.stream.Stream;
  * com.dan.physics.&lt;m&gt;    core; core.gpu und LWJGL nur in &lt;m&gt;/gpu/
  * com.dan.render.&lt;m&gt;     core + core.gpu + LWJGL
  * com.dan.aufbereitung   core (ohne gpu); Werkzeug, das Gebiete backt, läuft nicht im Lauf (seit P3)
- * com.dan.lauf           core + core.gpu + alle physics und render; verdrahtet die Module (seit P5c, F29 A)
+ * com.dan.lauf           core + core.gpu + alle physics und render; verdrahtet die Module (seit P5c, F29 A); seit Wetter W2
+ *                        dazu der Kern von com.dan.weather (mit live/, reines JDK; ohne gl/ und demo/)
  * demo/ jeweils          zusätzlich FStyle
  * </pre>
  * Jede Schicht wird gegen die übersetzten Klassen der Schichten darunter übersetzt, nie gegen deren Quellen. Dazu
@@ -259,17 +260,30 @@ public final class PaketPruefung {
                 if (!gpu.isEmpty()) reports.add("lauf: gpu/ ist in dieser Schicht nicht vorgesehen");
                 String alleModule = "";
                 for (Path p : modulOut) alleModule = join(alleModule, p.toString());
-                String cp = join(unten, alleModule), rL, rD;
+                // seit Wetter W2 (Wetter-Werkbuch 5): der Kern von com.dan.weather (mit live/) für die Brücke lauf.Wetterlage
+                Path wetterOut = Files.createTempDirectory("paketpruefung-wetter");
+                File wd = new File(base, "weather");
+                if (wd.isDirectory()) {
+                    List<File> wk = new ArrayList<>();
+                    try (Stream<Path> ws = Files.walk(wd.toPath())) {
+                        ws.filter(x -> x.toString().endsWith(".java")).map(Path::toFile)
+                                .filter(f -> !f.getPath().replace('\\', '/').contains("/weather/gl/") && !f.getPath().replace('\\', '/').contains("/demo/")).sorted().forEach(wk::add);
+                    }
+                    compileTo(javac, wk, "", "weather Kern (für lauf)", reports, wetterOut);
+                }
+                String cp = join(join(unten, alleModule), wetterOut.toString()), rL, rD;
                 Path out = Files.createTempDirectory("paketpruefung-lauf");
                 try {
                     rL = compileTo(javac, kern, cp, "lauf Kern", reports, out);
                     rD = demo.isEmpty() ? "–" : compile(javac, demo, join(join(out.toString(), cp), fstyle), "lauf demo", reports);
                 } finally {
                     loesche(out);
+                    loesche(wetterOut);
                 }
                 List<String> badL = new ArrayList<>(), felderL = new ArrayList<>();
                 java.util.function.Predicate<String> lKern = x -> !x.contains(".demo")
-                        && (x.equals("com.dan.lauf") || x.startsWith("com.dan.lauf.") || x.startsWith("com.dan.core") || x.startsWith("com.dan.physics.") || x.startsWith("com.dan.render."));
+                        && (x.equals("com.dan.lauf") || x.startsWith("com.dan.lauf.") || x.startsWith("com.dan.core") || x.startsWith("com.dan.physics.") || x.startsWith("com.dan.render.")
+                        || (x.equals("com.dan.weather") || x.startsWith("com.dan.weather.")) && !x.startsWith("com.dan.weather.gl"));
                 java.util.function.Predicate<String> lDemo = x -> x.startsWith("com.dan.lauf.demo") || lKern.test(x) || fstyle(x);
                 for (File f : kern) badL.addAll(scanSchicht(f, lf, lKern));
                 for (File f : demo) badL.addAll(scanSchicht(f, lf, lDemo));

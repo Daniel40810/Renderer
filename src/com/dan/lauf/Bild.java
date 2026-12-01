@@ -208,6 +208,14 @@ public final class Bild {
     public long verpasst, gesetzt;
     /** Wind am Auge im letzten Bild (m/s). */
     public double windU, windV;
+    /** Seit Wetter W4: der Wind der Daten am Auge im letzten Bild (m/s; Archiv oder Lauf), vor {@link #windAussen}. */
+    public double windDatenU = Double.NaN, windDatenV = Double.NaN;
+    /**
+     * Seit Wetter W4 (WF30 A): ein Wind von außen (Ost, Nord in m/s; null: der Wind der Daten). Gesetzt, gilt er für das
+     * Bild – Wasser (Kräuselung, Katzenpfoten), Seegang am Auge, Bewuchs, Kutschen, Schwimmer und Ton lesen windU, windV –,
+     * nicht für die Physik des Laufs.
+     */
+    public volatile double[] windAussen;
     // Seegang (P8b): die Netze und die zwei Stände um die Szenenzeit
     private final Seegangsnetz[] see;
     private final float[][][] seeFelder;
@@ -470,9 +478,19 @@ public final class Bild {
             double[] ua = probe(wg, uA, vA, ost, nord), ub = probe(wg, uB, vB, ost, nord);
             windU = ua[0] + w * (ub[0] - ua[0]);
             windV = ua[1] + w * (ub[1] - ua[1]);
+            windDatenU = windU;
+            windDatenV = windV;
             wasser.u10 = windU;
             wasser.v10 = windV;
             if (start != null) wasser.boeFaktor = boeFaktor(t, ost, nord, Math.hypot(windU, windV));   // seit S8b
+        }
+        double[] wa = windAussen;                                           // seit Wetter W4: der Wind der Regie fürs Bild
+        if (wa != null) {
+            windU = wa[0];
+            windV = wa[1];
+            wasser.u10 = windU;
+            wasser.v10 = windV;
+            if (start != null) wasser.boeFaktor = boeFaktor(t, ost, nord, Math.hypot(windU, windV));
         }
         return !Double.isNaN(paarA);
     }

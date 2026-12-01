@@ -68,7 +68,7 @@ public final class Wasserbild implements Bildteil {
     public static final int NETZE = 8, WELLEN = 48;
     /** Netze des Seegangs (P8b). */
     public static final int SEENETZE = 4;
-    static final int KOPF = (9 + 4 * NETZE + WELLEN + 2 + 3 * SEENETZE + Seegangsoptik.LANG + Seegangsoptik.BAENDER + Seegangsoptik.CDF / 2 + 3 + 1 + 3 + 2) * 16;
+    static final int KOPF = (9 + 4 * NETZE + WELLEN + 2 + 3 * SEENETZE + Seegangsoptik.LANG + Seegangsoptik.BAENDER + Seegangsoptik.CDF / 2 + 3 + 1 + 3 + 2 + 1) * 16;   // + 1 seit Wetter W4
     /**
      * Seit S6c-2 (Seegang Werkbuch 82, SF93 A): Schlüssel des Bilds des Auflaufs im Bildziel (Puffer und Werte wie
      * {@code render.terrain.Gelaendebild.SWASH_BILD}; legt {@code lauf.Auflauf} ab, dieses Package kennt es nicht). Im
@@ -91,6 +91,11 @@ public final class Wasserbild implements Bildteil {
     public volatile double zeit;
     /** Wind in 10 m (m/s) nach Ost und Nord (air.u10, air.v10 am Auge). */
     public volatile double u10, v10;
+    /**
+     * Seit Wetter W4 (WF33 A): Regen auf dem Wasser (mm/h; 0: keine Ringe) und die Uhr des Bilds (s), auf der die Tropfen
+     * fallen (wie die Tropfen in der Luft, nicht die Modellzeit der Stände). Setzt die Anwendung (lauf.Buehne) aus dem Wetter.
+     */
+    public volatile double regen, regenUhr;
     /** Stufen der Trübung für die Tafeln der Säule (P9b) [G]: C_k = 30 · {@link #STUFE_FAKTOR}^(k − 2) g/m³. */
     public static final int STUFEN = 6;
     public static final double STUFE_FAKTOR = Math.pow(10, 0.4);
@@ -755,6 +760,10 @@ public final class Wasserbild implements Bildteil {
         kopf.putFloat((float) kq[0]).putFloat((float) kq[1]).putFloat((float) kq[2]).putFloat((float) ks);
         kopf.putFloat((float) uu).putFloat((float) (1 / com.dan.core.szene.Katzenpfoten.FLECK)).putFloat((float) kw)
                 .putFloat(mess | (spiegelGrob ? 0 : 1024) | (kraeuselAbbruch ? 0 : 2048));   // seit S9a: Messschalter, seit S9b die alten Wege
+        // seit Wetter W4: Ringe der Regentropfen
+        double ru = regenUhr;
+        kopf.putFloat((float) Math.max(0, regen)).putFloat((float) (ru - 1024 * Math.floor(ru / 1024)))
+                .putFloat((float) (b.ost - 64 * Math.floor(b.ost / 64))).putFloat((float) (b.nord - 64 * Math.floor(b.nord / 64)));
         kopf.flip();
         a.durchgang("Wasser, Kopf", new Ablauf.Zugriff[] {new Ablauf.Zugriff(kopfPuffer, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, 0)},
                 c -> vkCmdUpdateBuffer(c, kopfPuffer.handle, 0, kopf));

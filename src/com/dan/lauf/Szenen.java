@@ -45,6 +45,8 @@ import java.util.Set;
  * szenario.live.fenster3        = 600 850 500 400        # G3 als Fenster: i0 j0 ni nj
  * szenario.live.sediment        = an                     # nur live, seit P9c: der Lauf rechnet das Sediment mit
  * szenario.sediment.schwebstoff = 20                     # g/m³, wo kein Netz des Sediments die Trübung gibt (seit P9b; sonst die Vorgabe 30)
+ * szenario.sturm.wetter         = lage Sturm             # seit Wetter W4: live | aus | lage &lt;Lage&gt; | Name eines Regiebuchs
+ * szenario.sturm.wetter.wind    = szene                  # seit Wetter W4: szene (Regie folgt dem Wind des Archivs) | regie
  * </pre>
  * Ansichten und Szenarien stehen in der Reihenfolge der Datei.
  */
@@ -153,6 +155,14 @@ public final class Szenen {
         Szenario sz = new Szenario(k, text(v + "name", k), archiv, start == null ? null : zeit(v + "start", start), text(v + "stufen", "G0 | G1 | G2 G3"), f3,
                 beginn == null ? null : zeit(v + "beginn", beginn), zahl(v + "zeitraffer", archiv != null ? 300 : 100), an);
         sz.schwebstoff = zahl(v + "schwebstoff", Double.NaN);
+        sz.wetter = text(v + "wetter", null);                               // seit Wetter W4 (WF29 A)
+        if (sz.wetter != null && sz.wetter.strip().toLowerCase(java.util.Locale.ROOT).startsWith("datei ")) {
+            // ein Regiebuch als Datei neben der Szenendatei (Format wie Scenario.parse, Kopf wie die Ablage)
+            File wf = new File(sz.wetter.strip().substring(6).strip().replace('\\', File.separatorChar).replace('/', File.separatorChar));
+            if (!wf.isAbsolute()) wf = new File(datei.getParentFile(), wf.getPath());
+            sz.wetter = "datei " + wf.getPath();
+        }
+        sz.wetterWind = text(v + "wetter.wind", null);
         sz.sediment = List.of("an", "ja", "true").contains(text(v + "sediment", "aus").trim().toLowerCase(java.util.Locale.ROOT));
         // seit S7b-2 (Seegang Werkbuch 88): die Schwimmer
         String sw = text(v + "schwimmer", null);

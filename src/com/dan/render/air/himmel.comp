@@ -48,7 +48,7 @@ void main() {
         float weg = hw.vorn.w / t / max(1e-6, dot(d, hw.vorn.xyz));
         vec3 L, tp;
         strahl(h, d, hw.sonne.xyz, hw.sonneE.rgb, hw.mond.xyz, hw.mondE.rgb, int(hw.bild.z), false, weg, hw.atm, RAYLEIGH, OZONE, durch, mehr, true, L, tp);
-        o = imageLoad(hdr, p).rgb * tp + L * vb;
+        o = imageLoad(hdr, p).rgb * tp + L * vb * (1.0 - hw.farbe.w);       // seit Wetter W2: unter der Decke streut weniger Licht
     }
     imageStore(hdr, p, vec4(min(o, vec3(HDR_MAX)), 1.0));
 }

@@ -1,0 +1,24 @@
+# render.wetter – das Wetter im Bild (seit Wetter W2)
+
+Wetter-Werkbuch 5 (WF18 A: ein Bildmodul in Vulkan, das HalligHooge in W4 ohne zweiten Bau nutzt). Das Modul kennt die
+Wetterregie (`com.dan.weather`) nicht: Die Anwendung (`lauf.Wetterlage`) setzt je Bild die `Wetterwerte`, die sich die
+drei Bildteile teilen.
+
+| Teil | Wann | Was |
+|---|---|---|
+| `Wetterbild` („Wetter“) | vorbereiten; zeichnen nach Himmel und Kimmung | legt `Wetter/Werte` und `Wetter/Wolken` ab; `wolken.comp` (halbe Auflösung, Stufe niedrig Viertel), `wetter.comp` (Wolken auf den Himmel, Nebel unter 1 km, ferne Vorhänge unter Schauerzellen, Licht der Blitze auf dem Boden) |
+| `Blitzbild` („Blitz“) | nach dem Wetter | Bahn des Blitzes zur Erde, additiv, Tiefe getestet |
+| `Niederschlagbild` („Niederschlag“) | nach der Gischt | Tropfen (nah, mittel), Flocken, Hagel mit Sprüngen, Spritzer; ohne Speicher je Teilchen |
+
+Geteilt über `core/gpu/wetter.glsl` (wie `bauschatten.glsl`): Aufbau der Werte, Säule der Wolken, Schatten der Wolken am
+Ort (geteilt durch die mittlere Durchlässigkeit, die der Himmel schon in `farbe` trägt), Nässe, Schneedecke. Gelände liest es
+(Bindungen 16 und 17); ohne Wetter ist alles neutral.
+
+Der Himmel (render.air) hat dafür vier Regler, die lauf setzt: `wolken` (bedeckte Ansicht nach CIE, `bedeckt.comp`),
+`wolkenDiffus` (T_d der Decke), `wolkenSonne` (T̄ für Sonne und Mond in `farbe`), `wolkenStreu` (Luftperspektive unter der
+Decke). Mit 0, 1, 1, 1 ist der Himmel bitgleich wie vorher. Die klare Ansicht liegt zusätzlich unter `Himmel/AnsichtKlar`.
+
+Prüfung: `lauf.demo.WetterBildCheck` (ohne Karte, Bilder `docs/status/W2_*.png`, Bildrate 1920 × 1080). Bühne zum Ansehen:
+`lauf.demo.WetterBuehne` (Live-Wetter über Hooge, Szenarien, Lagen).
+
+[G] heißt gesetzt (nicht gemessen): Dicke und Dichte der Wolkenarten, Zahl der Teilchen, Blitzraten, Leuchtdichten, Schmelzrate.
