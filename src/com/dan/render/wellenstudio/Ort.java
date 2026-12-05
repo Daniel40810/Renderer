@@ -47,6 +47,19 @@ public final class Ort {
         return (1 - ty) * ((1 - tx) * zz(i, j) + tx * zz(i + 1, j)) + ty * ((1 - tx) * zz(i, j + 1) + tx * zz(i + 1, j + 1));
     }
 
+    /**
+     * Die Uferlinie bei einem Wasserstand (seit WS5a): das letzte ξ von der See her, an dem der Boden längs ζ noch unter dem
+     * Wasser liegt (auf 0,1 m genau). Ohne Wasser dort: {@link #ufer}.
+     */
+    public double uferBei(double wasserstand, double zeta) {
+        double lx = nx * dx, letzt = Double.NaN;
+        for (double xi = 0.5 * dx; xi < lx; xi += 0.1) {
+            if (boden(xi, zeta) < wasserstand) letzt = xi;
+            else if (!Double.isNaN(letzt) && xi - letzt > 5) break;                // Priel hinter dem Strand nicht mitzählen
+        }
+        return Double.isNaN(letzt) ? ufer : letzt;
+    }
+
     private double zz(int i, int j) {
         i = Math.max(0, Math.min(nx - 1, i));
         j = periodischY ? ((j % ny) + ny) % ny : Math.max(0, Math.min(ny - 1, j));
@@ -105,5 +118,30 @@ public final class Ort {
                 z[j * nx + i] = (float) zz;
             }
         return new Ort("Gerader Strand", nx, ny, dx, dx, true, z, ost0, nord0, azimut, wasserstand, ufer);
+    }
+
+    /**
+     * Ein steiler Strand ohne Sandbänke (seit WS5c, B26): Die Welle bricht dicht am Ufer als Shorebreak, wie auf den Fotos
+     * Wellen 3, 4 und 5 (Brecher 10–20 m vor der Kamera). Vorstrand 1 : 10 bis 2,5 m Tiefe (25 m), dann 1 : 40 bis
+     * {@code tiefe}; die Uferlinie schwingt längs der Küste um ± 3 m (Strandhörner), der trockene Strand 1 : 15 bis zur Berme
+     * (25 m), dahinter flach. Mit Hs 1,5 m bricht es in rund 2 m Tiefe, 20 m vor der Linie; Iribarren rund 0,8, also
+     * stürzend [G].
+     */
+    public static Ort steil(int nx, int ny, double dx, double wasserstand, double tiefe, double ost0, double nord0, double azimut) {
+        float[] z = new float[nx * ny];
+        double lx = nx * dx, ly = ny * dx, ufer = 0.70 * lx;
+        for (int j = 0; j < ny; j++)
+            for (int i = 0; i < nx; i++) {
+                double x = (i + 0.5) * dx, y = (j + 0.5) * dx;
+                double a = ufer + 3 * Math.sin(2 * Math.PI * y / ly * 4 + 0.4) - x;     // seewärts der Linie
+                double zz;
+                if (a > 0) zz = wasserstand - Math.min(tiefe, a <= 25 ? 0.10 * a : 2.5 + (a - 25) / 40.0);
+                else {
+                    double b = -a;
+                    zz = wasserstand + (b <= 25 ? b / 15.0 : 25 / 15.0 + (b - 25) / 60.0);
+                }
+                z[j * nx + i] = (float) zz;
+            }
+        return new Ort("Steiler Strand", nx, ny, dx, dx, true, z, ost0, nord0, azimut, wasserstand, ufer);
     }
 }

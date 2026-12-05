@@ -78,14 +78,15 @@ public final class Wellenstudio implements AutoCloseable {
         bild.ort = ort;
         himmel = new Himmel(g, konto);
         rahmen = new Rahmen(g, konto, breite, hoehe);
+        rahmen.belichtung.spitzlicht = true;                           // seit WS5a (WSF17 A): wie ein Fotograf
         vergleich = new Vergleich(g, konto);
         teile = List.of(bild, himmel);
         seegang();
     }
 
     /**
-     * Die Lage einer Ansicht (Seegang, Wind, Tag, Stunde, Schwebstoff) und ihr Licht (Sicht, Belichtungskorrektur, Abzug; seit
-     * WS4a3), ohne die Kamera; danach {@link #seegang()}.
+     * Die Lage einer Ansicht (Seegang, Wind, Tag, Stunde, Schwebstoff, seit WS5a Wasserstand) und ihr Licht (Sicht,
+     * Belichtungskorrektur, Abzug; seit WS4a3), ohne die Kamera; danach {@link #seegang()}.
      */
     public void lage(Ansicht an) {
         hs = an.hs();
@@ -98,6 +99,10 @@ public final class Wellenstudio implements AutoCloseable {
         himmel.sichtKm = an.sichtKm();
         rahmen.belichtung.blenden = an.blenden();
         rahmen.saettigung = an.saettigung();
+        if (wasserstand != an.wasserstand()) {                          // seit WS5a je Ansicht (Sturmflut)
+            wasserstand = an.wasserstand();
+            loeser.wasserstand(wasserstand);
+        }
     }
 
     /** Neues Spektrum am Rand aus Hs, Tp, Richtung, Spreizung; Wasserstand und Wind ins Bild. */
@@ -123,6 +128,9 @@ public final class Wellenstudio implements AutoCloseable {
         bild.windXi = wind * Math.cos(wr);
         bild.windZeta = wind * Math.sin(wr);
         bild.wasserstand = wasserstand;
+        // seit WS5b: alter Schaum hält bei viel Wind länger (Schaumstreifen, Sturm): 9 s bis 8 m/s, je m/s 1,2 s mehr (Wellen 2
+        // mit 18 m/s: 21 s; WS5b mit 1,5 s je m/s: 24 s, die Brandung wurde ganz weiß; WS5d mit 1 s: kaum Decke) [G]
+        feld.tauAlt = 9 + 1.2 * Math.max(0, wind - 8);
     }
 
     /** Schritt des Lösers (s), der für die tiefste Stelle stabil ist. */
