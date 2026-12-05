@@ -1,6 +1,6 @@
 # com.dan.render.wellenstudio – Bild des Wellenstudios
 
-**Stand: Wellenstudio WS5c (05.12.2026).** Zeichnet Wasser, Brandung, Schaum, Gischt und Strand aus den Feldern des Boussinesq-Lösers (`physics.boussinesq`), für Standbilder und Studio (Werkbuch Wellenstudio 1–6). Die Schicht `render` kennt `physics` nicht: Die Schicht `lauf` (`lauf.Wellenstudio`) setzt beides zusammen.
+**Stand: Wellenstudio WS4c (05.12.2026).** Zeichnet Wasser, Brandung, Schaum, Gischt und Strand aus den Feldern des Boussinesq-Lösers (`physics.boussinesq`), für Standbilder und Studio (Werkbuch Wellenstudio 1–6). Die Schicht `render` kennt `physics` nicht: Die Schicht `lauf` (`lauf.Wellenstudio`) setzt beides zusammen.
 
 ## Klassen
 
@@ -19,7 +19,7 @@
 - `ws_netz.vert`: Netz mit der Hebung der Walze.
 - `ws_wasser.frag`: Spiegelung (Fresnel), Glanz (GGX), Licht aus dem Wasser, Schaum und Walze. Seit WS4a3 scheint die ganze steile Front durch (oliv bei trübem Wasser), und Schaum lässt Gegenlicht durch. Seit WS5b deckt viel alter Schaum die Fläche als löchriger Teppich.
 - `ws_gelaende.frag`: Sand trocken und nass.
-- `ws_gischt.*`: Gischt.
+- `ws_gischt.*`: Gischt. Tropfen seit WS4c2 2–8 mm (vorher 4–16 mm, im Tele von Wellen 4 runde Scheiben).
 - `ws_lippe.*`: Lippe.
 
 ## Licht und Farbe (WS4a2–WS4a4)
@@ -31,3 +31,20 @@ Die Farbmessung in `lauf.demo.StudioBilder` vergleicht je Ansicht 2–3 Felder: 
 - Die Belichtung misst auf Wasser und Gelände. Ist das Wasser im Studio dunkler als im Foto, gleicht das die Korrektur je Ansicht aus.
 
 Sichtweiten außer 30 und 80 km rechnen ihre Streutafeln beim ersten Mal rund 13 min und liegen dann in `~/.hallighooge/luft`.
+
+## Abendlicht (WS4c, Werkbuch Wellenstudio 9)
+
+- Der Dunst der Luft (`core.szene.Atmosphere`) ist grau: Eine andere Sicht ändert die Farbe des Himmels nicht, nur seine Helligkeit (Einfachstreuung spektral, 80 bis 7 km). Die Farbe gibt die Höhe der Sonne.
+- Wellen 5: Mit der Sonne bei 1° war die Farbe des Himmels in der Szene richtig (R/G 3,42, das Foto braucht 3,47), aber 1,3 Blenden zu hell; gelb wurde er erst in der Schulter der Kurve. Eine Glitzerbahn gab es nicht, durch den Dunst kamen rund 40 lx an. Im Foto steht die Sonne über dem Bildrand; mit 4,5° läuft die Bahn bis vor die Kamera, der Himmel wird golden (R/G 1,9).
+- Offen: Wasser neben der Bahn 2–3 Blenden zu dunkel (eine gekippte Normale für Fresnel und Himmel statt eines Mittels über die Facetten); Farbe des Fotos (lachsrot, mehr Blau) wohl Weißabgleich oder Bearbeitung.
+
+## Messen und Versuche (`lauf.demo.StudioBilder`)
+
+| Eigenschaft | Wirkung |
+|---|---|
+| `studio.ohne` | dasselbe Bild ohne eine Schicht: `gischt`, `gelaende`, `kurz`, `schaum`, `kurve`, `dunst` (80 km), `fotograf`, `abzug` |
+| `studio.profil` | Profil quer zum Strand (CSV) |
+| `studio.moment` | Augenblick mit hohem, steilem Kamm vor der Kamera (WS5g) |
+| `studio.brechen` | Augenblick, in dem die Welle im Blickfeld bricht (WS4c1); `studio.brechen.max`, `studio.brechen.kamm` |
+| `studio.licht` | Licht messen (WS4c1, `AbendlichtMessung`): Kette Szene → Belichtung → Kurve → Abzug je Feld, rückwärts die Szene fürs Foto; HDR-Bild und Himmelsbogen zur Sonne als Rohdaten nach `studio.roh` (nicht ins Repository) |
+| `studio.stunde`, `studio.wind`, `studio.drehen` | Versuch ohne neue Ansicht: Stunde, Wind, Blick gedreht (Grad) |

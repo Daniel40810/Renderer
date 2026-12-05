@@ -43,6 +43,9 @@ public final class StudioBilder {
                     Ort ort = st.ort;
                     long t0 = System.nanoTime();
                     st.lage(an);
+                    // seit WS4c2: Versuch ohne neue Ansicht – andere Stunde (studio.stunde) für alle Ansichten dieses Aufrufs
+                    if (System.getProperty("studio.stunde") != null) st.stunde = Double.parseDouble(System.getProperty("studio.stunde"));
+                    if (System.getProperty("studio.wind") != null) st.wind = Double.parseDouble(System.getProperty("studio.wind"));   // seit WS4c3
                     st.loeser.anfang();
                     st.feld.neu();
                     st.seegang();
@@ -61,10 +64,16 @@ public final class StudioBilder {
                     // seit WS5g (WSF18 A): für Ansichten in studio.moment den Augenblick suchen, in dem vor der Kamera (10–32 m
                     // seewärts, ± 12 m quer) eine Welle hoch und steil steht: Kamm über 0,45 Hs und Front steiler als 0,35
                     if (("," + System.getProperty("studio.moment", "") + ",").contains("," + k + ",")) moment(st, an, ort, 40);
+                    // seit WS4c1 (WSF22 A): der Augenblick, in dem die Welle gerade bricht (Lippe weiß, Front noch grün), im Blickfeld
+                    if (("," + System.getProperty("studio.brechen", "") + ",").contains("," + k + ",")) {
+                        BufferedImage rb = an.referenz() == null ? null : foto(ref, an.referenz());
+                        brechMoment(st, an, ort, 60, rb == null ? 16.0 / 9 : (double) rb.getWidth() / rb.getHeight());
+                    }
                     double tLauf = (System.nanoTime() - t0) * 1e-9;
                     BufferedImage refBild = an.referenz() == null ? null : foto(ref, an.referenz());
                     int h = refBild != null ? (int) Math.round((double) breite * refBild.getHeight() / refBild.getWidth()) : breite * 9 / 16;
                     Blick b = an.blick(ort);
+                    b.richtung += Double.parseDouble(System.getProperty("studio.drehen", "0"));   // seit WS4c2: Blick gedreht (Grad, Versuch)
                     BufferedImage bild = st.standbild(b, breite, h);
                     System.out.printf("  %s, helles Perzentil %.0f cd/m²%n", st.rahmen.belichtung, st.rahmen.belichtung.spitze());   // seit WS5a
                     double tBild = (System.nanoTime() - t0) * 1e-9 - tLauf;
@@ -72,6 +81,18 @@ public final class StudioBilder {
                     if (refBild != null) farbe(tafel, refBild, bild, k, an.name(), new File(aus, System.getProperty("studio.praefix", "WS_") + "farbe_" + k + ".csv"));
                     File f = new File(aus, System.getProperty("studio.praefix", "WS_") + k + ".png");
                     ImageIO.write(tafel, "png", f);
+                    // seit WS4c1 (WSF21 A): Licht messen – Kette Szene → Bild je Feld, HDR-Bild und Himmelsbogen zur Sonne als Rohdaten
+                    boolean licht = ("," + System.getProperty("studio.licht", "") + ",").contains("," + k + ",");
+                    File roh = new File(System.getProperty("studio.roh", aus.getPath()));
+                    String pfx = System.getProperty("studio.praefix", "WS_");
+                    if (licht) {
+                        AbendlichtMessung.kette(st, refBild, k < FELD_NAMEN.length ? FELD_NAMEN[k] : null, k < FELDER.length ? FELDER[k] : null);
+                        AbendlichtMessung.ablegen(st, b, roh, pfx + "hdr_" + k);
+                        Blick mb = AbendlichtMessung.bogen(st, b);
+                        BufferedImage bb = st.standbild(mb, breite, breite * 3 / 4);
+                        ImageIO.write(bb, "png", new File(aus, pfx + "bogen_" + k + ".png"));
+                        AbendlichtMessung.ablegen(st, mb, roh, pfx + "hdr_bogen_" + k);
+                    }
                     System.out.printf("%s: Vorlauf %.0f s Modellzeit in %.1f s, Bild in %.1f s, dt %.4f s -> %s%n", an.name(), vor, tLauf, tBild, st.dt(), f);
                     // Profil (seit WS3a); seit WS3e für mehrere Ansichten: studio.profil = true (nur Wellen 1) oder Liste wie 0,1
                     String pr = System.getProperty("studio.profil", "");
@@ -109,6 +130,15 @@ public final class StudioBilder {
                         BufferedImage t2 = tafel(refBild, b2, an, st);
                         if (refBild != null) farbe(t2, refBild, b2, k, an.name() + " ohne " + sch.trim(), new File(aus, nv + "_farbe.csv"));
                         ImageIO.write(t2, "png", f2);
+                        if (licht) {                                                      // seit WS4c1: auch je Variante
+                            AbendlichtMessung.kette(st, refBild, k < FELD_NAMEN.length ? FELD_NAMEN[k] : null, k < FELDER.length ? FELDER[k] : null);
+                            AbendlichtMessung.ablegen(st, b, roh, nv.replace(pfx + k, pfx + "hdr_" + k));
+                            if (sch.trim().equals("dunst")) {
+                                Blick mb = AbendlichtMessung.bogen(st, b);
+                                st.standbild(mb, breite, breite * 3 / 4);
+                                AbendlichtMessung.ablegen(st, mb, roh, pfx + "hdr_bogen_" + k + "_ohne_dunst");
+                            }
+                        }
                         System.out.printf("  (%.1f s)%n", (System.nanoTime() - tv) * 1e-9);
                         System.out.println("  ohne " + sch.trim() + " -> " + f2);
                         st.bild.gischtAn = gi;
@@ -238,6 +268,71 @@ public final class StudioBilder {
             }
         }
         System.out.printf("  kein Augenblick in %.0f s (höchster Kamm %.2f m, steilste Front %.2f)%n", bis, bestK, bestS);
+    }
+
+    /**
+     * Sucht den Augenblick, in dem die Welle gerade bricht (seit WS4c1, WSF22 A): rechnet in Schritten von 0,1 s weiter (höchstens
+     * {@code bis} s). Gesucht wird im Blickfeld: 8–20 m seewärts der Kamera, quer innerhalb 60 % des halben waagerechten
+     * Bildwinkels. Je Zeile zählt der höchste Kamm: über 0,45 Hs, die Front landwärts davon (bis 3 m) steiler als 0,35, am Kamm
+     * (± 1 m) eine Brechstärke des Lösers über 0,1 (die Lippe wird weiß), seit WS4c2 höchstens {@code studio.brechen.max} (Vorgabe
+     * 1). Das muss auf mindestens
+     * 1,5 m Kammlänge gelten ({@code studio.brechen.kamm}, seit WS4c3). Sonst bleibt es beim letzten Schritt.
+     */
+    static void brechMoment(Wellenstudio st, Ansicht an, Ort ort, double bis, double seiten) {
+        double zeta = an.laengs() * ort.ny * ort.dy, cam = ort.uferBei(st.wasserstand, zeta) + an.vorUfer();
+        double tanH = Math.tan(Math.toRadians(an.bildwinkel()) / 2) * seiten;
+        int i0 = (int) Math.max(1, (cam - 20) / ort.dx), i1 = (int) Math.min(ort.nx - 2, (cam - 8) / ort.dx);
+        // seit WS4c3: Kammlänge mit Treffer einstellbar (studio.brechen.kamm, m; Vorgabe 1,5)
+        int jc = (int) Math.round(zeta / ort.dy), jw = (int) Math.ceil(0.6 * 20 * tanH / ort.dy),
+                mind = Math.max(1, (int) Math.ceil(Double.parseDouble(System.getProperty("studio.brechen.kamm", "1.5")) / ort.dy - 1e-9));
+        double t = 0, bestK = 0, bestS = 0, bestB = 0;
+        // seit WS4c2: höchstens diese Brechstärke am Kamm (Versuch: Anfang des Brechens). Vorgabe 1: mit 0,5 fand WS4c2 in 60 s
+        // keinen Augenblick, die Stärke springt in einem Schritt von 0,1 s von 0 auf 1
+        double brMax = Double.parseDouble(System.getProperty("studio.brechen.max", "1"));
+        int bestN = 0;
+        while (t < bis - 1e-9) {
+            st.vorlauf(0.1);
+            t += 0.1;
+            float[] w = st.loeser.feld(4), z = st.loeser.feld(0), s = st.loeser.feld(11);
+            int treffer = 0;
+            double kM = 0, sM = 0, bM = 0;
+            for (int dj = -jw; dj <= jw; dj++) {
+                int j = (((jc + dj) % ort.ny) + ort.ny) % ort.ny, ic = -1;
+                double wc = -1e9;
+                for (int i = i0; i <= i1; i++) {
+                    int c = j * ort.nx + i;
+                    if (w[c] - z[c] < 0.05 || Math.abs(dj * ort.dy) > 0.6 * (cam - i * ort.dx) * tanH) continue;
+                    if (w[c] > wc) {
+                        wc = w[c];
+                        ic = i;
+                    }
+                }
+                if (ic < 0) continue;
+                double kamm = wc - st.wasserstand, steil = 0, br = 0;
+                for (int i = ic + 1; i <= Math.min(ort.nx - 2, ic + 6); i++) {
+                    int c = j * ort.nx + i;
+                    if (w[c] - z[c] > 0.05) steil = Math.max(steil, -(w[c + 1] - w[c - 1]) / (2 * ort.dx));
+                }
+                for (int i = Math.max(0, ic - 2); i <= Math.min(ort.nx - 1, ic + 2); i++) br = Math.max(br, s[j * ort.nx + i]);
+                kM = Math.max(kM, kamm);
+                if (kamm > 0.45 * an.hs()) {
+                    sM = Math.max(sM, steil);
+                    if (steil > 0.35) bM = Math.max(bM, br);
+                }
+                if (kamm > 0.45 * an.hs() && steil > 0.35 && br > 0.1 && br <= brMax) treffer++;
+            }
+            bestK = Math.max(bestK, kM);
+            bestS = Math.max(bestS, sM);
+            bestB = Math.max(bestB, bM);
+            bestN = Math.max(bestN, treffer);
+            if (treffer >= mind) {
+                System.out.printf("  Augenblick des Brechens nach %.1f s: Kamm bis %.2f m, Front bis %.2f steil, Brechstärke am Kamm bis %.2f, auf %.1f m Kamm%n",
+                        t, kM, sM, bM, treffer * ort.dy);
+                return;
+            }
+        }
+        System.out.printf("  kein Augenblick des Brechens in %.0f s (höchster Kamm %.2f m, steilste Front %.2f, Brechstärke an steiler Front %.2f, längster Treffer %.1f m)%n",
+                bis, bestK, bestS, bestB, bestN * ort.dy);
     }
 
     static void profil(Wellenstudio st, Ort ort, double sekunden, File datei, String name) throws java.io.IOException {

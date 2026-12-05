@@ -41,7 +41,11 @@ import java.util.List;
  *                  20° nach Norden (sonst blendet die Sonne von vorn), Wellen 5 20° nach Süden zur Sonne. Wellen 3 und 5 stehen 10
  *                  und 8 m hinter der Wasserlinie: unten im Foto nasser Sand (WS5d; Wellen 3 seit WS5h 6 m, mit 10 m war das Feld
  *                  Wasser schon Strand). Wellen 5 seit WS5h um 18:30 (Sonne 0,6° über der Kimm wie im Foto, Azimut 257°), Blick
- *                  13° nach Süden, die Sonne in der Mitte [G]
+ *                  13° nach Süden, die Sonne in der Mitte [G]. Wellen 4 seit WS4c1 (WSF22 A) 0,5 statt 2 m hinter der
+ *                  Wasserlinie: die Welle füllt das Tele mehr, wie im Foto [G]. Wellen 5 seit WS4c2 (WSF21 A) um 18:03: Im Foto steht
+ *                  die Sonne über dem Bildrand (oben Mitte überstrahlt, keine Scheibe an der Kimm), also über 3,4°; mit 4,5° trägt
+ *                  sie die Glitzerbahn bis vor die Kamera. Bei 1° (18:30) kamen durch den Dunst rund 40 lx an, eine Bahn gab es nicht
+ *                  (WS4c1). Blick 20° nach Süden, die Bahn 0,54 der Breite wie im Foto [G]
  * @param saettigung Abzug (seit WS4a3): Sättigung nach der Kurve (1 neutral). Die Fotos sind bearbeitet (Polfilter,
  *                  Sättigung): Himmel 1° über der Kimm mit b* −29 gibt keine Luft her; die Szene bleibt physikalisch [G]
  */
@@ -62,8 +66,8 @@ public record Ansicht(String name, String referenz, double vorUfer, double laeng
             new Ansicht("Wellen 1 – Brandung, mehrere Linien", "Wellen1.png", 8, 0.5, 2.0, 0, -3.6, 10, 1.6, 7, 12, 13.5, 0.55, 40, java.time.LocalDate.of(2026, 7, 20), 80, 0, 1.6, -0.5, GERADE),
             new Ansicht("Wellen 2 – Sturmflut, breite Brandung", "Wellen2.png", 6, 0.35, 1.7, 3, -1.2, 14, 2.2, 8, 18, 15.0, 0.6, 25, java.time.LocalDate.of(2026, 10, 10), 30, 0, 1.2, 1.5, GERADE),
             new Ansicht("Wellen 3 – grüne Kämme", "Wellen3.png", 6, 0.62, 1.7, 20, -5.6, 36, 1.4, 6.5, 11, 16.0, 0.5, 50, java.time.LocalDate.of(2026, 8, 15), 80, 1.0, 1.0, 0, STEIL),
-            new Ansicht("Wellen 4 – Lippe (Tele)", "Wellen4.png", 2, 0.45, 1.3, 0, -2.2, 12, 1.5, 8, 10, 15.5, 0.45, 60, java.time.LocalDate.of(2026, 7, 20), 80, 0, 1.5, 0, STEIL),
-            new Ansicht("Wellen 5 – Abendlicht", "Wellen5.png", 8, 0.55, 1.6, -13, -12.6, 32, 1.0, 7, 6, 18.5, 0.4, 50, java.time.LocalDate.of(2026, 10, 10), 30, 0, 1.3, 0, STEIL),
+            new Ansicht("Wellen 4 – Lippe (Tele)", "Wellen4.png", 0.5, 0.45, 1.3, 0, -2.2, 12, 1.5, 8, 10, 15.5, 0.45, 60, java.time.LocalDate.of(2026, 7, 20), 80, 0, 1.5, 0, STEIL),
+            new Ansicht("Wellen 5 – Abendlicht", "Wellen5.png", 8, 0.55, 1.6, -20, -12.6, 32, 1.0, 7, 6, 18.05, 0.4, 50, java.time.LocalDate.of(2026, 10, 10), 30, 0, 1.3, 0, STEIL),
             new Ansicht("Überblick", null, 40, 0.5, 18, 0, -12, 60, 1.6, 7, 12, 14.0, 0.5, 40, java.time.LocalDate.of(2026, 7, 20), 30, 0, 1.0, 0, GERADE));
 
     /** Der Blick dieser Ansicht über einem Ort (UTM 32), beim Wasserstand der Ansicht. */
