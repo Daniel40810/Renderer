@@ -130,7 +130,8 @@ public final class Wellenstudio implements AutoCloseable {
         bild.wasserstand = wasserstand;
         // seit WS5b: alter Schaum hält bei viel Wind länger (Schaumstreifen, Sturm): 9 s bis 8 m/s, je m/s 1,2 s mehr (Wellen 2
         // mit 18 m/s: 21 s; WS5b mit 1,5 s je m/s: 24 s, die Brandung wurde ganz weiß; WS5d mit 1 s: kaum Decke) [G]
-        feld.tauAlt = 9 + 1.2 * Math.max(0, wind - 8);
+        feld.tauAlt = (9 + 1.2 * Math.max(0, wind - 8)) * ort.schaumHalt;   // seit WS5g je Ort
+        feld.weissFaktor = ort.weissBrandung;                            // seit WS5h je Ort
     }
 
     /** Schritt des Lösers (s), der für die tiefste Stelle stabil ist. */

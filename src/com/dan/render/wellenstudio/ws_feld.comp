@@ -17,7 +17,7 @@ layout(push_constant) uniform P {
     int nx, ny, n, fach;            // fach: welches der zwei Fächer jetzt gelesen wird (0/1)
     float dt, dx, dy, periodisch;
     float tauFrisch, tauAlt, tauNass, quelle;
-    float anfang, frei0, frei1, frei2;
+    float anfang, weissFaktor, frei1, frei2;   // weissFaktor seit WS5h: Walze aus H/d (1 flacher Strand, 0 steiler)
 } K;
 const int F_Z = 0, F_D = 1, F_W = 4, F_P = 5, F_Q = 6, F_ET = 9, F_BRA = 10, F_ST = 11;
 float sf(int f, int c) { return S[f * K.n + c]; }
@@ -49,12 +49,17 @@ void main() {
     float gy = nd && nu ? (sf(F_W, cu) - sf(F_W, cd)) / (2.0 * K.dy) : nu ? (sf(F_W, cu) - w) / K.dy : nd ? (w - sf(F_W, cd)) / K.dy : 0.0;
     if (h <= 1e-3) { gx = (sf(F_Z, cr) - sf(F_Z, cl)) / (2.0 * K.dx); gy = (sf(F_Z, cu) - sf(F_Z, cd)) / (2.0 * K.dy); }
     float st = sf(F_ST, c), et = sf(F_ET, c);
+    // seit WS5g (WSF18 A): Wo die Welle nach Kennedy bricht, ist nur der obere Teil der Front weiß (Kamm und Lippe), der
+    // untere bleibt Wasser und scheint durch (Wellen 4: olivgrüne Front unter der weißen Lippe). Die Walze aus dem Schwall
+    // (weissV, gesättigte Brandung) deckt weiter die ganze Front. Nach Lage auf der Front, nicht nach Zeit: das Alter des
+    // Brechens im Löser springt auf 0, solange die Welle bricht, und an der Front eines Schwalls ist jede Zelle neu [G]
+    float stW;
     // seit WS1d: kein eigenes „Weißwasser“ mehr aus H/d (das machte jede steile Front im Flachen weiß, die ganze Brandungszone
     // wurde Schaum); weiß ist, was der Löser brechen lässt (Kennedy, mit 0,5 s Nachlauf) und was davon übrig bleibt
     // seit WS3b: Walze auf der Front eines Schwalls in der inneren Zone (H/d 0,35 → 0,6 seit WS3d, Front steil, nur zwischen Tal und
     // Kamm). Im gesättigten Flachen bricht jede Welle; der Löser meldet das nur zeitweise (Profil WS3a: 5–15 %). Nur für die
     // Walze im Bild (B.w), nicht für das Gedächtnis – in WS1c machte dasselbe als Schaumquelle die ganze Zone weiß [G]
-    float weissV = 0.0;
+    float weissV = 0.0, lageF = 1.0;                                  // lageF: Lage auf der Front (0 Tal, 1 Kamm; seit WS5g)
     {
         float gl0 = length(vec2(gx, gy));
         if (h > 0.03 && gl0 > 0.02) {
@@ -69,8 +74,11 @@ void main() {
             float H0 = kamm0 - tal0, dd0 = max(sf(F_D, c), 0.15), lage0 = clamp((w - tal0) / max(H0, 1e-3), 0.0, 1.0);
             // seit WS3d weicher (H/d 0,35 → 0,6, Gefälle 0,03 → 0,1): die Fronten des Lösers sind bei 0,5 m flacher als echte
             weissV = smoothstep(0.35, 0.6, H0 / dd0) * smoothstep(0.03, 0.1, gl0) * smoothstep(0.2, 0.45, lage0) * (1.0 - smoothstep(0.85, 1.0, lage0));
+            lageF = lage0;
+            weissV *= K.weissFaktor;
         }
     }
+    stW = st * smoothstep(0.45, 0.7, lageF);
     // ---- Gedächtnis: zurückverfolgen, mischen
     vec4 g;
     if (K.anfang > 0.5) g = vec4(0.0, 0.0, h > 2e-3 ? 1.0 : 0.0, 0.0);
@@ -84,7 +92,7 @@ void main() {
         // Quelle: brechende Welle; Front des Auflaufs (das Wasser steigt auf flachem Grund schnell)
         float sq = sqrt(9.81 * max(h, 0.02));
         float front = h > 2e-3 && h < 0.25 ? smoothstep(0.08, 0.5, et / sq) : 0.0;
-        g.x = max(g.x, clamp(K.quelle * max(st, 0.7 * front), 0.0, 1.0));
+        g.x = max(g.x, clamp(K.quelle * max(stW, 0.7 * front), 0.0, 1.0));
         // trockengefallen: der Schaum bleibt als Rand liegen und trocknet weg
         if (h <= 2e-3) { g.x *= exp(-K.dt / 1.5); g.y *= exp(-K.dt / 20.0); }
         g.z = h > 2e-3 ? 1.0 : g.z * exp(-K.dt / K.tauNass);
@@ -114,7 +122,7 @@ void main() {
     FE[4 * c] = vec4(w, z, gx, gy);
     // seit WS5e: im Schwall (unter rund 0,5 m) keine dicke Walze mehr, der Schaum dort ist dünn (WS5d: auf dem steilen Strand
     // lagen Walzen wie Schneewehen im Schwall; im Foto Spitze auf nassem Sand) [G]
-    FE[4 * c + 1] = vec4(g.x, g.y, g.z, max(st, weissV) * smoothstep(0.15, 0.5, h));
+    FE[4 * c + 1] = vec4(g.x, g.y, g.z, max(stW, weissV) * smoothstep(0.15, 0.5, h));
     FE[4 * c + 2] = vec4(u, v, h, et);
     FE[4 * c + 3] = lip;
 }

@@ -15,6 +15,17 @@ public final class Ort {
     public final double ost0, nord0, azimut;
     /** Wasserstand, für den der Ausschnitt gedacht ist (m NHN), und die Lage der Uferlinie bei diesem Stand (ξ, m). */
     public final double wasserstand, ufer;
+    /**
+     * Wie lange alter Schaum hier hält, als Faktor (seit WS5g): 1 am flachen Strand; am steilen 0,5, der Rückstrom zieht
+     * den Schaum ab und die stürzenden Wellen zerschlagen ihn (WS5f: Wellen 3 im Schwall alt 0,8–0,9, vorn ganz weiß) [G].
+     */
+    public double schaumHalt = 1;
+    /**
+     * Gesättigte Brandung (seit WS5h): 1 am flachen Strand, wo jede Welle als Schwall über die Bänke läuft (ganze Front weiß);
+     * 0 am steilen Strand, dort stürzt jede Welle einzeln, die Front darunter bleibt Wasser (WS5g: Wellen 4 blieb weiß, weil
+     * das Kriterium H/d im Flachen vor dem steilen Strand immer greift) [G].
+     */
+    public double weissBrandung = 1;
 
     public Ort(String name, int nx, int ny, double dx, double dy, boolean periodischY, float[] z, double ost0, double nord0, double azimut,
                double wasserstand, double ufer) {
@@ -142,6 +153,9 @@ public final class Ort {
                 }
                 z[j * nx + i] = (float) zz;
             }
-        return new Ort("Steiler Strand", nx, ny, dx, dx, true, z, ost0, nord0, azimut, wasserstand, ufer);
+        Ort o = new Ort("Steiler Strand", nx, ny, dx, dx, true, z, ost0, nord0, azimut, wasserstand, ufer);
+        o.schaumHalt = 0.5;
+        o.weissBrandung = 0;
+        return o;
     }
 }

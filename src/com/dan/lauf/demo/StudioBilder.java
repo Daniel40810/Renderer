@@ -58,6 +58,9 @@ public final class StudioBilder {
                         if (schlecht > 0) System.out.printf("INSTABIL %s: %d Zellen (NaN oder |η| > 4 Hs)%n", an.name(), schlecht);
                         else System.out.printf("stabil %s nach %.0f s%n", an.name(), vor);
                     }
+                    // seit WS5g (WSF18 A): für Ansichten in studio.moment den Augenblick suchen, in dem vor der Kamera (10–32 m
+                    // seewärts, ± 12 m quer) eine Welle hoch und steil steht: Kamm über 0,45 Hs und Front steiler als 0,35
+                    if (("," + System.getProperty("studio.moment", "") + ",").contains("," + k + ",")) moment(st, an, ort, 40);
                     double tLauf = (System.nanoTime() - t0) * 1e-9;
                     BufferedImage refBild = an.referenz() == null ? null : foto(ref, an.referenz());
                     int h = refBild != null ? (int) Math.round((double) breite * refBild.getHeight() / refBild.getWidth()) : breite * 9 / 16;
@@ -203,6 +206,40 @@ public final class StudioBilder {
      * Punkte): Ruhetiefe d, Hrms = √8 σ(η), Hrms/d, Anteil der Punkte mit Brechen (Stärke > 0,1), mittlere Stärke, Anteil
      * nass. Schreibt die CSV-Datei und gibt alle 5 m eine Zeile aus (von der Erzeugungszone bis an den Strand).
      */
+    /**
+     * Sucht den Augenblick für das Bild (seit WS5g): rechnet in Schritten von 0,1 s weiter (höchstens {@code bis} s), bis vor
+     * der Kamera (10–32 m seewärts von ihr, ± 12 m quer) ein Kamm höher als 0,45 Hs über dem Ruhewasser steht und die Front zur
+     * Kamera steiler ist als 0,35. Sonst bleibt es beim letzten Schritt.
+     */
+    static void moment(Wellenstudio st, Ansicht an, Ort ort, double bis) {
+        double zeta = an.laengs() * ort.ny * ort.dy, cam = ort.uferBei(st.wasserstand, zeta) + an.vorUfer();
+        int i0 = (int) Math.max(1, (cam - 32) / ort.dx), i1 = (int) Math.min(ort.nx - 2, (cam - 10) / ort.dx);
+        int j0 = (int) Math.round((zeta - 12) / ort.dy), j1 = (int) Math.round((zeta + 12) / ort.dy);
+        double t = 0, bestK = 0, bestS = 0;
+        while (t < bis - 1e-9) {
+            st.vorlauf(0.1);
+            t += 0.1;
+            float[] w = st.loeser.feld(4), z = st.loeser.feld(0);
+            double kamm = 0, steil = 0;
+            for (int jj = j0; jj <= j1; jj++) {
+                int j = ((jj % ort.ny) + ort.ny) % ort.ny;
+                for (int i = i0; i <= i1; i++) {
+                    int c = j * ort.nx + i;
+                    if (w[c] - z[c] < 0.05) continue;
+                    kamm = Math.max(kamm, w[c] - st.wasserstand);
+                    steil = Math.max(steil, -(w[c + 1] - w[c - 1]) / (2 * ort.dx));   // Front zur Kamera (landwärts fallend)
+                }
+            }
+            bestK = Math.max(bestK, kamm);
+            bestS = Math.max(bestS, steil);
+            if (kamm > 0.45 * an.hs() && steil > 0.35) {
+                System.out.printf("  Augenblick nach %.1f s: Kamm %.2f m über Ruhewasser, Front %.2f steil%n", t, kamm, steil);
+                return;
+            }
+        }
+        System.out.printf("  kein Augenblick in %.0f s (höchster Kamm %.2f m, steilste Front %.2f)%n", bis, bestK, bestS);
+    }
+
     static void profil(Wellenstudio st, Ort ort, double sekunden, File datei, String name) throws java.io.IOException {
         int nx = ort.nx, ny = ort.ny;
         double[] s1 = new double[nx], s2 = new double[nx], br = new double[nx], sst = new double[nx], nass = new double[nx];
