@@ -1,0 +1,37 @@
+#version 460
+// bq_filter.comp – physics.boussinesq (seit WS3p): Shapiro-Filter 4. Ordnung gegen Gitterrauschen (Suche B22, Werkbuch
+// Wellenstudio 6): f ← f − δ⁴f / 16, je Richtung ein Durchgang (modus 0: x, Zustand → FX als Zwischenspeicher, der nächste
+// Schritt rechnet die Flächen neu; modus 1: y, FX → Zustand), für w, U, V und P, Q (sonst passen P, Q einen Schritt lang
+// nicht zu U, V); nur wo alle fünf Zellen nass sind (h > 0,1 m).
+// Antwort 1 − sin⁴(π dx / λ): 2 dx weg, 4 dx auf 0,75, 10 dx auf 0,991; die Wellen des Lösers (λ ≥ 25 dx) bleiben. Wie Referenz.
+#include "/com/dan/physics/boussinesq/gpu/bq_gemein.glsl"
+layout(local_size_x = 64) in;
+float hz(int c) { return sf(F_W, c) - sf(F_Z, c); }
+// Zwischenspeicher: vier Felder in FX (4 (nx+1) ny), das fünfte in FY
+float tl(int q, int c) { return q < 4 ? FX[q * K.n + c] : FY[c]; }
+void ts(int q, int c, float v) { if (q < 4) FX[q * K.n + c] = v; else FY[c] = v; }
+void main() {
+    int c = int(gl_GlobalInvocationID.x);
+    if (c >= K.n) return;
+    int i = c % K.nx, j = c / K.nx;
+    const int FL[5] = int[](F_W, F_U, F_V, F_P, F_Q);
+    if (K.modus == 0) {
+        bool ok = i >= 2 && i < K.nx - 2;
+        for (int k = -2; k <= 2 && ok; k++) ok = hz(id(i + k, j)) > 0.1;
+        for (int q = 0; q < 5; q++) {
+            float f0 = sf(FL[q], c), r = f0;
+            if (ok) r = f0 - (sf(FL[q], id(i - 2, j)) - 4.0 * sf(FL[q], id(i - 1, j)) + 6.0 * f0 - 4.0 * sf(FL[q], id(i + 1, j))
+                    + sf(FL[q], id(i + 2, j))) / 16.0;
+            ts(q, c, r);
+        }
+    } else {
+        bool ok = periodisch() || (j >= 2 && j < K.ny - 2);
+        for (int k = -2; k <= 2 && ok; k++) ok = tl(0, id(i, j + k)) - sf(F_Z, id(i, j + k)) > 0.1;   // w aus dem x-Durchgang (kein Wettlauf)
+        for (int q = 0; q < 5; q++) {
+            float f0 = tl(q, c), r = f0;
+            if (ok) r = f0 - (tl(q, id(i, j - 2)) - 4.0 * tl(q, id(i, j - 1)) + 6.0 * f0 - 4.0 * tl(q, id(i, j + 1))
+                    + tl(q, id(i, j + 2))) / 16.0;
+            ss(FL[q], c, r);
+        }
+    }
+}

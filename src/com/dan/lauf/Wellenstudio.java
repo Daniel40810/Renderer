@@ -11,6 +11,7 @@ import com.dan.physics.boussinesq.Wellenfeld;
 import com.dan.physics.boussinesq.gpu.Loeser;
 import com.dan.render.air.Himmel;
 import com.dan.render.frame.Rahmen;
+import com.dan.render.wellenstudio.Ansicht;
 import com.dan.render.wellenstudio.Einzelwellen;
 import com.dan.render.wellenstudio.Ort;
 import com.dan.render.wellenstudio.Studiobild;
@@ -66,6 +67,12 @@ public final class Wellenstudio implements AutoCloseable {
         wasserstand = ort.wasserstand;
         loeser = new Loeser(g, konto, ort.nx, ort.ny, ort.dx, ort.dy, ort.periodischY, ort.z, wasserstand);
         loeser.schwammY = ort.periodischY ? 0 : 30;
+        // seit WS3p (Graben B22): Tiefe in den Dispersionsgliedern höchstens 4 dx. Mit 0,5 m und voller Tiefe (bis 7 m) wuchs am
+        // Ende der Zone ein Gitterfehler bis |w| ≈ 1e20 m (Wellen 2 ab 40 s, Wellen 1 ab 150 s); mit 2,5 m (5 dx) beide 300 s gut
+        // (WS3p), mit 3 m nicht (WS3o). Mit passendem Ziel der Zone (seit WS3q) brach bei 2,5 m eine Zelle in der Brandung nach
+        // 300 s (B28), mit 2,0 m (4 dx) hielt Wellen 2 420 s (WS3r). Preis: über 2 m laufen kurze Wellen zu schnell (Tp 7 in 7 m
+        // rund 10 %, Tp 5 rund 20 %); in der Brandung genau
+        loeser.dispTiefe = 4 * Math.min(ort.dx, ort.dy);
         feld = new Studiofeld(g, konto, loeser.zustand, loeser.nx, loeser.ny, loeser.dx, loeser.dy, loeser.periodischY);
         bild = new Studiobild(g, konto, feld.feld);
         bild.ort = ort;
@@ -76,12 +83,34 @@ public final class Wellenstudio implements AutoCloseable {
         seegang();
     }
 
+    /**
+     * Die Lage einer Ansicht (Seegang, Wind, Tag, Stunde, Schwebstoff) und ihr Licht (Sicht, Belichtungskorrektur, Abzug; seit
+     * WS4a3), ohne die Kamera; danach {@link #seegang()}.
+     */
+    public void lage(Ansicht an) {
+        hs = an.hs();
+        tp = an.tp();
+        spreizung = an.spreizung();
+        tag = an.datum();
+        wind = an.wind();
+        stunde = an.stunde();
+        bild.schwebstoff = an.schwebstoff();
+        himmel.sichtKm = an.sichtKm();
+        rahmen.belichtung.blenden = an.blenden();
+        rahmen.saettigung = an.saettigung();
+    }
+
     /** Neues Spektrum am Rand aus Hs, Tp, Richtung, Spreizung; Wasserstand und Wind ins Bild. */
     public void seegang() {
         double d = Math.max(1, ort.tiefeRand(wasserstand));
-        Wellenfeld f = Wellenfeld.jonswap(hs, tp, richtung, spreizung, d, ort.periodischY ? ort.ny * ort.dy : 0, 20, spreizung > 0 ? 7 : 1, samen);
+        // Wellenzahlen in der Dispersion des Lösers mit begrenzter Tiefe (seit WS3p), sonst passt das Ziel der Zone nicht zur
+        // Welle, die der Löser trägt (Tp 7 in 7 m: 9 % zu kurz)
+        Wellenfeld f = Wellenfeld.jonswap(hs, tp, richtung, spreizung, d, ort.periodischY ? ort.ny * ort.dy : 0, 20, spreizung > 0 ? 7 : 1, samen,
+                loeser.dispTiefe);
         loeser.feld = f;
-        double lam = 2 * Math.PI / Wellenfeld.wellenzahl(2 * Math.PI / tp, d);
+        double lam = 2 * Math.PI / Wellenfeld.wellenzahl(2 * Math.PI / tp, d, loeser.dispTiefe);
+        // Zone 1,2 λ. WS3l nahm 1,8 λ, weil am Zonenende ein Streifen trocken fiel (B22); das verschob den Graben nur. Seit WS3m
+        // relaxiert die Zone nur den schwingenden Teil (Loeser.mittelfrei), Mittelwasser und Rückströmung bleiben frei
         loeser.zone = Math.min(0.25 * ort.nx * ort.dx, Math.max(30, 1.2 * lam));
         loeser.anlauf = 2 * tp;
         bild.wellen = new Einzelwellen(f.a, f.omega, f.kx, f.ky, f.phi);
@@ -163,11 +192,19 @@ public final class Wellenstudio implements AutoCloseable {
             g.grafik.einmal(c -> a.aufnehmen(c, null));
         }
         letzteZeit = loeser.zeit;
-        for (int i = 0; i < 6; i++) {
+        // Belichtung: je Bild sofort auf das Ziel aus der Messung von vor zwei Bildern. Seit WS4a4 bis sie steht (mindestens 6,
+        // höchstens 30 Bilder): Beim ersten Standbild eines Laufs (Belichtung 0, Tageslicht über dem Rand des Histogramms)
+        // pendelte sie nach 6 Bildern noch; Wellen 1 war in WS4a, WS4a2 und WS4a3 rund eine Blende zu hell (Befund B27)
+        double ev1 = Double.NaN, ev2 = Double.NaN;
+        for (int i = 0; i < 30; i++) {
             rahmen.belichtung.sofort();
             Ablauf a = new Ablauf(g, g.grafik);
             bild(a, b, ausgabe, 0.5);
             g.grafik.einmal(c -> a.aufnehmen(c, null));
+            double ev = rahmen.belichtung.ev();
+            if (i >= 5 && Math.abs(ev - ev1) < 0.02 && Math.abs(ev1 - ev2) < 0.02) break;
+            ev2 = ev1;
+            ev1 = ev;
         }
         float[] px = ausgabe.lies();
         BufferedImage img = new BufferedImage(breite, hoehe, BufferedImage.TYPE_INT_RGB);

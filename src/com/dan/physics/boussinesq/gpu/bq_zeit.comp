@@ -16,18 +16,41 @@ void main() {
     float x = (float(i) + 0.5) * K.dx, y = (float(j) + 0.5) * K.dy;
     if (K.ncomp > 0 && x < K.zone) {
         float gam = 0.5 * (1.0 + cos(3.14159265 * x / K.zone));
+        // Dispersionsfaktor des Flussziels mit der Tiefe am Ort (seit WS3j, wie Referenz; B22)
+        float dl = max(0.5, K.s - sf(F_Z, c));
+        // wie in den Dispersionsgliedern (seit WS3q); relaxArt 4 (nur Suche): Ziel ohne Grenze wie in WS3p
+        if (K.dispTiefe > 0.0 && int(K.relaxArt + 0.5) != 4) dl = min(dl, K.dispTiefe);
+        float c1 = (B + 1.0 / 3.0) * dl * dl;
         float e = 0.0, pu = 0.0, pv = 0.0;
         for (int k = 0; k < K.ncomp; k++) {
             vec4 A = WK[K.wbasis + 2 * k], Bk = WK[K.wbasis + 2 * k + 1];
             float ph = A.y * x + A.z * y;
             float cs = A.x * (cos(ph) * A.w - sin(ph) * Bk.x);           // a cos(k·x + α)
             e += cs;
-            pu += Bk.y * cs;
-            pv += Bk.z * cs;
+            pu += Bk.y * (1.0 + c1 * A.y * A.y) * cs;
+            pv += Bk.z * (1.0 + c1 * A.z * A.z) * cs;
         }
-        w += gam * (K.s + e - w);
-        u += gam * (pu - u);
-        v += gam * (pv - v);
+        // Suche B22 (seit WS3k): Art der Relaxation (Loeser.relaxArt)
+        int art = int(K.relaxArt + 0.5);
+        if (art == 2) gam = 1.0 - pow(1.0 - gam, K.dt / 0.012);
+        float gu = art == 1 ? 0.0 : (art == 3 ? 0.5 * gam : gam);
+        // seit WS3m nur der schwingende Teil (wie Referenz): gleitendes Mittel (30 s) der Abweichung vom Ziel je Zelle, das Ziel
+        // ist Ziel + Mittel; Mittelwasser und Rückströmung bleiben frei (B22)
+        float mw = sf(F_MW, c), mu = sf(F_MU, c), mv = sf(F_MV, c);
+        if (K.mittelfrei > 0.5) {
+            float al = min(1.0, K.dt / 30.0);
+            mw += al * ((w - K.s - e) - mw);
+            mu += al * ((u - pu) - mu);
+            mv += al * ((v - pv) - mv);
+            ss(F_MW, c, mw);
+            ss(F_MU, c, mu);
+            ss(F_MV, c, mv);
+        } else {
+            mw = 0.0; mu = 0.0; mv = 0.0;
+        }
+        w += gam * (K.s + e + mw - w);
+        u += gu * (pu + mu - u);
+        v += gu * (pv + mv - v);
     }
     float sig = 0.0;
     if (!periodisch() && K.schwammY > 0.0) {

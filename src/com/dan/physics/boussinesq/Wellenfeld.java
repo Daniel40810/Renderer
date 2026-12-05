@@ -47,6 +47,26 @@ public final class Wellenfeld {
         return k;
     }
 
+    /**
+     * Wellenzahl k zu ω im Modell mit begrenzter Tiefe in der Dispersion (seit WS3p, {@code Loeser.dispTiefe}): Die Glieder
+     * der Dispersion rechnen mit d_e = min(d, de), der hydrostatische Teil mit d, also ω² = g k² (d + B d_e³ k²) / (1 + (B +
+     * 1/3) k² d_e²). Für de ≥ d die Dispersion von Madsen und Sørensen; de ≤ 0 ohne Grenze.
+     */
+    public static double wellenzahl(double omega, double d, double de) {
+        if (de <= 0 || de >= d) return wellenzahl(omega, d);
+        double lo = 0, hi = omega / Math.sqrt(G * d);
+        while (wGleichung(hi, omega, d, de) < 0) hi *= 2;
+        for (int i = 0; i < 100; i++) {
+            double m = 0.5 * (lo + hi);
+            if (wGleichung(m, omega, d, de) < 0) lo = m; else hi = m;
+        }
+        return 0.5 * (lo + hi);
+    }
+
+    private static double wGleichung(double k, double omega, double d, double de) {
+        return G * k * k * (d + B * de * de * de * k * k) / (1 + (B + 1.0 / 3) * k * k * de * de) - omega * omega;
+    }
+
     /** Phasengeschwindigkeit des Modells bei der Tiefe d für die Wellenzahl k. */
     public static double phase(double k, double d) {
         double kd = k * d;
@@ -65,6 +85,12 @@ public final class Wellenfeld {
      * @param nf       Frequenzen, nd Richtungen
      */
     public static Wellenfeld jonswap(double hs, double tp, double richtung, double s, double tiefe, double ly, int nf, int nd, long samen) {
+        return jonswap(hs, tp, richtung, s, tiefe, ly, nf, nd, samen, 0);
+    }
+
+    /** Wie oben, die Wellenzahlen in der Dispersion mit begrenzter Tiefe {@code dispTiefe} (m; 0 ohne; seit WS3p). */
+    public static Wellenfeld jonswap(double hs, double tp, double richtung, double s, double tiefe, double ly, int nf, int nd, long samen,
+                                     double dispTiefe) {
         Random r = new Random(samen);
         double fp = 1 / tp, f0 = 0.65 * fp, f1 = 2.6 * fp, df = (f1 - f0) / nf;
         // Brechgrenze: in der Erzeugungszone höchstens 0,55 der Tiefe [G] – sonst bricht schon der Rand
@@ -92,7 +118,7 @@ public final class Wellenfeld {
         int k = 0;
         for (int i = 0; i < nf; i++) {
             double f = f0 + (i + 0.5) * df + (r.nextDouble() - 0.5) * 0.6 * df;   // leicht verstreut gegen Wiederkehr
-            double om = 2 * Math.PI * f, kk = wellenzahl(om, tiefe);
+            double om = 2 * Math.PI * f, kk = wellenzahl(om, tiefe, dispTiefe);
             for (int j = 0; j < nr; j++) {
                 double var = sf[i] * skal * df * dw[j] / summe;
                 double t = r0 + th[j];

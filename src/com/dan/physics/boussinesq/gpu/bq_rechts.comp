@@ -22,7 +22,7 @@ void main() {
     float g = -(tE - tW) / K.dx - (qN - qS) / K.dy + sy;
     float fs = 0.0, gs = 0.0;
     if (sf(F_DISP, c) > 0.5) {
-        float dd = sf(F_D, c), dX = sf(F_DX, c), dY = sf(F_DY, c), dx = K.dx, dy = K.dy;
+        float dd = dDisp(c), dX = gDisp(c, F_DX), dY = gDisp(c, F_DY), dx = K.dx, dy = K.dy;
         float e0 = eta(i, j), exp1 = eta(i + 1, j), exm1 = eta(i - 1, j), eyp1 = eta(i, j + 1), eym1 = eta(i, j - 1);
         float epp = eta(i + 1, j + 1), epm = eta(i + 1, j - 1), emp = eta(i - 1, j + 1), emm = eta(i - 1, j - 1);
         float exx = (exp1 - 2.0 * e0 + exm1) / (dx * dx), eyy = (eyp1 - 2.0 * e0 + eym1) / (dy * dy);
@@ -38,8 +38,11 @@ void main() {
         float pxy = (sf(F_P, id(i + 1, j + 1)) - sf(F_P, id(i + 1, j - 1)) - sf(F_P, id(i - 1, j + 1)) + sf(F_P, id(i - 1, j - 1))) / (4.0 * dx * dy);
         float qx = (sf(F_Q, id(i + 1, j)) - sf(F_Q, id(i - 1, j))) / (2.0 * dx), qy = (sf(F_Q, id(i, j + 1)) - sf(F_Q, id(i, j - 1))) / (2.0 * dy);
         float px = (sf(F_P, id(i + 1, j)) - sf(F_P, id(i - 1, j))) / (2.0 * dx), py = (sf(F_P, id(i, j + 1)) - sf(F_P, id(i, j - 1))) / (2.0 * dy);
-        fs = (B + 1.0 / 3.0) * dd * dd * qxy + dd / 6.0 * (dX * qy + dY * qx);
-        gs = (B + 1.0 / 3.0) * dd * dd * pxy + dd / 6.0 * (dY * px + dX * py);
+        // Suche B22 (seit WS3n): flags 4 = Tiefe in den Kreuzgliedern höchstens 5 dx, 8 = Kreuzglieder aus
+        float dk = (K.flags & 4) != 0 ? min(dd, 5.0 * min(dx, dy)) : dd;
+        fs = (B + 1.0 / 3.0) * dk * dk * qxy + dk / 6.0 * (dX * qy + dY * qx);
+        gs = (B + 1.0 / 3.0) * dk * dk * pxy + dk / 6.0 * (dY * px + dX * py);
+        if ((K.flags & 8) != 0) { fs = 0.0; gs = 0.0; }
         float h = sf(F_W, c) - sf(F_Z, c), P = sf(F_P, c), Q = sf(F_Q, c);
         float fr = G * K.manning * K.manning / pow(h, 1.0 / 3.0), sp = sqrt(P * P + Q * Q) / (h * h);
         f -= fr * P * sp;

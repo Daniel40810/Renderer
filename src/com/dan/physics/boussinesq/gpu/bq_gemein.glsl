@@ -16,21 +16,26 @@ layout(push_constant) uniform Kopf {
     int nx, ny, n, flags;              // flags: 1 periodisch in y, 2 Dispersion an
     float dx, dy, dt, s;               // Gitter, Schritt, Ruhewasserspiegel (m NHN)
     float a0, a1, a2, b0;              // Adams-Bashforth: E, F, G; b0/b1 für die verzögerten Kreuzglieder
-    float b1, manning, zone, ramp;     // Reibung, Breite der Erzeugungszone (m), Anlauf tanh(t/T)
+    float b1, manning, zone, dispTiefe; // Reibung, Breite der Erzeugungszone (m), größte Tiefe in der Dispersion (0: ohne; WS3o)
     int e0, e1, e2, modus;             // Fächer des Verlaufs (0..2): jetzt, n−1, n−2; Art des Durchgangs
     int fs0, fs1, ncomp, wbasis;       // Fächer der Kreuzglieder (0..1); Einzelwellen und ihr Anfang in WK
     float schwammY, schwammOst, zeit, dGen;
-    float x0, y0, frei2, frei3;        // Lage des Gitters (für Ziel und Schwamm), frei
+    float x0, y0, relaxArt, mittelfrei; // Lage des Gitters (für Ziel und Schwamm), Art der Relaxation (Suche B22, seit WS3k),
+                                       // nur den schwingenden Teil relaxieren (seit WS3m)
 } K;
 
 const int F_Z = 0, F_D = 1, F_DX = 2, F_DY = 3, F_W = 4, F_P = 5, F_Q = 6, F_U = 7, F_V = 8, F_ET = 9, F_BRA = 10, F_ST = 11,
-          F_DISP = 12, F_CC = 13, F_DD = 14, F_E = 15, F_F = 18, F_G = 21, F_FS = 24, F_GS = 26, NF = 28;
+          F_DISP = 12, F_CC = 13, F_DD = 14, F_E = 15, F_F = 18, F_G = 21, F_FS = 24, F_GS = 26, F_MW = 28, F_MU = 29, F_MV = 30,
+          NF = 31;
 
 const float G = 9.81, B = 1.0 / 15.0, THETA = 1.3;
 const float H_TROCKEN = 1e-3, D_DISP = 0.15, EPS = 1e-8;
 const float BR_AN = 0.65, BR_AUS = 0.15, BR_HALT = 1.0, BR_ETA = 0.5;     // BR_ETA: Kamm gegen die Ruhewassertiefe d (seit WS2b)
 
 float sf(int f, int c) { return S[f * K.n + c]; }
+// Tiefe und ihr Gefälle in der Dispersion (seit WS3o): höchstens K.dispTiefe (0: ohne Grenze), darüber flach (Gefälle 0)
+float dDisp(int c) { float d = S[F_D * K.n + c]; return K.dispTiefe > 0.0 ? min(d, K.dispTiefe) : d; }
+float gDisp(int c, int fg) { float d = S[F_D * K.n + c]; return K.dispTiefe > 0.0 && d > K.dispTiefe ? 0.0 : S[fg * K.n + c]; }
 void ss(int f, int c, float v) { S[f * K.n + c] = v; }
 
 bool periodisch() { return (K.flags & 1) != 0; }

@@ -16,7 +16,7 @@ void main() {
         int c = zeilen ? t * K.nx + k : k * K.nx + t;
         float a = 0.0, b = 1.0, cr = 0.0;
         if (sf(F_DISP, c) > 0.5) {
-            float d = sf(F_D, c), k1 = (B + 1.0 / 3.0) * d * d / (dl * dl), k2 = d * sf(fg, c) / (6.0 * dl);
+            float d = dDisp(c), k1 = (B + 1.0 / 3.0) * d * d / (dl * dl), k2 = d * gDisp(c, fg) / (6.0 * dl);
             a = -k1 + k2;
             b = 1.0 + 2.0 * k1;
             cr = -k1 - k2;
