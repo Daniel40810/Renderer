@@ -1,0 +1,38 @@
+#version 460
+// bq_nach.comp – physics.boussinesq (WS2): nach dem Schritt: Wasser nicht unter dem Boden, trocken ohne Fluss, Reibung
+// halb implizit wo keine Dispersion (dort U = P), Brechen nach Kennedy (Alter, Stärke) (wie Referenz).
+#include "/com/dan/physics/boussinesq/gpu/bq_gemein.glsl"
+layout(local_size_x = 64) in;
+void main() {
+    int c = int(gl_GlobalInvocationID.x);
+    if (c >= K.n) return;
+    float z = sf(F_Z, c), w = max(sf(F_W, c), z), h = w - z;
+    ss(F_W, c, w);
+    float P = sf(F_P, c), Q = sf(F_Q, c);
+    if (h < H_TROCKEN) {
+        P = 0.0; Q = 0.0;
+        ss(F_U, c, 0.0);
+        ss(F_V, c, 0.0);
+    } else if (sf(F_DISP, c) < 0.5) {
+        float fr = G * K.manning * K.manning / pow(max(h, 0.01), 1.0 / 3.0), sp = sqrt(P * P + Q * Q) / (h * h);
+        float k = 1.0 / (1.0 + K.dt * fr * sp);
+        P *= k;
+        Q *= k;
+        ss(F_U, c, P);
+        ss(F_V, c, Q);
+    }
+    ss(F_P, c, P);
+    ss(F_Q, c, Q);
+    float sq = sqrt(G * max(h, 0.01)), et = sf(F_ET, c) / sq, eta = w - K.s;
+    float dd = sf(F_D, c);
+    // Schwelle nach der Zellgröße (wie Referenz.brechenAn, seit WS2b)
+    float brAn = clamp(0.65 * pow(0.25 / K.dx, 0.55), 0.3, 0.65), brAus = BR_AUS / BR_AN * brAn;
+    // nicht in der Erzeugungszone (seit WS3a, wie Referenz)
+    bool an = h > 0.05 && (float(c % K.nx) + 0.5) * K.dx > K.zone && (et > brAn || (dd > 0.05 && eta > BR_ETA * dd && et > brAus));
+    float al = sf(F_BRA, c);
+    if (an) al = min(al, 0.0);
+    else if (al < 1e8) al = et > brAus ? al + K.dt : 1e9;
+    ss(F_BRA, c, al);
+    float st = al < 1e8 ? clamp((et - brAus) / (brAn - brAus), 0.0, 1.0) : 0.0;
+    ss(F_ST, c, max(st, sf(F_ST, c) * exp(-K.dt / 0.5)));
+}

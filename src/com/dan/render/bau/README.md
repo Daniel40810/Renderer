@@ -75,3 +75,7 @@ liegen die Pfähle als Gruppen „Pfähle …“ (je Lahnung eine) am Ende von `
 nur, wenn ihre Hülle näher als `pfahlWeite` (400 m [G]) am Auge liegt, und Schatten werfen die Pfähle nur in der
 nächsten Kaskade. Buschwerk, Buhnen und Anleger werfen Schatten in den Kaskaden 0 und 1 (`KOERPER_KASKADEN`). In der
 Ferne bleibt so das Buschwerk jeder Lahnung als dunkle Linie.
+
+## Seit K1 der Kosten (Seegang Werkbuch 129)
+
+`Hausbild` legt die Abbildungen der Schattenkarten auch als Werte ab (`Bau/Kaskaden`, je Karte 16 double, Spalten, Raum relativ zum Auge), damit Teile vor dem Zeichnen prüfen können, ob sie in einer Karte liegen (render.gespann).

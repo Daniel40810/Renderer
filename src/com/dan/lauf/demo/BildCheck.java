@@ -101,6 +101,10 @@ public final class BildCheck {
     static int breite = 1920, hoehe = 1080, bilder = 300, aBreite = 960, aHoehe = 540;
 
     public static void main(String[] args) throws Exception {
+        // seit L8i (Seegang Werkbuch 125): BildCheck prüft das Bild gegen hydro wie seit P6e – mit der Mindesthöhe der
+        // Bauwerke im Gelände und ohne das Loch aus dem Uferband (beides prüft lauf.demo.FrontCheck)
+        com.dan.render.terrain.Gelaendebild.MINDEST = true;
+        com.dan.core.szene.Spiegelbild.LOCH = false;
         boolean attest = !List.of(args).contains("--ohne-attest");
         boolean validierung = Boolean.getBoolean("core.gpu.validierung");
         for (int i = 0; i < args.length; i++) {

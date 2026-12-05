@@ -1,0 +1,56 @@
+#version 460
+// ws_kamm.comp – render.wellenstudio (WS3c): Kammpunkte junger Brecher je Zeile für die Lippe (ws_lippe.vert). Je Zeile j
+// (längs der Küste, Zellen i von See zum Strand) Läufe von Zellen, in denen eine Welle gerade zu brechen beginnt (ws_feld.comp
+// setzt dann Kamm und Tal in D, Kamm − Tal > hMin); in jedem Lauf ist der höchste Punkt der Kamm. Vom Kamm nach vorn bis
+// das Wasser unter Tal + 0,15 H liegt: Breite der Front. Ob die Lippe überschlägt (0..1), sagen die Steilheit der Front
+// H/Breite (0,3 → 0,8) und die Höhe gegen die Ruhetiefe H/d (0,45 → 0,8) [G]. Bis zu M = 4 Kämme je Zeile, je zwei vec4:
+// (ξ Kamm, w Kamm, H, Breite der Front), (Richtung ξ, ζ, Überschlag 0..1, gültig 0/1).
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Feld { vec4 FE[]; };
+layout(std430, binding = 1) writeonly buffer Kamm { vec4 KA[]; };
+layout(push_constant) uniform P {
+    int nx, ny, m, frei0;
+    float dx, dy, hMin, s;               // s: Ruhewasserspiegel (m NHN)
+} K;
+void main() {
+    int j = int(gl_GlobalInvocationID.x);
+    if (j >= K.ny) return;
+    int k = 0, i = 0;
+    while (i < K.nx && k < K.m) {
+        int c = j * K.nx + i;
+        vec4 D = FE[4 * c + 3];
+        if (D.z - D.w < K.hMin) { i++; continue; }
+        // ein Lauf junger Brecher: höchster Punkt, Richtung aus dem mittleren Gefälle
+        int ib = i;
+        float wb = FE[4 * c].x, H = D.z - D.w, tal = D.w;
+        vec2 gs = vec2(0.0);
+        int i2 = i;
+        while (i2 < K.nx) {
+            int c2 = j * K.nx + i2;
+            vec4 D2 = FE[4 * c2 + 3];
+            if (D2.z - D2.w < K.hMin) break;
+            vec4 A2 = FE[4 * c2];
+            if (A2.x > wb) { wb = A2.x; ib = i2; H = D2.z - D2.w; tal = D2.w; }
+            gs -= A2.zw;
+            i2++;
+        }
+        // Breite der Front: vom Kamm nach vorn, bis das Wasser unter Tal + 0,15 H liegt
+        int iv = ib;
+        while (iv < K.nx - 1 && FE[4 * (j * K.nx + iv)].x > tal + 0.15 * H && iv - ib < 40) iv++;
+        float breite = max(float(iv - ib) * K.dx, K.dx);
+        float d = max(K.s - FE[4 * (j * K.nx + ib)].y, 0.2);
+        // seit WS3d früher (0,15 → 0,45 und 0,4 → 0,7): mit 0,5 m ist die Front des Lösers 3–5 m breit, H/Breite selten über 0,5
+        float ueber = smoothstep(0.15, 0.45, H / breite) * smoothstep(0.4, 0.7, H / d);
+        vec2 f = length(gs) > 1e-4 ? normalize(gs) : vec2(1.0, 0.0);
+        int o = 2 * (j * K.m + k);
+        KA[o] = vec4((float(ib) + 0.5) * K.dx, wb, H, breite);
+        KA[o + 1] = vec4(f, ueber, ueber > 0.03 ? 1.0 : 0.0);
+        k++;
+        i = max(i2, iv) + 1;
+    }
+    for (; k < K.m; k++) {
+        int o = 2 * (j * K.m + k);
+        KA[o] = vec4(0.0);
+        KA[o + 1] = vec4(0.0);
+    }
+}

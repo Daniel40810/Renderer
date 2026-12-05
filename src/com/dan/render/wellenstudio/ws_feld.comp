@@ -1,0 +1,118 @@
+#version 460
+// ws_feld.comp – render.wellenstudio (WS1, WS3): aus dem Zustand des Lösers die Felder für das Bild, je Zelle vier vec4:
+// A (w, z, ∂w/∂ξ, ∂w/∂ζ), B (Schaum frisch, Schaum alt, Nässe, Brechen), C (u, v, h, η_t), D (Lippe ξ, ζ, Kamm, Tal).
+// Lippe (WS3): wo eine Welle zu brechen beginnt (Alter nach Kennedy unter 1,5 s), wirft der Kamm nach vorn: Die Scheitel
+// des Netzes rücken waagerecht vor, oben am Kamm um bis zu L = 0,55 (Kamm − Tal), am Fuß nicht [G]. Rückt der obere Teil
+// weiter vor, als die Front breit ist, hängt die Lippe über. Kamm und Tal längs −∇w (rückwärts zum Kamm, vorwärts ins Tal).
+// Schaum und Nässe haben ein Gedächtnis (Puffer Gedaechtnis, zwei Fächer im Wechsel): Der Schaum wandert mit der Strömung
+// (semi-Lagrange, bilinear), frischer Schaum entsteht, wo eine Welle bricht (Stärke nach Kennedy aus dem Löser) und an der
+// Front des Auflaufs, zerfällt in Sekunden zu altem Schaum (Schlieren, Teppich), der langsamer vergeht [G]. Nass bleibt
+// der Sand nach dem Rückzug des Wassers einige Minuten [G].
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Zustand { float S[]; };
+layout(std430, binding = 1) writeonly buffer Feld { vec4 FE[]; };
+layout(std430, binding = 2) buffer Gedaechtnis { vec4 GD[]; };
+layout(push_constant) uniform P {
+    int nx, ny, n, fach;            // fach: welches der zwei Fächer jetzt gelesen wird (0/1)
+    float dt, dx, dy, periodisch;
+    float tauFrisch, tauAlt, tauNass, quelle;
+    float anfang, frei0, frei1, frei2;
+} K;
+const int F_Z = 0, F_D = 1, F_W = 4, F_P = 5, F_Q = 6, F_ET = 9, F_BRA = 10, F_ST = 11;
+float sf(int f, int c) { return S[f * K.n + c]; }
+int id(int i, int j) {
+    i = clamp(i, 0, K.nx - 1);
+    if (K.periodisch > 0.5) j = (j % K.ny + K.ny) % K.ny; else j = clamp(j, 0, K.ny - 1);
+    return j * K.nx + i;
+}
+vec4 alt(int i, int j) { return GD[K.fach * K.n + id(i, j)]; }
+vec4 altBilinear(vec2 f) {
+    vec2 i0 = floor(f), t = f - i0;
+    int i = int(i0.x), j = int(i0.y);
+    return mix(mix(alt(i, j), alt(i + 1, j), t.x), mix(alt(i, j + 1), alt(i + 1, j + 1), t.x), t.y);
+}
+float geschw(float h, float q) {
+    float h4 = h * h * h * h;
+    return h < 1e-3 ? 0.0 : 1.41421356 * h * q / sqrt(h4 + max(h4, 1e-8));
+}
+void main() {
+    int c = int(gl_GlobalInvocationID.x);
+    if (c >= K.n) return;
+    int i = c % K.nx, j = c / K.nx;
+    float z = sf(F_Z, c), w = sf(F_W, c), h = max(0.0, w - z);
+    float u = geschw(h, sf(F_P, c)), v = geschw(h, sf(F_Q, c));
+    // Gefälle des Wasserspiegels; wo ein Nachbar trocken ist, einseitig (sonst zieht der Boden die Fläche hoch)
+    int cl = id(i - 1, j), cr = id(i + 1, j), cd = id(i, j - 1), cu = id(i, j + 1);
+    bool nl = sf(F_W, cl) - sf(F_Z, cl) > 1e-3, nr = sf(F_W, cr) - sf(F_Z, cr) > 1e-3, nd = sf(F_W, cd) - sf(F_Z, cd) > 1e-3, nu = sf(F_W, cu) - sf(F_Z, cu) > 1e-3;
+    float gx = nl && nr ? (sf(F_W, cr) - sf(F_W, cl)) / (2.0 * K.dx) : nr ? (sf(F_W, cr) - w) / K.dx : nl ? (w - sf(F_W, cl)) / K.dx : 0.0;
+    float gy = nd && nu ? (sf(F_W, cu) - sf(F_W, cd)) / (2.0 * K.dy) : nu ? (sf(F_W, cu) - w) / K.dy : nd ? (w - sf(F_W, cd)) / K.dy : 0.0;
+    if (h <= 1e-3) { gx = (sf(F_Z, cr) - sf(F_Z, cl)) / (2.0 * K.dx); gy = (sf(F_Z, cu) - sf(F_Z, cd)) / (2.0 * K.dy); }
+    float st = sf(F_ST, c), et = sf(F_ET, c);
+    // seit WS1d: kein eigenes „Weißwasser“ mehr aus H/d (das machte jede steile Front im Flachen weiß, die ganze Brandungszone
+    // wurde Schaum); weiß ist, was der Löser brechen lässt (Kennedy, mit 0,5 s Nachlauf) und was davon übrig bleibt
+    // seit WS3b: Walze auf der Front eines Schwalls in der inneren Zone (H/d 0,35 → 0,6 seit WS3d, Front steil, nur zwischen Tal und
+    // Kamm). Im gesättigten Flachen bricht jede Welle; der Löser meldet das nur zeitweise (Profil WS3a: 5–15 %). Nur für die
+    // Walze im Bild (B.w), nicht für das Gedächtnis – in WS1c machte dasselbe als Schaumquelle die ganze Zone weiß [G]
+    float weissV = 0.0;
+    {
+        float gl0 = length(vec2(gx, gy));
+        if (h > 0.03 && gl0 > 0.02) {
+            vec2 d0 = -vec2(gx, gy) / gl0;
+            float kamm0 = w, tal0 = w;
+            int nk0 = int(clamp(6.0 / K.dx, 3.0, 12.0));
+            for (int k = 1; k <= nk0; k++) {
+                vec2 pb = vec2(float(i), float(j)) - d0 * float(k), pf = vec2(float(i), float(j)) + d0 * float(k);
+                kamm0 = max(kamm0, sf(F_W, id(int(round(pb.x)), int(round(pb.y)))));
+                tal0 = min(tal0, sf(F_W, id(int(round(pf.x)), int(round(pf.y)))));
+            }
+            float H0 = kamm0 - tal0, dd0 = max(sf(F_D, c), 0.15), lage0 = clamp((w - tal0) / max(H0, 1e-3), 0.0, 1.0);
+            // seit WS3d weicher (H/d 0,35 → 0,6, Gefälle 0,03 → 0,1): die Fronten des Lösers sind bei 0,5 m flacher als echte
+            weissV = smoothstep(0.35, 0.6, H0 / dd0) * smoothstep(0.03, 0.1, gl0) * smoothstep(0.2, 0.45, lage0) * (1.0 - smoothstep(0.85, 1.0, lage0));
+        }
+    }
+    // ---- Gedächtnis: zurückverfolgen, mischen
+    vec4 g;
+    if (K.anfang > 0.5) g = vec4(0.0, 0.0, h > 2e-3 ? 1.0 : 0.0, 0.0);
+    else {
+        vec2 f = vec2(float(i), float(j)) - vec2(u / K.dx, v / K.dy) * K.dt;
+        g = altBilinear(f);
+        float ef = exp(-K.dt / K.tauFrisch), ea = exp(-K.dt / K.tauAlt);
+        float zerfall = g.x * (1.0 - ef);
+        g.x *= ef;
+        g.y = min(1.0, g.y * ea + 0.55 * zerfall);                       // seit WS3b 0,55 (Schaumteppich)
+        // Quelle: brechende Welle; Front des Auflaufs (das Wasser steigt auf flachem Grund schnell)
+        float sq = sqrt(9.81 * max(h, 0.02));
+        float front = h > 2e-3 && h < 0.25 ? smoothstep(0.08, 0.5, et / sq) : 0.0;
+        g.x = max(g.x, clamp(K.quelle * max(st, 0.7 * front), 0.0, 1.0));
+        // trockengefallen: der Schaum bleibt als Rand liegen und trocknet weg
+        if (h <= 2e-3) { g.x *= exp(-K.dt / 1.5); g.y *= exp(-K.dt / 20.0); }
+        g.z = h > 2e-3 ? 1.0 : g.z * exp(-K.dt / K.tauNass);
+    }
+    GD[(1 - K.fach) * K.n + c] = g;
+    // ---- Lippe: Kamm und Tal längs −∇w (rückwärts zum Kamm, vorwärts ins Tal), über rund 6 m
+    vec4 lip = vec4(0.0, 0.0, w, w);
+    float al = sf(F_BRA, c), gl = length(vec2(gx, gy));
+    if (al < 1.5 && h > 0.05 && gl > 0.05) {
+        vec2 d = -vec2(gx, gy) / gl;                                   // bergab: nach vorn ins Tal
+        float kamm = w, tal = w;
+        int nk = int(clamp(6.0 / K.dx, 3.0, 12.0));
+        for (int k = 1; k <= nk; k++) {
+            vec2 pb = vec2(float(i), float(j)) - d * float(k), pf = vec2(float(i), float(j)) + d * float(k);
+            int cb = id(int(round(pb.x)), int(round(pb.y))), cf = id(int(round(pf.x)), int(round(pf.y)));
+            kamm = max(kamm, sf(F_W, cb));
+            tal = min(tal, sf(F_W, cf));
+        }
+        float H = kamm - tal;
+        if (H > 0.15) {
+            float lage = clamp((w - tal) / H, 0.0, 1.0);
+            float zeit = smoothstep(0.0, 0.35, al) * (1.0 - smoothstep(0.7, 1.5, al));
+            float L = 0.55 * H * zeit * lage * lage * lage;
+            lip = vec4(d * L, kamm, tal);
+        }
+    }
+    FE[4 * c] = vec4(w, z, gx, gy);
+    FE[4 * c + 1] = vec4(g.x, g.y, g.z, max(st, weissV));
+    FE[4 * c + 2] = vec4(u, v, h, et);
+    FE[4 * c + 3] = lip;
+}

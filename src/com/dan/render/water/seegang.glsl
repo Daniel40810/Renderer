@@ -66,8 +66,11 @@ bool seeWerteRand(int g, vec2 p, out float w[6], out float d) {
 // innen (S3c-6): im Streifen von SEE_RAND am Rand des feineren mit dem nächsten gröberen gemischt, das den Ort hat;
 // außen (S3c-7, SF33 A): im feineren nur das feinere; außerhalb über SEE_RAND von dessen Randwert in das gröbere.
 // false: kein Netz hat den Ort. Wie core.szene.Seegangsnetz.gemischt.
+// Seit S10a (Seegang Werkbuch 118): trägt das Netz die Windsee (seeZ[g].w = 1), ist die Länge der Richtung der Faktor der
+// Kräusel; seeWerte legt ihn in seeKr (wasser.glsl), sonst 1.
 bool seeWerte(vec2 p, out float w[6]) {
     for (int f = 0; f < 6; f++) w[f] = 0.0;
+    seeKr = 1.0;
     int N = int(see.x), art = int(seeZ[0].z + 0.5);
     for (int g = 0; g < N; g++) {
         float r1;
@@ -91,6 +94,7 @@ bool seeWerte(vec2 p, out float w[6]) {
                 break;
             }
         }
+        if (seeZ[g].w > 0.5 && w[0] > 0.0) seeKr = clamp(length(vec2(w[2], w[3])), 0.0, 1.0);
         return true;
     }
     for (int f = 0; f < 6; f++) w[f] = 0.0;

@@ -1,0 +1,18 @@
+#version 460
+// bq_disp.comp – physics.boussinesq (WS2): Dispersion je Zelle an (1) oder aus (0): aus, wo Ruhe- oder Wassertiefe unter
+// D_DISP, am Rand des Gitters und in zwei Zellen Umkreis eines trockenen oder brechenden Punkts (wie Referenz).
+#include "/com/dan/physics/boussinesq/gpu/bq_gemein.glsl"
+layout(local_size_x = 64) in;
+void main() {
+    int c = int(gl_GlobalInvocationID.x);
+    if (c >= K.n) return;
+    int i = c % K.nx, j = c / K.nx;
+    bool an = (K.flags & 2) != 0 && sf(F_D, c) >= D_DISP && sf(F_W, c) - sf(F_Z, c) >= D_DISP;
+    for (int k = -2; k <= 2 && an; k++) {
+        int a = id(i + k, j), b = id(i, j + k);
+        if (sf(F_W, a) - sf(F_Z, a) < D_DISP || sf(F_W, b) - sf(F_Z, b) < D_DISP || sf(F_BRA, a) < BR_HALT || sf(F_BRA, b) < BR_HALT) an = false;
+    }
+    if (i < 2 || i >= K.nx - 2) an = false;
+    if (!periodisch() && (j < 2 || j >= K.ny - 2)) an = false;
+    ss(F_DISP, c, an ? 1.0 : 0.0);
+}

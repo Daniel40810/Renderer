@@ -1,0 +1,23 @@
+#version 460
+// naesseprobe.comp – lauf.demo (S10c, Seegang Werkbuch 120): rechnet die Nässe (core/gpu/naesse.glsl) an gegebenen Orten,
+// für NaesseCheck (Teil 2: Karte gegen core.szene.Naesse). Je Ort zwei vec4 hinein: (q Ost, q Nord relativ zum Auge, z,
+// Watt), (Schlick, Auflauf R, 0, 0); zwei hinaus: (Sättigung, Glanz, Pfütze, Gewicht), (seit trocken s, da, Albedo nass von
+// 0,182, Höchststand seit S10d). Push: x Zahl der Orte.
+#define NAESSE_BINDUNG 0
+#include "/com/dan/core/gpu/naesse.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 1, std430) readonly buffer Orte { vec4 ort[]; };
+layout(set = 0, binding = 2, std430) writeonly buffer Aus { vec4 aus[]; };
+layout(push_constant) uniform Push { ivec4 p; };
+void main() {
+    int i = int(gl_GlobalInvocationID.x);
+    if (i >= p.x) return;
+    vec4 a = ort[2 * i], b = ort[2 * i + 1];
+    vec4 o;
+    float td;
+    bool da = naesseWerte(a.xy, a.z, a.w, b.x, b.y, o, td);
+    aus[2 * i] = o;
+    NaOrt e;
+    float hT = naFeld(a.xy, e) ? e.hoch : NA_NIE;                       // seit S10d: der Höchststand
+    aus[2 * i + 1] = vec4(da ? td : -1.0, da ? 1.0 : 0.0, naAlbedo(vec3(0.182)).x, hT);
+}

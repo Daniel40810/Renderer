@@ -1,0 +1,43 @@
+#version 460
+// bq_trix.comp – physics.boussinesq (seit WS2b): P aus U je Zeile, eine Gruppe je Zeile. Die Zeile kommt zusammenhängend
+// in den geteilten Speicher (64 Fäden lesen nebeneinanderliegende Zellen), ein Faden löst nach Thomas, alle schreiben P
+// zurück. Vorher (bq_tri.comp, modus 0) lief ein Faden je Zeile über den Hauptspeicher mit Sprüngen von nx Zellen.
+// Rechnung wie bq_tri.comp und Referenz; höchstens 1024 Zellen je Zeile.
+#include "/com/dan/physics/boussinesq/gpu/bq_gemein.glsl"
+layout(local_size_x = 64) in;
+shared float sa[1024], sb[1024], sc[1024], sr[1024];
+void main() {
+    int j = int(gl_WorkGroupID.x), t = int(gl_LocalInvocationID.x);
+    if (j >= K.ny) return;
+    int m = K.nx;
+    float dl = K.dx;
+    for (int i = t; i < m; i += 64) {
+        int c = j * K.nx + i;
+        float a = 0.0, b = 1.0, cr = 0.0;
+        if (sf(F_DISP, c) > 0.5) {
+            float d = sf(F_D, c), k1 = (B + 1.0 / 3.0) * d * d / (dl * dl), k2 = d * sf(F_DX, c) / (6.0 * dl);
+            a = -k1 + k2;
+            b = 1.0 + 2.0 * k1;
+            cr = -k1 - k2;
+        }
+        sa[i] = a; sb[i] = b; sc[i] = cr; sr[i] = sf(F_U, c);
+    }
+    barrier();
+    if (t == 0) {
+        float ccv = 0.0, ddv = 0.0;
+        for (int i = 0; i < m; i++) {
+            float mm = sb[i] - sa[i] * ccv;
+            ccv = sc[i] / mm;
+            ddv = (sr[i] - sa[i] * ddv) / mm;
+            sc[i] = ccv;
+            sr[i] = ddv;
+        }
+        float p = 0.0;
+        for (int i = m - 1; i >= 0; i--) {
+            p = i == m - 1 ? sr[i] : sr[i] - sc[i] * p;
+            sr[i] = p;
+        }
+    }
+    barrier();
+    for (int i = t; i < m; i += 64) ss(F_P, j * K.nx + i, sr[i]);
+}

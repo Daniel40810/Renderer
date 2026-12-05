@@ -37,3 +37,7 @@ Das Package kennt keine Physik. Die Netze kommen als Zahlen (`physics.gespann.Ge
 
 `lauf.demo.GespannBildCheck` (Attest `docs/status/K1_Bild.md`): Lage im Bild gleich Java (± 1 mm), Bilder zur
 Sichtprüfung `docs/status/K1_*.png`.
+
+## Seit K1 der Kosten (Seegang Werkbuch 129, SF213 A)
+
+Je Figur eine Kugel um den Körper (Radius je Teil aus den Scheiteln in Ruhe × 1,3 + 0,75 m). Ins Bild nur Figuren, deren Kugel den Kegel des Blicks schneidet; in jede Schattenkarte nur die, deren Kugel ihr Quadrat trifft (`Bau/Kaskaden` von render.bau); das Himmelslicht nur, wenn eine Figur ins Bild kommt. Vorher zeichnete jede Figur mit Lage sich ins Bild und in alle drei Karten (1,3 ms je Bild, auch ohne Kutsche im Bild; Befund B34). Das Bild bleibt bitgleich. `imBild`, `imSchatten` für Prüfungen; aus: `-Dgespann.schnitt=aus` (`Gespannbild.SCHNITT`). Prüfung: `lauf.demo.KostenCheck` (K1).

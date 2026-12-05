@@ -97,4 +97,26 @@ bool netzFuss(vec3 vP, float vEta, float vWelle, float vNah, float z, out vec3 P
     return true;
 }
 
+// Seit S10c-0 (Seegang Werkbuch 120, A46): Film im Tal. Liegt das Gelände im Bild vor der Fläche der Welle (Tiefe des
+// Geländes tg größer als die des Bildpunkts), aber unter dem Ruhewasser an seinem eigenen Ort (η_Bild dort), zeigt ein Tal
+// der Welle den Grund. Dort bleibt ein Film stehen: Der Bildpunkt rückt auf den Grund (Ort Pg, Weg wg, Spiegel eg); Vorlauf
+// und Schattierung rechnen dieselbe Regel. Bis S10c lag dort der Sand als kurzer brauner Strich im Wasser und sprang mit den
+// Wellen von Bild zu Bild (B20). Nur zwischen FILM_MIN und FILM_MAX unter dem Spiegel (wasser.glsl) [G]; tiefer bleibt es
+// beim Gelände.
+bool filmImTal(vec3 d, float tg, out vec3 Pg, out float wg, out float eg) {
+    Pg = vec3(0.0);
+    wg = 0.0;
+    eg = KEIN;
+    float cosA = dot(d, vorn.xyz);
+    if (tg <= 0.0 || cosA <= 1e-4 || messAus(MESS_FILM)) return false;
+    wg = vorn.w / tg / cosA;
+    Pg = d * wg;
+    float hg = Pg.y + auge.x + auge.y * dot(Pg.xz, Pg.xz);           // Höhe des Grunds (m NHN), wie gelaende.glsl
+    int g;
+    eg = etaBild(Pg.xz, g);
+    if (eg == KEIN) return false;
+    float u = eg - hg;
+    return u > FILM_MIN && u < FILM_MAX;
+}
+
 #include "/com/dan/render/water/netz_zaehler.glsl"

@@ -216,9 +216,13 @@ public final class Bild {
      * nicht für die Physik des Laufs.
      */
     public volatile double[] windAussen;
+    /** Seit S10a, für Prüfungen: ein fester Wind fürs Bild (Ost, Nord in m/s), vor Daten und Regie; null: aus. */
+    public volatile double[] windFest;
     // Seegang (P8b): die Netze und die zwei Stände um die Szenenzeit
     private final Seegangsnetz[] see;
     private final float[][][] seeFelder;
+    // Windsee (S10a, Seegang Werkbuch 118): ohne Seegang im Archiv der Seegang aus Wind, Fetch und Tiefe; null sonst
+    private final Windseefeld windsee;
     private double seePaarA = Double.NaN, seePaarB = Double.NaN;
     // Sediment (P9b): Trübung in zwei Ständen um die Szenenzeit, vom Boden der jüngste Stand davor
     private final Bodennetz boden;
@@ -300,6 +304,9 @@ public final class Bild {
             seeFelder[k] = new float[5][sg.get(k).zellen()];
             wasser.seegang(see[k]);
         }
+        // seit S10a (SF198 A): ohne Seegang der Quelle die Windsee in denselben Netzen
+        windsee = see.length == 0 ? Windseefeld.fuer(gitter) : null;
+        if (windsee != null) for (Seegangsnetz s : windsee.netze) wasser.seegang(s);
         Gitter bg = quelle.sedimentGitter();
         if (bg != null) {
             boden = new Bodennetz(bg);
@@ -354,8 +361,14 @@ public final class Bild {
     /** Seit S6d-1: Wellenrippel rechnen und zeigen (false: wie bis S6c). */
     public boolean wellenAn = true;
 
-    /** Die Netze des Seegangs, grob zuerst (P8b). */
-    public List<Seegangsnetz> seegang() { return List.of(see); }
+    /** Die Netze des Seegangs, grob zuerst (P8b); seit S10a ohne Seegang der Quelle die der Windsee. */
+    public List<Seegangsnetz> seegang() { return see.length > 0 || windsee == null ? List.of(see) : List.copyOf(windsee.netze); }
+
+    /** Seit S10a: nur die Netze aus der Quelle (Archiv mit {@code waves.*}); leer bei Windsee. Das Nahfeld braucht ihren Nachlauf. */
+    public List<Seegangsnetz> seegangAusQuelle() { return List.of(see); }
+
+    /** Seit S10a: die Windsee (null: die Quelle hat Seegang, oder sie ist aus). */
+    public Windseefeld windsee() { return windsee; }
 
     /** Das Gitter, dessen wetAge die Nässe des Geländes gibt (null: keins), und wetAge des jüngeren Stands (s), für die Referenz (P7c). */
     public Gitter nassGitter() { return gitter.isEmpty() ? null : gitter.get(nassGitter); }
@@ -492,6 +505,15 @@ public final class Bild {
             wasser.v10 = windV;
             if (start != null) wasser.boeFaktor = boeFaktor(t, ost, nord, Math.hypot(windU, windV));
         }
+        double[] wf = windFest;                                             // seit S10a: für Prüfungen
+        if (wf != null) {
+            windU = wf[0];
+            windV = wf[1];
+            wasser.u10 = windU;
+            wasser.v10 = windV;
+            if (start != null) wasser.boeFaktor = boeFaktor(t, ost, nord, Math.hypot(windU, windV));
+        }
+        if (windsee != null) windsee.zu(paarA, paarB, windU, windV);        // seit S10a: nach dem Wind des Bilds
         return !Double.isNaN(paarA);
     }
 
@@ -860,6 +882,7 @@ public final class Bild {
         }
         for (int k = 0; k < gitter.size(); k++) spiegel[k].stand(ts, eta[k], age[k], h[k]);
         if (!gitter.isEmpty()) System.arraycopy(age[nassGitter], 0, nassJung, 0, nassJung.length);
+        if (windsee != null) windsee.stand(ts, h);                          // seit S10a
         gesetzt++;
         return true;
     }

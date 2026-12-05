@@ -1,0 +1,54 @@
+#version 460
+// bq_rechts.comp – physics.boussinesq (WS2): rechte Seiten E, F, G je Zelle (Flüsse, ausgeglichenes Bodengefälle,
+// Glieder der Dispersion, Reibung explizit wo die Dispersion gilt) und die Kreuzglieder F*, G* (wie Referenz).
+#include "/com/dan/physics/boussinesq/gpu/bq_gemein.glsl"
+layout(local_size_x = 64) in;
+float eta(int i, int j) { return sf(F_W, id(i, j)) - K.s; }
+void main() {
+    int c = int(gl_GlobalInvocationID.x);
+    if (c >= K.n) return;
+    int i = c % K.nx, j = c / K.nx;
+    int jn = periodisch() ? j + 1 : j + 1;
+    // Flächen: West (i), Ost (i + 1), Süd (j), Nord (j + 1); in y periodisch ist Fläche ny dieselbe wie 0
+    float mW = fx(0, i, j), pW = fx(2, i, j), tW = fx(3, i, j);
+    float mE = fx(0, i + 1, j), pE = fx(1, i + 1, j), tE = fx(3, i + 1, j);
+    float mS = fy(0, i, j), qS = fy(2, i, j), tS = fy(3, i, j);
+    float mN = fy(0, i, jn), qN = fy(1, i, jn), tN = fy(3, i, jn);
+    vec4 rE = rek(i, j, 0, 1.0), rW = rek(i, j, 0, -1.0), rN = rek(i, j, 1, 1.0), rS = rek(i, j, 1, -1.0);
+    float sx = -G * 0.5 * (rE.y + rW.y) * ((rE.x - rE.y) - (rW.x - rW.y)) / K.dx;
+    float sy = -G * 0.5 * (rN.y + rS.y) * ((rN.x - rN.y) - (rS.x - rS.y)) / K.dy;
+    float e = -(mE - mW) / K.dx - (mN - mS) / K.dy;
+    float f = -(pE - pW) / K.dx - (tN - tS) / K.dy + sx;
+    float g = -(tE - tW) / K.dx - (qN - qS) / K.dy + sy;
+    float fs = 0.0, gs = 0.0;
+    if (sf(F_DISP, c) > 0.5) {
+        float dd = sf(F_D, c), dX = sf(F_DX, c), dY = sf(F_DY, c), dx = K.dx, dy = K.dy;
+        float e0 = eta(i, j), exp1 = eta(i + 1, j), exm1 = eta(i - 1, j), eyp1 = eta(i, j + 1), eym1 = eta(i, j - 1);
+        float epp = eta(i + 1, j + 1), epm = eta(i + 1, j - 1), emp = eta(i - 1, j + 1), emm = eta(i - 1, j - 1);
+        float exx = (exp1 - 2.0 * e0 + exm1) / (dx * dx), eyy = (eyp1 - 2.0 * e0 + eym1) / (dy * dy);
+        float exy = (epp - emp - epm + emm) / (4.0 * dx * dy);
+        float exxx = (eta(i + 2, j) - 2.0 * exp1 + 2.0 * exm1 - eta(i - 2, j)) / (2.0 * dx * dx * dx);
+        float eyyy = (eta(i, j + 2) - 2.0 * eyp1 + 2.0 * eym1 - eta(i, j - 2)) / (2.0 * dy * dy * dy);
+        float exyy = (epp - 2.0 * exp1 + epm - emp + 2.0 * exm1 - emm) / (2.0 * dx * dy * dy);
+        float exxy = (epp - 2.0 * eyp1 + emp - epm + 2.0 * eym1 - emm) / (2.0 * dx * dx * dy);
+        float bg = B * G * dd;
+        f += B * G * dd * dd * dd * (exxx + exyy) + dd * dX * (2.0 * bg * exx + bg * eyy) + dd * dY * bg * exy;
+        g += B * G * dd * dd * dd * (eyyy + exxy) + dd * dY * (2.0 * bg * eyy + bg * exx) + dd * dX * bg * exy;
+        float qxy = (sf(F_Q, id(i + 1, j + 1)) - sf(F_Q, id(i + 1, j - 1)) - sf(F_Q, id(i - 1, j + 1)) + sf(F_Q, id(i - 1, j - 1))) / (4.0 * dx * dy);
+        float pxy = (sf(F_P, id(i + 1, j + 1)) - sf(F_P, id(i + 1, j - 1)) - sf(F_P, id(i - 1, j + 1)) + sf(F_P, id(i - 1, j - 1))) / (4.0 * dx * dy);
+        float qx = (sf(F_Q, id(i + 1, j)) - sf(F_Q, id(i - 1, j))) / (2.0 * dx), qy = (sf(F_Q, id(i, j + 1)) - sf(F_Q, id(i, j - 1))) / (2.0 * dy);
+        float px = (sf(F_P, id(i + 1, j)) - sf(F_P, id(i - 1, j))) / (2.0 * dx), py = (sf(F_P, id(i, j + 1)) - sf(F_P, id(i, j - 1))) / (2.0 * dy);
+        fs = (B + 1.0 / 3.0) * dd * dd * qxy + dd / 6.0 * (dX * qy + dY * qx);
+        gs = (B + 1.0 / 3.0) * dd * dd * pxy + dd / 6.0 * (dY * px + dX * py);
+        float h = sf(F_W, c) - sf(F_Z, c), P = sf(F_P, c), Q = sf(F_Q, c);
+        float fr = G * K.manning * K.manning / pow(h, 1.0 / 3.0), sp = sqrt(P * P + Q * Q) / (h * h);
+        f -= fr * P * sp;
+        g -= fr * Q * sp;
+    }
+    ss(F_E + K.e0, c, e);
+    ss(F_F + K.e0, c, f);
+    ss(F_G + K.e0, c, g);
+    ss(F_FS + K.fs0, c, fs);
+    ss(F_GS + K.fs0, c, gs);
+    ss(F_ET, c, e);
+}

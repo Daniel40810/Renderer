@@ -129,6 +129,11 @@ public final class Buehne implements AutoCloseable {
     private final com.dan.render.bewuchs.Bewuchsbild bewuchs;
     /** Seit P13c: die Brandung an den Böschungen (null: das Gebiet hat keine Kanten, {@code brandung/kanten.txt}). */
     private final com.dan.render.brandung.Brandungsbild brandung;
+    /** Seit S10b: das Feld des Uferbands und sein Bildteil (legt den Puffer ab); aus mit {@code -Dlauf.uferband=aus}. */
+    private Uferfeld uferfeld;
+    private com.dan.render.water.Uferbild uferbild;
+    private Naessefeld naessefeld;
+    private com.dan.render.terrain.Naessebild naessebild;
     private final Stoppuhr stoppuhr;
     /** Ohne Fenster: das Ziel der Standbilder. */
     private com.dan.core.gpu.Bild ausgabe;
@@ -246,6 +251,25 @@ public final class Buehne implements AutoCloseable {
             }
             laden.schritt(SCHRITTE[8], ANTEILE[7]);
             wasser = halte(new Wasserbild(g, konto));
+            // seit S10b (Seegang Werkbuch 119): das Uferband – Feld um das Auge aus dem Spiegel, dem Gelände und dem Seegang
+            Wasserbild wu = wasser;
+            uferfeld = new Uferfeld(gelaende, wu::spiegelbild, () -> wu.seegang ? wu.seeNetze() : java.util.List.of());
+            Uferfeld uf = uferfeld;
+            // seit S10d: Wind und Häuser für den Windschatten
+            uf.windQuelle = () -> new double[] {wu.u10, wu.v10};
+            try {
+                File bauO = new File(gb, "bau");
+                if (new File(bauO, com.dan.core.szene.Bauten.DATEI).isFile()) uf.bauten = com.dan.core.szene.Bauten.lies(bauO);
+            } catch (java.io.IOException e) {
+                System.out.println("Uferfeld: keine Häuser für den Windschatten: " + e);
+            }
+            uferbild = halte(new com.dan.render.water.Uferbild(g, konto, uf::feld, () -> wu.zeit, () -> new double[] {wu.u10, wu.v10}));
+            // seit S10c (Seegang Werkbuch 120): die Nässe mit Gedächtnis – das Feld aus den Ständen der Quelle des Szenarios,
+            // auf die Karte vor das Gelände
+            naessefeld = new Naessefeld(gelaende, () -> { Bild bi = bild; return bi != null ? bi.quelle : null; }, () -> wu.zeit);
+            Naessefeld nf = naessefeld;
+            nf.ufer = uf::aktiv;                                                // seit A48: der Auflauf je Zelle aus dem Uferband
+            naessebild = halte(new com.dan.render.terrain.Naessebild(g, konto, nf::feld, () -> wu.zeit, this::naesseWetter));
             laden.schritt(SCHRITTE[9], ANTEILE[8]);
             // seit P13c: die Brandung (Brecher, Auflauf, Gischt) an den Kanten; aus mit -Dlauf.brandung=aus
             com.dan.render.brandung.Brandungsbild br = com.dan.render.brandung.Brandungsbild.aus(g, konto, gb);
@@ -396,6 +420,9 @@ public final class Buehne implements AutoCloseable {
         }
         g.ruhe();
         for (Spiegel s : wasser.netze()) wasser.weg(s.gitter.name);
+        wasser.seegangWeg();                                                // seit S10a (B1): auch die Netze des Seegangs
+        if (uferfeld != null) uferfeld.vergiss();                           // seit S10b
+        if (naessefeld != null) naessefeld.vergiss();                       // seit S10c
         try {
             if (l != null) l.close();
             if (a != null) a.close();
@@ -443,6 +470,10 @@ public final class Buehne implements AutoCloseable {
         }
         wasser.optik.schwebstoff = Double.isNaN(s.schwebstoff) ? new com.dan.core.szene.Wasseroptik().schwebstoff : s.schwebstoff;
         bild = new Bild(q, gebiet, wasser, gelaendebild);
+        // seit S10a: ohne Fenster (Prüfungen, Filme, Standbilder) rechnet die Windsee im Faden des Bilds – wiederholbar
+        if (ausgabe != null && bild.windsee() != null) bild.windsee().synchron = true;
+        if (uferfeld != null) uferfeld.synchron = ausgabe != null;          // seit S10b: ebenso das Feld des Uferbands
+        if (naessefeld != null) naessefeld.synchron = ausgabe != null;      // seit S10c: und das der Nässe
         bild.start = uhr.start;                                            // seit S8b: die Böe aus ERA5 für die Katzenpfoten
         messquelle = new Messquelle(q, s.live() ? null : s.archiv);
         schnittAn = false;
@@ -468,7 +499,7 @@ public final class Buehne implements AutoCloseable {
         szenario = s;
         if (wetterDerSzene) wetterAusSzene(s);                               // seit Wetter W4 (WF29 A)
         // seit S3d: die neue Fläche des Seegangs in der Anwendung (nur aus einem Archiv; die Bildschleife baut sie)
-        wart().szenario(s.live() ? null : s.archiv.toPath(), bild.seegang(), raffer);   // seit S3d-2 mit dem Zeitraffer (SF39 A)
+        wart().szenario(s.live() ? null : s.archiv.toPath(), bild.seegangAusQuelle(), raffer);   // seit S3d-2 mit dem Zeitraffer (SF39 A); seit S10a ohne die Windsee
         flotteNeu(s);                                                       // seit S7b-2: die Schwimmer des Szenarios
         kutschenNeu(s);                                                     // seit K3: die Pferdebusse (nach den Fähren)
         if (lauf != null) lauf.takt.laufen(uhr);
@@ -626,6 +657,7 @@ public final class Buehne implements AutoCloseable {
                 if (brandung != null) brandung.kammgischt = wart().kammgischt();   // seit S5b-2: Gischt aus den Walzen
                 if (brandung != null) brandung.fuesse = wart().fusswellen();       // seit S5b-4: Kämme am Fuß der Kanten
                 wart().vorBild(bk, ts, n);                                      // seit S3d: Bau, Anlass, Überblenden
+                uferTon(bk, ts, lauf != null ? gewollt : uhr.zeitraffer);        // seit S10d: der Ton am Ufer
                 long nKarte = System.nanoTime();
                 flaeche.bild(null, 0, (c, ziel) -> {
                     // Das Bildziel folgt der Swapchain, wie sie für dieses Bild gebaut ist (die Fläche baut beim Holen
@@ -1019,8 +1051,10 @@ public final class Buehne implements AutoCloseable {
         if (sb != null) l.add(sb);
         // seit K3 (Werkbuch HalligHooge 181): die Pferdebusse wie die Schwimmer (zeichnen sich in die Karte des Schattens)
         com.dan.render.gespann.Gespannbild gsb = gespannbild;
-        if (gsb != null) l.add(gsb);
+        if (gsb != null && gespannAn) l.add(gsb);                            // seit L8m: abschaltbar zum Messen
         // seit P13c: die Brandung nach dem Wasser (dessen Tiefe verdeckt die Brecher unter der Fläche), vor dem Himmel
+        if (uferbild != null) l.add(uferbild);                              // seit S10b: legt das Uferband für Gelände und Wasser ab
+        if (naessebild != null) l.add(naessebild);                          // seit S10c: legt die Nässe für das Gelände ab
         l.add(gelaendebild);
         if (seegangTeil != null) l.add(seegangTeil);                        // seit S3c: die Clipmap des Seegangs vor dem Wasser
         l.add(wasser);
@@ -1138,6 +1172,23 @@ public final class Buehne implements AutoCloseable {
         }
     }
 
+    /** Seit S10b: das Feld des Uferbands (null: keins). */
+    public Uferfeld uferfeld() { return uferfeld; }
+
+    /** Seit L8i (Befund B33): das Bildteil des Uferbands (sein Puffer auf der Karte); null ohne. */
+    public com.dan.render.water.Uferbild uferbild() { return uferbild; }
+
+    /** Seit S10c: das Feld der Nässe (null: keins). */
+    public Naessefeld naessefeld() { return naessefeld; }
+
+    /** Seit S10c: die Trocknungszeiten aus dem Wetter (null ohne Wetter: die Bezugswerte in core.szene.Naesse). */
+    private com.dan.core.szene.Naesse.Wetter naesseWetter() {
+        Wetterlage wl = wetterlage;
+        if (wl == null || !wl.werte.an) return null;
+        com.dan.render.wetter.Wetterwerte w = wl.werte;
+        return com.dan.core.szene.Naesse.wetter(w.temperatur, w.taupunkt, Math.hypot(w.windOst, w.windNord), w.sinSonne, w.bedeckung);
+    }
+
     /** Seit S6b-2: der Auflauf am Blick (null: keiner). */
     public Auflauf auflauf() { return wart().auflauf; }
 
@@ -1180,9 +1231,18 @@ public final class Buehne implements AutoCloseable {
 
     /** Seit S9f: {@link #NETZ_ERWARTET_M}, solange die erste Fläche des Seegangs im Bau ist (Seegang an), sonst NaN. */
     private double brandungNetzErwartet() {
+        Bild bi = bild;
+        if (bi != null && bi.windsee() != null) return BRANDUNG_OHNE_BRECHER_M;
         Flaechenwart fw = flaechenwart;
         return fw != null && wasser.seegang && fw.ersteFlaecheKommt() ? NETZ_ERWARTET_M : Double.NaN;
     }
+
+    /**
+     * Seit S10a (Seegang Werkbuch 118, Befund L8a): Szenen mit Windsee haben kein Netz des Seegangs. Die Brecher aus P13c
+     * (Blöcke von 25 m längs der Kanten) zeigten sich dort als Platten auf dem Wasser; bis zum Uferband (S10b) bleiben sie
+     * weg, als läge überall das Netz (m, halbe Weite um das Auge). Die Gischt bleibt.
+     */
+    public static final double BRANDUNG_OHNE_BRECHER_M = 1e6;
 
     /** Seit P13c: Gerät und Konto der Bühne (für Proben auf der Karte). */
     public Geraet geraet() { return g; }
@@ -1555,7 +1615,7 @@ public final class Buehne implements AutoCloseable {
         if (regie && bi != null && w.an) bi.windAussen = new double[] {w.windOst, w.windNord};
         Wasserbild wb = wasser;
         if (wb != null) {
-            wb.regen = w.an ? w.regen + 4 * w.hagel : 0;                     // Hagel spritzt wie kräftiger Regen [G]
+            wb.regen = w.an && regenRingeAn ? w.regen + 4 * w.hagel : 0;     // Hagel spritzt wie kräftiger Regen [G]; seit L8m abschaltbar
             wb.regenUhr = wetterImStandbild ? tS : wetterUhr;
         }
         if (!w.an) {
@@ -1798,6 +1858,9 @@ public final class Buehne implements AutoCloseable {
      * {@code core.szene.Tonereignisse}; hier für das Steuerhaus, das {@code core.szene} nicht einbindet).
      */
     public static final String TRITT = com.dan.core.szene.Tonereignisse.TRITT;
+    /** Seit S10d: die Arten des Tons am Ufer (wie {@code core.szene.Tonereignisse}; für das Steuerhaus). */
+    public static final String SCHWAPPEN = com.dan.core.szene.Tonereignisse.SCHWAPPEN, KLATSCHEN = com.dan.core.szene.Tonereignisse.KLATSCHEN,
+            GLUCKSEN = com.dan.core.szene.Tonereignisse.GLUCKSEN;
 
     /** Die Böden der Tritte in der Folge der Stimmen des Tons. */
     public static String[] trittBoeden() { return com.dan.core.szene.Tonereignisse.TRITT_BODEN.clone(); }
@@ -2091,6 +2154,11 @@ public final class Buehne implements AutoCloseable {
 
     private volatile Kutschen kutschen;
     private volatile com.dan.render.gespann.Gespannbild gespannbild;
+    /**
+     * Seit L8m (Seegang Werkbuch 128, SF212 A): zum Messen der Kosten – aus: die Gespanne werden nicht gezeichnet (sie fahren
+     * weiter), die Ringe des Regens auf dem Wasser fehlen. Vorgabe an; die Anwendung schaltet sie nicht.
+     */
+    public volatile boolean gespannAn = true, regenRingeAn = true;
     private com.dan.core.gitter.Gelaende.Abfrage kutschenBoden;
 
     /** Seit K3 (Werkbuch HalligHooge 181): die Pferdebusse des Szenarios (null: keine). */
@@ -2182,6 +2250,23 @@ public final class Buehne implements AutoCloseable {
             for (double[] x : k.tritte()) tonEreignisse.melde("Huf " + Kutschen.BELAG[(int) x[3]], x[0], x[1], x[2], x[4], ts);
         } catch (RuntimeException e) {
             fehler = "Kutschen: " + e;
+        }
+    }
+
+    /** Seit S10d (Seegang Werkbuch 122): der Ton am Ufer – Schwappen, Klatschen, Glucksen aus dem Uferband nah am Auge. */
+    public final Uferton uferton = new Uferton();
+    /** Seit S10d: Ton am Ufer an ({@code -Dlauf.uferton=aus}). */
+    public volatile boolean uferTonAn = !"aus".equalsIgnoreCase(System.getProperty("lauf.uferton", "an"));
+
+    /** Seit S10d: je Bild der Ton am Ufer (Prüfungen dürfen es ebenso rufen). */
+    public void uferTon(Blick bk, double ts, double zeitraffer) {
+        Uferfeld uf = uferfeld;
+        Wasserbild wb = wasser;
+        if (!uferTonAn || uf == null || wb == null || bk == null) return;
+        try {
+            uferton.bild(uf.aktiv(), bk.ost, bk.nord, wb.zeit, zeitraffer, new double[] {wb.u10, wb.v10}, tonEreignisse);
+        } catch (RuntimeException e) {
+            fehler = "Uferton: " + e;
         }
     }
 
@@ -2505,6 +2590,7 @@ public final class Buehne implements AutoCloseable {
         kutschenBild(ts, uhr.zeitraffer, dt);                               // seit K3
         Blick bk = kameraBlick(bk0, dt, ts);
         bk.groesse(breite, hoehe);
+        uferTon(bk, ts, uhr.zeitraffer);                                    // seit S10d: der Ton am Ufer
         Instant jetzt = uhr.bei(ts);
         Zustand z = new Zustand();
         z.blick = bk;

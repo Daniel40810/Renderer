@@ -1,0 +1,28 @@
+#version 460
+// uferprobe.comp – lauf.demo (S10b, Seegang Werkbuch 119): rechnet das Uferband (core/gpu/uferband.glsl) an gegebenen
+// Orten, für UferbandCheck (Teil 3: Karte gegen core.szene.Uferband). Je Ort (q Ost, q Nord relativ zum Auge, z oder h₀,
+// Art: 0 Land, 1 Wasser) drei vec4: Land uf, ub, (da, 0, 0, 0); Wasser (Schaum, Gewicht, 0, 0), 0, (1, 0, 0, 0).
+// Push: x Zahl der Orte.
+#define UFER_BINDUNG 0
+#include "/com/dan/core/gpu/uferband.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 1, std430) readonly buffer Orte { vec4 ort[]; };
+layout(set = 0, binding = 2, std430) writeonly buffer Aus { vec4 aus[]; };
+layout(push_constant) uniform Push { ivec4 p; };
+void main() {
+    int i = int(gl_GlobalInvocationID.x);
+    if (i >= p.x) return;
+    vec4 o = ort[i];
+    if (o.w < 0.5) {
+        vec4 uf, ub;
+        bool da = ufLand(o.xy, o.z, uf, ub);
+        aus[3 * i] = uf;
+        aus[3 * i + 1] = ub;
+        aus[3 * i + 2] = vec4(da ? 1.0 : 0.0, 0.0, 0.0, 0.0);
+    } else {
+        float g, w = ufSurf(o.xy, o.z, g);
+        aus[3 * i] = vec4(w, g, 0.0, 0.0);
+        aus[3 * i + 1] = vec4(0.0);
+        aus[3 * i + 2] = vec4(1.0, 0.0, 0.0, 0.0);
+    }
+}

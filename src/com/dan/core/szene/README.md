@@ -191,3 +191,44 @@ Schreibweise der Seekarte (`Fl(2) G 9s`, `Q`, `VQ`, `LFl`, `Iso`, `Oc(2)`, `Mo(A
 weichem Rand von 0,05 s [G]. Blitz 0,5 s, langer Blitz 2 s, Q 1 s Periode (0,3 s an), VQ 0,5 s (0,2 s an), Morse-Punkt
 0,5 s, Strich 1,5 s, Pause zwischen den Blitzen einer Gruppe 1 s [G]. `blitzeJePeriode()` zählt an der Funktion (Prüfung),
 `rgb()` gibt die Farbe (linear).
+
+## Seit S10a (Seegang Werkbuch 118)
+
+`Seegangsnetz.kraeuselImVektor` und `stand(…, kraeusel)`: In Netzen der Windsee trägt die Länge des Richtungsvektors den
+Faktor der Kräusel (0 … 1). Wer die Richtung liest, normiert sie (Brandung, Proben, Fläche); unverändert für Archive.
+
+## Seit S10b (Seegang Werkbuch 119)
+
+| Klasse | Was |
+|---|---|
+| `Uferband` (0.1) | das Ereignismodell des Uferbands, gleich `core/gpu/uferband.glsl`: Klassen der Periode (1 s · 1,25^c, 12), Phase φ = ω t − k₀ d̂·P_L (k sin θ nach Snellius erhalten), Höhen je Ereignis und Glied nach Rayleigh, Auflauf R = c_R R₂ √(H/Hs) mit R₂ nach Stockdon (2006) bzw. EurOtop (2018) steil, Zunge nach Shen und Meyer mit der Spitze nach Ritter, Walzen der Brandung mit √(g h). `Kopf` (je Bild: Ereignis und Glied am Auge in double zerlegt, die Karte rechnet in float nur relativ zum Auge), `Feld` (das Feld um das Auge), `kopfSchreiben` (Aufbau im Puffer), `land`, `surf`, `r2`, `stockdon` |
+
+`Seegangsnetz.fassung` (seit S10b): zählt jeden geschriebenen Stand; `lauf.Uferfeld` rechnet sein Feld neu, wenn sie sich ändert.
+
+## Seit S10c (Seegang Werkbuch 120)
+
+`Naesse`: Formeln der Nässe mit Gedächtnis wie `core/gpu/naesse.glsl` – 13 Zeiten zurück (`LAG`, 0 … 6 h), seit wann trocken (`seitTrocken`), Austrittspunkt ohne Zustand (`austritt`) und mit Zeitschritt (`austrittSchritt`, nur Prüfung), Sinken v_e = K sin β tan β / n_e (`ve`), Ort (`ort`), Albedo nass nach Lekner und Dorf (`albedoNass`), Verdunstung nach Penman (`penman`, `strahlung`, `wetter` → Trocknungszeiten), Feld (`Feld`, `feldAm`) und Kopf (`kopfSchreiben`, `KOPF` 144 Byte). Konstanten [G]: K 2e-4 m/s, n_e 0,3, Kapillarsaum 0,25 m (Schlick 1 m), Trocknen Sand 3 h und Gras 1 h bei 2 mm/Tag, Pfütze Sand 1 h, Schlick 12 h.
+
+## Seit S10d (Seegang Werkbuch 122)
+
+`Naesse`: `WERTE` 20 (fünftes vec4: Höchststand `HOCH`), `TEEK_FENSTER` 25 h in Proben alle `TEEK_SCHRITT` 30 min (Blöcke zu `TEEK_BLOCK`), `teek`, `schlickfilm`, `feldAm` mit dem Höchststand. `Uferband.schutz` (Windschatten hinter den Zellen). `Tonereignisse`: `SCHWAPPEN`, `KLATSCHEN`, `GLUCKSEN`.
+
+## Seit A48, A55, A56 (Seegang Werkbuch 123)
+
+`Naesse`: `HOCH2` (letzte Tide, `TIDE_FENSTER` 13 h), `AUFLAUF`; `TEEK_FENSTER` sieben Tage, `TEEK_SCHRITT` 10 min, `TEEK_BLOCK` 18; `halb` (Rundung auf halbe Genauigkeit, wie die Karte), `packen` (drei uvec4 je Zelle), `NIE_HALB`; seit L8e3 `oben` (Obergrenze der Masche über die vier Zellen: max η₀, max Höchststand + `OBEN_TEEK` · tan β, dazu der größte Auflauf und `OBEN_RAND`).
+
+## Seit L8f (Seegang Werkbuch 124)
+
+`Spiegelbild`: die **Front unter der Zelle** (`FRONT`, `-Dwasser.front=aus`; `kf[8q+6]`, auf der Karte `Netz.z.z`). Wo im Block der vier Zellmitten um den Ort nasse und trockene Zellen liegen, entscheidet der Anteil nass bilinear zwischen den Zellmitten plus ein Rauschen am Ort (`rausch`: Wertrauschen auf 2 und 5 Stellen je Zelle, Hash in ganzen Zahlen) gegen `FRONT_SCHWELLE` 0,35 (Rauschen ± `FRONT_RAUSCH` 0,3) [G]: darunter kein Wasser (auch in einer nassen Zelle), darüber in einer trockenen Zelle der Saum. Befund: beim Landunter lief die Wasserlinie über flachem Land, das ganz unter dem Spiegel liegt, in Treppen von 20 und 40 m (Kanten und Mitten der Zellen von G3). Einheitliche Blöcke rechnen bitgleich wie vorher.
+
+## Seit L8h (Seegang Werkbuch 124)
+
+`Uferband`: hinter dem Windschatten je Zelle das **Loch** (`loch`, `KEIN_LOCH`, `LOCH_EPS`): der Spiegel, wo die Flut des Felds die Zelle unter ihm erreicht (Sperre nicht über η₀, Gelände darunter). `Spiegelbild.LOCH` (`-Dwasser.loch=aus`; `kf[8q+7]`, Karte `Netz.z.w`) schaltet die Regel in `wasser.glsl`; `Spiegelbild.etaBild` selbst kennt das Uferband nicht. Die Front zählt seit L8h eine trockene Seitenzelle hinter einer Bauwerkskante für eine nasse Zelle wie nass (`nassBlock`), sonst bliebe an der Kante ein trockener Streifen.
+
+## Seit K3 der Kosten (Seegang Werkbuch 129)
+
+`Uferband.K3` (Vorgabe an, `-Dkosten.k3=aus`): `kopfSchreiben` setzt `ufN.w` Bit 0 – die Shader lesen das Feld je Bildpunkt einmal (core/gpu/uferband.glsl).
+
+## Seit L8p (Seegang Werkbuch 131)
+
+`Uferband.REICHWEITE` (Vorgabe 0 = ganz, `-Dkosten.reichweite=…`): Reichweite von S10 im Bild, in den Köpfen des Uferbands (ufMehr.w) und der Nässe (`Naesse.kopfSchreiben`, naMehr.z).

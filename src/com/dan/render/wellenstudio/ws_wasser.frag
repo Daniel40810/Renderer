@@ -1,0 +1,152 @@
+#version 460
+// ws_wasser.frag – render.wellenstudio (WS1, WS3): die Wasserfläche aus dem Löser. Spiegelung (Fresnel, n = 1,34) des
+// Himmels, Glanz der Sonne (GGX mit der Rauheit der kurzen Wellen), Licht aus dem trüben Wasser und vom Grund (Beer, K aus
+// dem Schwebstoff), Durchscheinen dünner Kämme, Schaum (frisch dicht, alt als Netz) und Weißwasser, wo eine Welle bricht.
+#include "/com/dan/render/wellenstudio/ws_gemein.glsl"
+layout(location = 0) in vec3 vRel;
+layout(location = 1) in vec2 vLok;
+layout(location = 2) in float vAbstand;
+layout(location = 3) in float vTiefe;
+layout(location = 4) in float vLippe;
+layout(location = 0) out vec4 farbe;
+
+void main() {
+    if (vTiefe < 2e-3) discard;
+    vec2 lok = vLok;
+    float abst = length(vRel), fuss = max(abst * bildV.z, 0.01);
+    bool innen = lok.x >= 0.0 && lok.x <= rand.x;
+    vec4 wa = wasser(lok, vAbstand, false);
+    if (innen && wa.w < 2e-3) discard;
+    vec4 B = innen ? bilinear(1, lok) : vec4(0.0);
+    vec4 C = innen ? bilinear(2, lok) : vec4(0.0, 0.0, clip.z, 0.0);
+    float h = innen ? C.z : clip.z;
+    float frisch = clamp(B.x, 0.0, 1.0), alt = clamp(B.y, 0.0, 1.0), brechen = clamp(B.w, 0.0, 1.0);
+    vec3 wz = innen ? walze(B, lok) : vec3(0.0);                      // seit WS1d: Walze (Hebung, Deckung, Mulde)
+    float roll = wz.y;
+    // ---- Normale: Fläche des Lösers + kurze Wellen (gedämpft in Walze und Schaum und im ganz Flachen)
+    float daempf = (1.0 - clamp(roll + frisch + 0.5 * alt, 0.0, 1.0)) * smoothstep(0.0, 0.3, h);
+    float rest;
+    vec2 blickL = lok - auge.xy;
+    blickL = length(blickL) > 1e-3 ? normalize(blickL) : vec2(1.0, 0.0);
+    float sinG = clamp(abs(vRel.y) / max(abst, 1e-3), 0.02, 1.0);
+    vec3 k = kurzA(lok, fuss, blickL, sinG, daempf, rest);
+    float fussL = fuss / sinG;                                          // Fuß längs des Blicks (seit WS1h)
+    vec2 grad = wa.yz + k.yz;
+    // Weißwasser: aufgewühlte Oberfläche, wo es bricht
+    float wild = roll;
+    if (wild > 0.01) {
+        float s = 0.6;
+        vec2 p = lok * 1.7 + vec2(achse.w * 0.8, 0.0);
+        grad += wild * s * (vec2(fbmF(p, 4, fussL * 1.7), fbmF(p + 5.2, 4, fussL * 1.7)) - 0.5);
+    }
+    vec3 n = normalize(richtungWelt(normalize(vec3(-grad, 1.0))));
+    vec3 v = normalize(-vRel);
+    // seit WS3: in der Lippe die Normale aus dem verschobenen Netz (die Fläche hängt über, ihre Unterseite zeigt nach unten)
+    float lippe = smoothstep(0.03, 0.25, vLippe);
+    vec3 ng = normalize(cross(dFdx(vRel), dFdy(vRel)));
+    if (dot(ng, v) < 0.0) ng = -ng;
+    if (lippe > 0.0) n = normalize(mix(n, ng, lippe));
+    if (dot(n, v) < 0.02) n = normalize(n + v * (0.02 - dot(n, v)));
+    float hgt = max(0.5, vRel.y + auge.z);
+    vec3 l = hw.sonne.xyz;
+    vec3 Es = sonneAm(l, hw.sonneE.rgb * hw.farbe.rgb, hgt);
+    vec3 Ed = Es * max(0.0, l.y) + himmelE(vec3(0.0, 1.0, 0.0));
+    // ---- Spiegelung und Glanz
+    // seit WS1d: was weder Netz noch Bildpunkt zeigen (Restvarianz σ² der kurzen Wellen), kippt die Facetten, die man sieht,
+    // zum Auge hin; so spiegelt das ferne Meer den Himmel über der Kimm (dunkler, blauer) statt des hellen Dunsts an der
+    // Kimm, wie eine glatte Fläche es täte [G]
+    vec3 vh = normalize(vec3(v.x, 0.0, v.z) + 1e-5);
+    vec3 nR = normalize(n + 1.1 * sqrt(rest) * vh);
+    float F = fresnelW(dot(nR, v));
+    vec3 r = reflect(-v, nR);
+    r.y = max(r.y, 0.005);
+    vec3 Lr = ansicht(ansichtT, normalize(r), hw.sonne.w);
+    vec3 hv = normalize(v + l);
+    float al = clamp(sqrt(2.0 * rest) + 0.02, 0.02, 0.5) + wild * 0.3;
+    float nh = max(dot(n, hv), 0.0), D = al * al / (L_PI * pow(nh * nh * (al * al - 1.0) + 1.0, 2.0));
+    float Fh = fresnelW(dot(v, hv));
+    vec3 glanz = Es * Fh * D * 0.25 / max(dot(n, v), 0.05) * step(0.0, dot(n, l));
+    // ---- Licht aus dem Wasser: Säule (trüb) und Grund
+    float sb = optik.w;
+    float K = optik.x;
+    vec3 rinf = mix(vec3(0.010, 0.022, 0.024), vec3(0.040, 0.050, 0.030), sb) * optik.y;   // R∞ je Kanal [G]
+    float cw = sqrt(max(0.0, 1.0 - (1.0 - dot(n, v) * dot(n, v)) / (1.34 * 1.34)));
+    float T = exp(-K * h * (1.0 + 1.0 / max(cw, 0.2)));
+    vec3 grund = sandV.rgb * vec3(0.5, 0.48, 0.45);
+    vec3 Lk = (rinf / L_PI * (1.0 - T) + grund / L_PI * T) * Ed;
+    // Durchscheinen: dünne, steile Kämme, die zum Auge stehen; Licht von Sonne und hellem Himmel dahinter [G]
+    float ueber = wa.x - achse.z;
+    float kamm = max(smoothstep(0.05, 0.6, ueber) * smoothstep(0.08, 0.35, length(wa.yz)), lippe) * (1.0 - 0.7 * wild);
+    vec3 nh2 = normalize(vec3(n.x, 0.0, n.z) + 1e-4);
+    float zuMir = clamp(dot(normalize(vec3(v.x, 0.0, v.z) + 1e-4), nh2), 0.0, 1.0);
+    vec3 tint = mix(vec3(0.20, 0.62, 0.46), vec3(0.42, 0.52, 0.22), sb);
+    float vorwaerts = pow(clamp(dot(-v, l) * 0.5 + 0.5, 0.0, 1.0), 3.0);
+    vec3 Lsss = schaumV.w * kamm * zuMir * tint * (0.08 * Es * (0.25 + 2.0 * vorwaerts) * max(0.05, l.y) + 0.12 * himmelE(normalize(vec3(-n.x, 0.6, -n.z))));
+    vec3 Lw = F * Lr + glanz + (1.0 - F) * (Lk + Lsss);
+    // ---- Schaum: frisch als dichte, blasige Decke, alt als Netz und Schlieren längs der Strömung (Zellrauschen in einem Raum,
+    // der mit der Strömung gestreckt ist), weich nach der Größe eines Bildpunkts (seit WS2b)
+    vec2 fl = C.xy;
+    float sp = length(fl);
+    vec2 fd = sp > 0.05 ? fl / sp : normalize(windV.xy + vec2(1e-3, 0.0));
+    vec2 q = vec2(dot(lok, fd), dot(lok, vec2(-fd.y, fd.x)));
+    q.x *= 0.8;                                                         // längs der Strömung wenig gestreckt (seit WS1g; 0,45 gab parallele Striche)
+    vec2 pw = q / max(schaumV.x, 0.05);
+    // alter Schaum als Fäden und Flecken: verwirbeltes Rauschen (Kämme des Rauschens als Fäden, seine Höhen als Flecken),
+    // statt der Zellränder von WS1b, die wie gesprungenes Eis aussahen [G]
+    float fpw = fussL / max(schaumV.x, 0.05);                            // Fuß in Einheiten von pw (seit WS1h)
+    vec2 wv = vec2(fbmF(pw * 0.35, 3, fpw * 0.35), fbmF(pw * 0.35 + 3.1, 3, fpw * 0.35));
+    vec2 p2 = pw * 0.6 + 2.2 * wv;
+    float rn = fbmF(p2, 4, fpw * 0.6);
+    // seit WS1g: Fäden dünner und nur in Flecken (Maske auf rund 6 m); vorher lagen sie gleichmäßig über der ganzen Brandungs-
+    // zone und sahen nah wie Höhenlinien aus [G]
+    float maske = smoothstep(0.35, 0.65, fbm(lok * 0.17 + vec2(3.3, 1.1), 3) / 0.875);
+    // seit WS1j: der Faden ist ein Grat (1 − |2 rn − 1|); geht das Rauschen im Filter auf seinen Mittelwert 0,5, steht der
+    // Grat überall auf 1 – nah am Auge gab das Sprenkel und Ringe (WS1i: mit schwarzem Schaum verschwinden sie). Darum: Grat
+    // nach der Ableitung im Bild geglättet, und wo die Fäden schmaler sind als zwei Bildpunkte, ihre mittlere Deckung
+    float rr = 1.0 - abs(2.0 * rn - 1.0), wr = fwidth(rr);
+    float sichtF = clamp(1.0 / (2.0 * fpw * 0.6 * 4.0) - 1.0, 0.0, 1.0);
+    float faden = mix(0.08, smoothstep(0.86 - wr, 0.97 + wr, rr) * 0.11 / (0.11 + wr), sichtF) * maske;
+    float flecken = smoothstep(0.62, 0.82, fbmF(p2 * 0.45 + 9.3, 4, fpw * 0.27));
+    float mu = clamp(schaumV.x / (2.0 * fuss / sqrt(sinG)) - 1.0, 0.0, 1.0);   // Muster sichtbar? (seit WS1e mit dem Blickwinkel)
+    float loch = fbmF(pw * 0.7, 4, fpw * 0.7);
+    // seit WS1d: frischer Schaum hinter der Walze dicht, aber löchrig; alter Schaum nur als Spitze (Fäden, wenig Flecken),
+    // nie als ganze Decke, und dunkler als frischer (Blasen zerfallen, Wasser dazwischen) [G]
+    float dicht = smoothstep(0.35, 0.8, frisch + 0.6 * (loch - 0.5)) * (0.8 + 0.2 * fbmF(pw * 3.0, 3, fpw * 3.0));
+    float spitze = max(faden * smoothstep(0.05, 0.5, alt), 0.8 * flecken * smoothstep(0.3, 0.8, alt));   // Flecken seit WS3b früher
+    spitze = mix(0.25 * alt, spitze, mu);
+    float deck = clamp(max(dicht, 0.6 * spitze * schaumV.y), 0.0, 1.0);
+    deck = mix(deck, max(0.8 * frisch, 0.2 * alt) * schaumV.y, 1.0 - mu);   // weit weg: im Mittel
+    vec3 nS = normalize(n + 0.5 * vec3(fbmF(pw * 2.0, 3, fpw * 2.0) - 0.5, 0.0, fbmF(pw * 2.0 + 3.0, 3, fpw * 2.0) - 0.5));
+    vec3 Ef = Es * max(0.0, dot(nS, l)) + himmelE(nS);
+    float alb = mix(0.75, 1.0, smoothstep(0.1, 0.6, frisch));
+    vec3 Lf = alb * optik.z / L_PI * Ef * (0.9 + 0.2 * fbmF(pw * 3.0, 2, fpw * 3.0));
+    vec3 L = mix(Lw, Lf, deck);
+    // seit WS1d: die Walze, ein Körper aus Blasen: Normale aus dem gehobenen Netz (Klumpen), fein aufgeraut; Schatten in
+    // den Mulden zwischen den Klumpen; am ausgefransten Rand scheint sie grünlich wie dünnes Wasser [G]
+    if (roll > 0.0) {
+        // seit WS1e: Normale der Klumpen aus dem Gefälle der Hebung (Differenzen über 0,12 m), nicht aus den Dreiecken des
+        // Netzes (die gaben Facetten wie zerknülltes Papier)
+        const float e = 0.12;
+        vec2 ex = vec2(e, 0.0), ey = vec2(0.0, e);
+        vec2 gw = vec2(walze(bilinear(1, lok + ex), lok + ex).x - walze(bilinear(1, lok - ex), lok - ex).x,
+                       walze(bilinear(1, lok + ey), lok + ey).x - walze(bilinear(1, lok - ey), lok - ey).x) / (2.0 * e);
+        vec3 nK = normalize(richtungWelt(normalize(vec3(-(grad + gw), 1.0))));
+        if (lippe > 0.0) nK = normalize(mix(nK, ng, lippe));
+        vec3 nW = normalize(nK + 0.25 * vec3(fbmF(lok * 6.0, 2, fussL * 6.0) - 0.37, 0.0, fbmF(lok * 6.0 + 7.7, 2, fussL * 6.0) - 0.37));
+        float mulde = wz.z;
+        float ao = mix(1.0, 0.45, smoothstep(0.35, 0.85, mulde));
+        vec3 Ew = Es * max(0.0, dot(nW, l)) * mix(1.0, 0.7, mulde) + himmelE(nW) * ao;
+        vec3 Lwalze = optik.z / L_PI * Ew * (0.95 + 0.1 * fbmF(lok * 9.0, 2, fussL * 9.0));
+        float rand0 = 1.0 - smoothstep(0.0, 0.5, roll);
+        Lwalze = mix(Lwalze, Lwalze * vec3(0.78, 0.95, 0.88), 0.5 * rand0);
+        L = mix(L, Lwalze, smoothstep(0.0, 0.85, roll));
+    }
+    // dünner Film am Rand: der Grund scheint durch, Wasser blendet weich aus
+    float film = smoothstep(2e-3, 0.03, h);
+    if (innen && film < 1.0) {
+        vec3 nN = normalize(richtungWelt(vec3(0.0, 0.0, 1.0)));
+        vec3 Lg = grund / L_PI * (Es * max(0.0, l.y) + himmelE(nN));
+        L = mix(Lg * (1.0 - F) + F * Lr, L, film);
+    }
+    farbe = vec4(min(L * hw.sonneE.w, vec3(60000.0)), 1.0);
+}

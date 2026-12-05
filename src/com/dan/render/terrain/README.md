@@ -177,3 +177,36 @@ höchstens rund 20°, ohne Wind das Doppelte [G]), deren Verlauf die Neigung mit
 ein Zehntel des Schritts ins nächste (kurz zwei Scharen übereinander). Die Phase wird in Umläufen gerechnet und vor dem
 Sinus auf einen Umlauf gekürzt. `BlickBefund` prüft seitdem Länge (10 cm ± 20 %) und Lage der Streifen im Bild
 (geglättet, Verlauf quer/längs > 2 bzw. < 0,5).
+
+## Seit S10b (Seegang Werkbuch 119)
+
+`gelaende.frag` bindet `core/gpu/uferband.glsl` (Bindung 18, Puffer `Uferband.PUFFER`, sonst ein leerer). Außerhalb des
+Rechtecks des Lösers setzt `uferAmOrt` dieselben Größen wie `swashAmOrt` aus dem Ereignismodell: Film der Zunge (ab
+0,5 mm sichtbar, voll ab 3 mm), Glanz des eben trocken gefallenen Sands (τ 4 s), Nässe unter der Hülle der letzten acht
+Ereignisse, Spülsaum an der Hülle; dazu Schaum auf der Zunge und Spitzen nach dem Rücklauf (`ufMuster`, Albedo 0,55,
+treibt mit 3 % U₁₀) [G]. Unter dem Ruhewasser nichts (dort zeichnet das Wasser; ein Film ginge als helle Albedo des
+Grunds in die Säule, Befunde L8b2 und L8b5). `uferAn` = false oder kein Puffer: wie vorher.
+
+## Seit S10c (Seegang Werkbuch 120)
+
+`Naessebild`: Bildteil vor dem Gelände; legt die Nässe mit Gedächtnis (`lauf.Naessefeld`) unter „Ufer/Naesse“ ab (Zellen über einen Zwischenpuffer, Kopf je Bild mit den Trocknungszeiten aus dem Wetter). `Gelaendebild`: Bindung 19 (`naesseAn`; ohne Feld ein leerer Puffer, dann wie vor S10c). `gelaende.frag`: `naesseAmOrt` (Sättigung, Glanz, Pfütze); Nässe als das Größere aus wetAge und Feld; mit Feld die Albedo nass nach Lekner und Dorf statt der festen Abdunklung; Glanz und Pfütze über den Film des Auflaufs (Pfütze waagerecht).
+
+## Seit S10d (Seegang Werkbuch 122)
+
+`gelaende.frag`: Teek-Linie (dunkles Treibsel mit Reet und Schalen am Höchststand + Auflauf, matt) und Schlickfilm auf Gras, das überflutet war (`naesseAmOrt`); Schaumflocken am Luv-Ufer ab Bft 7 (`schaumFlocken`, hinter der Grenze des Auflaufs, ziehen mit 0,08 U₁₀). Aus: `Gelaendebild.spurenAn` (`-Dlauf.spuren=aus`, im Kopf `sandWind.z`). `Gelaendebild` legt seine Daten und Stufen für das Wasser ab („Gelaende/Daten“, „Gelaende/Stufen“).
+
+## Seit A48, A55 (Seegang Werkbuch 123)
+
+`Naessebild` lädt die Zellen gepackt (`Naesse.packen`, 48 statt 80 Byte je Zelle). `gelaende.frag`: Auflauf aus dem Feld der Nässe; seit L8e3 liest es das Feld nur, wo der Ort unter der Obergrenze der Masche liegt (`naDrueber`); eine zweite Teek-Linie der letzten Tide, wo sie mehr als 0,15 m unter dem Höchststand blieb.
+
+## Seit L8i (Seegang Werkbuch 125)
+
+`Gelaendebild.MINDEST` (`-Dlauf.mindesthoehe=an`), Vorgabe **aus**: Das Bild liest das Gelände ohne die Mindesthöhe der Bauwerke. Die Mindesthöhe hebt zum Backen von G3 die Pixel zwischen echter Deichlinie und Kantenzug der Zellen auf die Krone; im Bild standen diese Dreiecke als flache Plateaus mit geraden Kanten auf dem 20-m-Raster vor der echten Kante (Kerben der Westspitze, Befund B34: Tiefe auf der Karte 2,9 m NHN, Gelände dort −0,3 … 1,1 m). `BildCheck` setzt sie für seine Prüfung gegen hydro wieder an.
+
+## Seit K2, K5, K6 der Kosten (Seegang Werkbuch 129, SF213 A)
+
+`gelaende.frag` ist jetzt eine Hülle um `gelaende_rumpf.glsl`; `gelaende_ohne10.frag` übersetzt denselben Rumpf mit `OHNE_S10` (nur zum Messen: `Gelaendebild.OHNE10_LADEN` mit `-Dkosten.ohne10=an`, dann `ohne10`). `Gelaendebild.kosten` (Kopf `sandWind.w`): **K2** – das Rauschen der Teek nur, wo ihr Band liegen kann (außerhalb gibt `naTeek` für jedes u genau 0), ihre Muster fern ihr Mittel ohne Rauschen, die Kräuselung auf Film und Pfütze ab einem Fuß von 0,25 … 0,5 m ausgeblendet (fern ihr Mittel) [G], die Keule des Films nur mit Film; **K5** – die Körnung des Sands nur in den Maßstäben, die der Bildpunkt auflöst (die anderen trugen genau 0 bei). Aus: `-Dkosten.k2=aus`, `-Dkosten.k5=aus`. Prüfung: `lauf.demo.KostenCheck`.
+
+## Seit L8p (Seegang Werkbuch 131)
+
+`gelaende_rumpf.glsl` `naesseAmOrt`: im Band vor der Reichweite von S10 (core/gpu `naReich`) blenden Sättigung, Glanz, Pfütze, Teek und Schlickfilm aus; jenseits wie vor S10. K7 (`gelaende_aussen.frag`) ist zurückgebaut.

@@ -1,0 +1,39 @@
+#version 460
+// ws_licht.comp – render.wellenstudio (wie render.brandung): Licht von Himmel und Boden als Kugelflächenfunktionen bis
+// Grad 2 aus der Himmelsansicht (oben 64 × 32 Richtungen, unten dasselbe); E(n) nach Ramamoorthi und Hanrahan (2001).
+#include "/com/dan/core/gpu/luft.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer Werte { Himmelswerte hw; };
+layout(std430, set = 0, binding = 1) writeonly buffer Licht { vec4 sh[9]; };
+layout(set = 0, binding = 2) uniform sampler2D ansichtT;
+shared vec3 teil[64][9];
+void kugelY(vec3 d, out float y[9]) {
+    y[0] = 0.282095; y[1] = 0.488603 * d.y; y[2] = 0.488603 * d.z; y[3] = 0.488603 * d.x;
+    y[4] = 1.092548 * d.x * d.y; y[5] = 1.092548 * d.y * d.z; y[6] = 0.315392 * (3.0 * d.z * d.z - 1.0);
+    y[7] = 1.092548 * d.x * d.z; y[8] = 0.546274 * (d.x * d.x - d.y * d.y);
+}
+void main() {
+    int a = int(gl_LocalInvocationID.x);
+    float h = hw.sonne.w;
+    vec3 s[9];
+    for (int k = 0; k < 9; k++) s[k] = vec3(0.0);
+    float phi = (float(a) + 0.5) / 64.0 * 2.0 * L_PI;
+    for (int b = 0; b < 32; b++) {
+        float cz = (float(b) + 0.5) / 32.0, sz = sqrt(1.0 - cz * cz);
+        for (int o = 0; o < 2; o++) {
+            vec3 d = vec3(sz * sin(phi), o == 0 ? cz : -cz, -sz * cos(phi));
+            vec3 L = ansicht(ansichtT, d, h);
+            float y[9];
+            kugelY(d, y);
+            for (int k = 0; k < 9; k++) s[k] += L * y[k];
+        }
+    }
+    float dw = 2.0 * L_PI / (64.0 * 32.0);
+    for (int k = 0; k < 9; k++) teil[a][k] = s[k] * dw;
+    barrier();
+    if (a < 9) {
+        vec3 t = vec3(0.0);
+        for (int i = 0; i < 64; i++) t += teil[i][a];
+        sh[a] = vec4(t, 0.0);
+    }
+}

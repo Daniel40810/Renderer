@@ -1,0 +1,26 @@
+#version 460
+// lochprobe.comp – lauf.demo (L8i, Seegang Werkbuch 125, Befund B33): liest das Uferband, wie die Karte es hat, an
+// gegebenen Orten. Je Ort ein vec4 hinein: (q Ost, q Nord relativ zum Auge, 0, 0); eins hinaus: (ufLoch, roher Wert des
+// Lochs in der nächsten Zelle, ufSchutz, Zahl der Zellen je Zeile). Push: x Zahl der Orte.
+#define UFER_BINDUNG 0
+#include "/com/dan/core/gpu/uferband.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 1, std430) readonly buffer Orte { vec4 ort[]; };
+layout(set = 0, binding = 2, std430) writeonly buffer Aus { vec4 aus[]; };
+layout(push_constant) uniform Push { ivec4 p; };
+void main() {
+    int i = int(gl_GlobalInvocationID.x);
+    if (i >= p.x) return;
+    vec2 q = ort[i].xy;
+    float roh = -2.0e30;
+    if (ufN.z != 0) {
+        vec2 u = (q - ufLage.xy) * ufLage.w;
+        ivec2 c = ivec2(floor(u));
+        int nx = ufN.x, ny = ufN.y;
+        if (c.x >= 0 && c.y >= 0 && c.x < nx && c.y < ny) {
+            int id = c.y * nx + c.x, b = 2 * nx * ny + (nx * ny) / 4;
+            roh = ufZ[b + (id >> 2)][id & 3];
+        }
+    }
+    aus[i] = vec4(ufLoch(q), roh, ufSchutz(q), float(ufN.x));
+}

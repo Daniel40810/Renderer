@@ -1,6 +1,6 @@
 # K1/K2 – das Gespann im Bild (render.gespann 0.1)
 
-Attest für `com.dan.render.gespann (K1, K2: Gespann im Bild)`, Version 0.1. Stand 28.11.2026 21:00, OpenJDK 64-Bit Server VM 21.0.11, 16 Kerne.
+Attest für `com.dan.render.gespann (K1, K2: Gespann im Bild)`, Version 0.1. Stand 04.12.2026 15:28, OpenJDK 64-Bit Server VM 21.0.11, 16 Kerne.
 
 8 Prüfsteine, 0 Verstöße. Die Grenzwerte standen vor der Messung fest; [G] heißt gesetzt.
 
@@ -20,6 +20,6 @@ Attest für `com.dan.render.gespann (K1, K2: Gespann im Bild)`, Version 0.1. Sta
 
 ## Befund
 
-- 2 Bilder zur Sichtprüfung: Laufzeit 9,8 s
+- 2 Bilder zur Sichtprüfung: Laufzeit 11,8 s
 
 Alles in Ordnung.

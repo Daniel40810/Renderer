@@ -1,0 +1,71 @@
+#version 460
+// ws_gischt.comp – render.wellenstudio (WS3): Gischt als Teilchen. modus 0: je Zelle neue Tropfen, wo eine Welle bricht
+// (Stärke und Alter nach Kennedy, Front aus ws_feld.comp), nach Zufall mit der Rate × Stärke × dt; Start am Kamm, mit der
+// Geschwindigkeit der Welle nach vorn und 1,5 bis 5 m/s nach oben [G]. modus 1: je Tropfen Schwerkraft und Reibung zum
+// Wind (dv/dt = −k (v − Wind) + g), Alter; tot nach der Lebenszeit. Teilchen je zwei vec4: (ξ, ζ, y, Alter), (vξ, vζ, vy,
+// Größe); Alter < 0: frei. Ein Zähler (atomar) verteilt die neuen im Ring.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Feld { vec4 FE[]; };
+layout(std430, binding = 1) buffer Teilchen { vec4 T[]; };
+layout(std430, binding = 2) buffer Zaehler { uint zaehler; };
+layout(push_constant) uniform P {
+    int nx, ny, modus, nMax;
+    float dt, dx, dy, rate;
+    float windXi, windZeta, s, zeit;
+    int schritt, jede, frei0, frei1;
+} K;
+uint hashU(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+float rnd(uint a, uint b) { return float(hashU(hashU(a * 747796405u + b) ^ uint(K.schritt) * 2891336453u) >> 8) * (1.0 / 16777216.0); }
+void main() {
+    uint id = gl_GlobalInvocationID.x;
+    if (K.modus == 0) {
+        int nzx = (K.nx + K.jede - 1) / K.jede, nzy = (K.ny + K.jede - 1) / K.jede;
+        if (id >= uint(nzx * nzy)) return;
+        int i = int(id) % nzx * K.jede, j = int(id) / nzx * K.jede;
+        int c = j * K.nx + i;
+        vec4 A = FE[4 * c], B = FE[4 * c + 1], C = FE[4 * c + 2], D = FE[4 * c + 3];
+        float st = B.w, h = C.z;
+        if (st < 0.25 || h < 0.08) return;
+        // seit WS1e: Gischt fast nur, wo eine Welle gerade zu brechen beginnt (Alter < 1,5 s: ws_feld.comp setzt dann Kamm und
+        // Tal in D); die laufende Walze (Schwall) wirft wenig. Vorher warf jede Walze, eine lange Brecherlinie stand als
+        // Nebelwand vor der Kimm [G]
+        bool jung = D.z - D.w > 0.15;
+        float erwartet = K.rate * st * st * K.dt * float(K.jede * K.jede) * (jung ? 1.0 : 0.08);
+        int n = int(floor(erwartet + rnd(uint(c), 1u)));
+        n = min(n, 24);
+        vec2 g = A.zw;
+        float gl = length(g);
+        vec2 d = gl > 1e-3 ? -g / gl : vec2(1.0, 0.0);
+        float cw = sqrt(9.81 * max(h, 0.1));
+        float kamm = max(D.z, A.x), H = max(0.1, D.z - D.w);
+        for (int q = 0; q < n; q++) {
+            uint slot = atomicAdd(zaehler, 1u) % uint(K.nMax);
+            uint s = uint(c) * 31u + uint(q);
+            float r1 = rnd(s, 2u), r2 = rnd(s, 3u), r3 = rnd(s, 4u), r4 = rnd(s, 5u), r5 = rnd(s, 6u);
+            vec2 p = (vec2(float(i), float(j)) + vec2(rnd(s, 7u), rnd(s, 8u)) * float(K.jede)) * vec2(K.dx, K.dy);
+            float y = mix(A.x, kamm, 0.6 + 0.4 * r1) + 0.05;
+            vec2 vh = d * cw * (0.4 + 0.7 * r2) + vec2(r4 - 0.5, r5 - 0.5) * 1.2;
+            float vy = (1.5 + 3.5 * r3 * r3) * (0.6 + 0.6 * min(1.0, H));
+            bool nebel = r1 > 0.95;                                     // seit WS1e: 5 % Nebel statt 15 %
+            float groesse = nebel ? 0.25 + 0.5 * r4 : 0.004 + 0.012 * r5;   // Tropfen seit WS1f 4–16 mm (vorher bis 6,5 cm: im Tele runde Scheiben) [G]
+            T[2 * slot] = vec4(p, y, 0.0);
+            T[2 * slot + 1] = vec4(vh, vy * (nebel ? 0.5 : 1.0), nebel ? -groesse : groesse);
+        }
+    } else {
+        if (id >= uint(K.nMax)) return;
+        vec4 a = T[2 * id], b = T[2 * id + 1];
+        if (a.w < 0.0) return;
+        bool nebel = b.w < 0.0;
+        float k = nebel ? 2.5 : 0.8 + 2.0 * rnd(id, 9u);
+        vec3 wind = vec3(K.windXi, K.windZeta, 0.0);
+        vec3 v = b.xyz, p = a.xyz;
+        vec3 acc = -k * (vec3(v.xy, v.z) - vec3(wind.xy, 0.0)) + vec3(0.0, 0.0, nebel ? -0.6 : -9.81);
+        v += acc * K.dt;
+        p += vec3(v.xy, v.z) * K.dt;
+        float alter = a.w + K.dt, leben = nebel ? 3.0 : 1.6;
+        if (alter > leben || p.z < K.s - 3.0) alter = -1.0;
+        T[2 * id] = vec4(p, alter);
+        T[2 * id + 1] = vec4(v, b.w);
+    }
+}

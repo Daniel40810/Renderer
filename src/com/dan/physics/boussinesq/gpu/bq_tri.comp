@@ -1,0 +1,37 @@
+#version 460
+// bq_tri.comp – physics.boussinesq (WS2): P aus U je Zeile (modus 0, ny Fäden) oder Q aus V je Spalte (modus 1, nx
+// Fäden), tridiagonal nach Thomas: (−k1 + k2) P_{i−1} + (1 + 2 k1) P_i + (−k1 − k2) P_{i+1} = U_i mit
+// k1 = (B + 1/3) d² / Δ², k2 = d d_x / (6 Δ); ohne Dispersion P = U (wie Referenz).
+#include "/com/dan/physics/boussinesq/gpu/bq_gemein.glsl"
+layout(local_size_x = 64) in;
+void main() {
+    int t = int(gl_GlobalInvocationID.x);
+    bool zeilen = K.modus == 0;
+    int m = zeilen ? K.nx : K.ny;
+    if (t >= (zeilen ? K.ny : K.nx)) return;
+    float dl = zeilen ? K.dx : K.dy;
+    int fu = zeilen ? F_U : F_V, fp = zeilen ? F_P : F_Q, fg = zeilen ? F_DX : F_DY;
+    float ccv = 0.0, ddv = 0.0;
+    for (int k = 0; k < m; k++) {
+        int c = zeilen ? t * K.nx + k : k * K.nx + t;
+        float a = 0.0, b = 1.0, cr = 0.0;
+        if (sf(F_DISP, c) > 0.5) {
+            float d = sf(F_D, c), k1 = (B + 1.0 / 3.0) * d * d / (dl * dl), k2 = d * sf(fg, c) / (6.0 * dl);
+            a = -k1 + k2;
+            b = 1.0 + 2.0 * k1;
+            cr = -k1 - k2;
+        }
+        float r = sf(fu, c);
+        float mm = b - a * ccv;
+        ccv = cr / mm;
+        ddv = (r - a * ddv) / mm;
+        ss(F_CC, c, ccv);
+        ss(F_DD, c, ddv);
+    }
+    float p = 0.0;
+    for (int k = m - 1; k >= 0; k--) {
+        int c = zeilen ? t * K.nx + k : k * K.nx + t;
+        p = k == m - 1 ? sf(F_DD, c) : sf(F_DD, c) - sf(F_CC, c) * p;
+        ss(fp, c, p);
+    }
+}

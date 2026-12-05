@@ -17,6 +17,14 @@ public final class Tonereignisse {
     /** Arten. */
     public static final String BRECHER = "Brecher", UEBERLAUF = "Überlauf", BUGSCHLAG = "Bugschlag", TYPHON = "Typhon";
     /**
+     * Seit S10d (Seegang Werkbuch 122, SF204 A): das Ufer im Uferband ({@code lauf.Uferton}) – eine Zunge läuft auf flachem
+     * Ufer an (Schwappen; Stärke = Auflaufhöhe / {@link #SCHWAPP_HOEHE}), schlägt an eine steile Böschung (Klatschen),
+     * läuft zwischen Steinen ab (Glucksen).
+     */
+    public static final String SCHWAPPEN = "Schwappen", KLATSCHEN = "Klatschen", GLUCKSEN = "Glucksen";
+    /** Seit S10d: Auflaufhöhe (m) eines Schwappens der Stärke 1. */
+    public static final double SCHWAPP_HOEHE = 0.6;
+    /**
      * Seit HalligHooge FG3 (Werkbuch 196, F338 A): der Tritt eines Fußgängers; die Art ist {@code TRITT + " " + Boden} mit
      * einem der Böden aus {@link #TRITT_BODEN} (in der Folge der Stimmen in {@code com.dan.soundscape.Tritte}).
      */

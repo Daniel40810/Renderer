@@ -1,0 +1,50 @@
+#version 460
+// bq_zeit.comp – physics.boussinesq (WS2): Adams-Bashforth für w, U, V, dann die Erzeugungszone (Relaxation auf die
+// Einzelwellen aus WK, ab wbasis je Einzelwelle zwei vec4: (a · Anlauf, kx, ky, cos α), (sin α, Fluss-x, Fluss-y, 0) mit
+// α = φ − ω t) und der Schwamm (wie Referenz).
+#include "/com/dan/physics/boussinesq/gpu/bq_gemein.glsl"
+layout(local_size_x = 64) in;
+void main() {
+    int c = int(gl_GlobalInvocationID.x);
+    if (c >= K.n) return;
+    int i = c % K.nx, j = c / K.nx;
+    float w = sf(F_W, c) + K.dt * (K.a0 * sf(F_E + K.e0, c) + K.a1 * sf(F_E + K.e1, c) + K.a2 * sf(F_E + K.e2, c));
+    float u = sf(F_U, c) + K.dt * (K.a0 * sf(F_F + K.e0, c) + K.a1 * sf(F_F + K.e1, c) + K.a2 * sf(F_F + K.e2, c))
+            + K.b0 * sf(F_FS + K.fs0, c) + K.b1 * sf(F_FS + K.fs1, c);
+    float v = sf(F_V, c) + K.dt * (K.a0 * sf(F_G + K.e0, c) + K.a1 * sf(F_G + K.e1, c) + K.a2 * sf(F_G + K.e2, c))
+            + K.b0 * sf(F_GS + K.fs0, c) + K.b1 * sf(F_GS + K.fs1, c);
+    float x = (float(i) + 0.5) * K.dx, y = (float(j) + 0.5) * K.dy;
+    if (K.ncomp > 0 && x < K.zone) {
+        float gam = 0.5 * (1.0 + cos(3.14159265 * x / K.zone));
+        float e = 0.0, pu = 0.0, pv = 0.0;
+        for (int k = 0; k < K.ncomp; k++) {
+            vec4 A = WK[K.wbasis + 2 * k], Bk = WK[K.wbasis + 2 * k + 1];
+            float ph = A.y * x + A.z * y;
+            float cs = A.x * (cos(ph) * A.w - sin(ph) * Bk.x);           // a cos(k·x + α)
+            e += cs;
+            pu += Bk.y * cs;
+            pv += Bk.z * cs;
+        }
+        w += gam * (K.s + e - w);
+        u += gam * (pu - u);
+        v += gam * (pv - v);
+    }
+    float sig = 0.0;
+    if (!periodisch() && K.schwammY > 0.0) {
+        float d = min(y, float(K.ny) * K.dy - y);
+        if (d < K.schwammY) sig = max(sig, 3.0 * pow((K.schwammY - d) / K.schwammY, 2.0));
+    }
+    if (K.schwammOst > 0.0) {
+        float d = float(K.nx) * K.dx - x;
+        if (d < K.schwammOst) sig = max(sig, 3.0 * pow((K.schwammOst - d) / K.schwammOst, 2.0));
+    }
+    if (sig > 0.0) {
+        float k = exp(-sig * K.dt), r = max(K.s, sf(F_Z, c));
+        if (w > r) w = r + (w - r) * k;
+        u *= k;
+        v *= k;
+    }
+    ss(F_W, c, w);
+    ss(F_U, c, u);
+    ss(F_V, c, v);
+}
