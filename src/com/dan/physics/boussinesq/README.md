@@ -23,7 +23,7 @@ Das Studio setzt `dispTiefe = 5 dx`. Die Wellenzahlen der Erzeugungszone rechnet
 |---|---|
 | `Referenz` | Der Löser auf dem Prozessor (double), Referenz für die Kernels und für Prüfungen |
 | `Wellenfeld` | Einlaufender Seegang: JONSWAP mit Richtungsverteilung, Wellenzahlen in der Dispersion des Modells, Ziel der Zone |
-| `gpu.Loeser` | Derselbe Löser auf der Karte (Vulkan), Kernels `bq_*.comp`, Felder im Puffer `zustand` (`F_*` wie in `bq_gemein.glsl`) |
+| `gpu.Loeser` | Derselbe Löser auf der Karte (Vulkan), Kernels `bq_*.comp`, Felder im Puffer `zustand` (`F_*` wie in `bq_gemein.glsl`). Seit WH1 (Werkbuch Wellenstudio 12) für echtes Gelände: `anfangVerbunden()` füllt nur Senken, die mit dem seeseitigen Rand verbunden sind; `wasserstandHeben(s)` hebt oder senkt das Wasser in nassen Zellen mit (Tide), füllt trockene Zellen unter dem Spiegel neben nassen, Wellen und Flüsse bleiben. Seit WH4 (Werkbuch Wellenstudio 13) `anfangWellen()`: der Seegang von `feld` von Anfang an im ganzen Gitter (lineare Theorie: w, P, Q, U, V wie das Ziel der Zone; Hs je Zelle höchstens die halbe Tiefe), damit ein Fenster nicht erst eine bis zwei Minuten volllaufen muss |
 | `gpu/bq_filter.comp` | Shapiro-Filter 4. Ordnung (Werkzeug der Suche B22, Vorgabe aus) |
 | `demo.ReferenzPruefung` | Prüfungen der Referenz: Ruhe über unebenem Boden, Auflauf gegen Synolakis, Brechen am Hang |
 

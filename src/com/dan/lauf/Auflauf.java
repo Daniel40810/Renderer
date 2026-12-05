@@ -153,6 +153,13 @@ public final class Auflauf implements Seegangbild.Anhang, AutoCloseable {
     private final Konto konto;
     private final Feld gelaende, wasser;
     public volatile boolean an = true;
+    /**
+     * Seit WH1 (Werkbuch Wellenstudio 12): das Fenster des Wellenstudios liegt in der Anwendung und legt sein Bild unter
+     * demselben Schlüssel ab; solange rechnet der Auflauf nicht und nimmt nur sein eigenes Bild aus dem Bildziel.
+     */
+    public volatile boolean pause;
+    /** Seit WH1: der Puffer, den der Auflauf zuletzt abgelegt hat (nur den nimmt er wieder weg). */
+    private Object abgelegt;
 
     private SwashKarte karte, karteStrand, karteWatt;
     private Randwelle randwelle;
@@ -212,7 +219,7 @@ public final class Auflauf implements Seegangbild.Anhang, AutoCloseable {
      */
     public synchronized boolean vorBild(Blick b, double t, double raffer, List<Seegangsnetz> netze) {
         zeitraffer = raffer;
-        if (!an) return false;
+        if (!an || pause) return false;
         if (!(Math.abs(raffer - 1) < 1e-9)) { tVor = Double.NaN; return false; }   // SF63 A: nur bei Zeitraffer 1
         boolean neu = Double.isNaN(setzOst) || Math.hypot(b.ost - setzOst, b.nord - setzNord) > WEG_M
                 || Math.abs(Math.IEEEremainder(b.richtung - setzRichtung, 360)) > DREHUNG_GRAD
@@ -651,7 +658,7 @@ public final class Auflauf implements Seegangbild.Anhang, AutoCloseable {
 
     /** Je Bild nach der Clipmap (Seegangbild.Anhang): Antrieb und Schritte von der vorigen Zeit bis zu dieser. */
     @Override public synchronized void vorbereiten(Ablauf a, Bildziel z, SeegangKarte k, double zeit) {
-        if (!an || !aktiv() || !(Math.abs(zeitraffer - 1) < 1e-9)) { ablageWeg(z); return; }
+        if (!an || pause || !aktiv() || !(Math.abs(zeitraffer - 1) < 1e-9)) { ablageWeg(z); return; }
         try {
             bild(a, k, zeit);
             ablegen(a, z);
@@ -709,12 +716,15 @@ public final class Auflauf implements Seegangbild.Anhang, AutoCloseable {
         Swash s = swash;
         double o0 = s.weltX(0, 0), n0 = s.weltY(0, 0);
         z.puffer.put(BILD, karte.bildPuffer());
+        abgelegt = karte.bildPuffer();
         z.werte.put(BILD, new double[] {o0, n0, s.weltX(1, 0) - o0, s.weltY(1, 0) - n0, s.weltX(0, 1) - o0, s.weltY(0, 1) - n0, s.dx, s.nx, s.ny, s.bezug, karte.zeit(), KONTUR_BILD});
     }
 
     /** Seit 0.9: nimmt das Bild aus dem Bildziel (kein Rechteck oder kein Rechnen). */
     private void ablageWeg(Bildziel z) {
         if (z == null) return;
+        if (z.puffer.containsKey(BILD) && z.puffer.get(BILD) != abgelegt) return;   // seit WH1: ein fremdes Bild bleibt
+        abgelegt = null;
         z.puffer.remove(BILD);
         z.werte.remove(BILD);
     }

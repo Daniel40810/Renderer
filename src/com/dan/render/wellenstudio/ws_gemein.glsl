@@ -25,6 +25,8 @@ layout(std430, set = 0, binding = 0) readonly buffer Kopf {
     vec4 clip;           // feinster Abstand h0 (m), Zellen je Seite einer Stufe, Tiefe des Gebiets draußen (m), Anlauf (0..1)
     vec4 sandV;          // Albedo des trockenen Sands (rgb), Stärke der Rippel
     vec4 schaumV;        // Schaum: Körnung (m), Deckung, Glanz, Durchscheinen der Kämme
+    vec4 fenster;        // seit WH1: eingebettet in eine Anwendung (1/0); seit WH4 Breite des Übergangs seeseitig, an den Seiten, landwärts (m, 0: keiner)
+    vec4 rinfV;          // seit WH1b: Reflexion der Säule je Kanal wie das Wasser der Anwendung, w 1 = gesetzt
 };
 layout(std430, set = 0, binding = 1) readonly buffer Feld { vec4 FE[]; };
 layout(std430, set = 0, binding = 2) readonly buffer Wellen { vec4 WE[]; };
@@ -84,6 +86,18 @@ vec4 bikubisch(int k, vec2 lok) {
 }
 
 bool imGebiet(vec2 lok) { return lok.x >= 0.0 && lok.x <= rand.x && (rand.z > 0.5 || (lok.y >= 0.0 && lok.y <= rand.y)); }
+
+// Seit WH4 (Werkbuch Wellenstudio 13, WSF34 A, WSF35 A): eingebettet zeichnet die Anwendung die Fläche des Lösers mit ihrer
+// Optik (render.water, Bild des Auflaufs), das Studio legt im Gitter nur darüber, was die Fläche nicht kennt. Am Rand geht die
+// Fläche dort über fenster.y (seeseitig), fenster.z (an den Seiten, wo die Schwämme die Wellen auslaufen lassen) und fenster.w
+// (landwärts im offenen Wasser) Meter in das Wasser der Anwendung über (swGewicht in render.water); dieselbe Gewichtung
+// blendet die Auflage aus. Bis WH4 (seit WH1) zeichnete das Studio sein Wasser selbst und fiel im Band je Bildpunkt gewürfelt weg.
+float randGewicht(vec2 lok) {
+    float w = lok.x / max(fenster.y, 0.5);
+    if (rand.z < 0.5) w = min(w, min(lok.y, rand.y - lok.y) / max(fenster.z, 0.5));
+    if (fenster.w > 0.0) w = min(w, (rand.x - lok.x) / fenster.w);
+    return clamp(w, 0.0, 1.0);
+}
 
 // Einzelwellen draußen (seewärts): Höhe und Gefälle, Wellen kürzer als 4 Abstände des Netzes ausgeblendet
 vec3 draussen(vec2 lok, float abstand) {
@@ -246,7 +260,9 @@ vec3 kurz(vec2 lok, float fuss, float daempfung, out float rest) { return kurzA(
 // Zeit (zwei Lagen, 1,1 m und 0,45 m) [G]. Der Rand der Walze franst aus (Deckung mit Rauschen). Gibt (Hebung m, Deckung
 // 0..1, Mulde 0..1 für den Schatten zwischen den Klumpen). Netz (ws_netz.vert) und Wasser (ws_wasser.frag) rechnen gleich.
 vec3 walze(vec4 B, vec2 lok) {
-    float a = clamp(max(B.w, 0.6 * B.x), 0.0, 1.0);
+    // seit WH4: frischer Schaum aus Schaumkronen (B.z − 1, ws_feld.comp) hebt keine Walze; er liegt flach auf dem Wasser
+    // (WH1g, WH4: auf flacher Dünung schwebten die Schaumkronen als Klumpen bis 0,45 m hoch) [G]
+    float a = clamp(max(B.w, 0.6 * B.x * (1.0 - clamp(B.z - 1.0, 0.0, 1.0))), 0.0, 1.0);
     if (a < 0.02) return vec3(0.0);
     float t = achse.w;
     float n1 = fbm(lok * 0.9 + vec2(0.0, t * 0.35), 3) / 0.875;

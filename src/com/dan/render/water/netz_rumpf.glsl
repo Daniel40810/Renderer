@@ -205,7 +205,8 @@ void main() {
         vec2 gh;
         if (es != KEIN && swFlaeche(P.xz, hq, gh) != KEIN && hq >= SW_NETZ_ZEIGEN) {
             swFront = smoothstep(0.08, 0.3, min(length(gh), length(sgr)));
-            if (swFront > 0.0) swSchaum = swg * smoothstep(0.0, 0.25, swFront) * skMuster(vX0, fuss, 0.7 * swFront);
+            // seit WH4: nicht im Fenster des Wellenstudios (swN.z Bit 2), das seinen Schaum selbst darüberlegt
+            if (swFront > 0.0 && (swN.z & 4) == 0) swSchaum = swg * smoothstep(0.0, 0.25, swFront) * skMuster(vX0, fuss, 0.7 * swFront);
         }
     }
     float sw[6];

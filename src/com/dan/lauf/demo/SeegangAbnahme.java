@@ -231,8 +231,13 @@ public final class SeegangAbnahme {
      * steht und mindestens {@link #MESS_AB_S} s Szenenzeit vergangen sind (SF189 A); dann {@link #LAUF} Bilder.
      */
     static Fall einrichten(Buehne b, Szenen sz, String[] fa, int breite, int hoehe, Attest a) throws Exception {
+        return einrichten(b, sz.ansicht(fa[1]), fa, breite, hoehe, a);
+    }
+
+    /** Seit WH4 (Werkbuch Wellenstudio 13): wie oben, mit einer gegebenen Ansicht (etwa einer, die die Prüfung erst sucht). */
+    static Fall einrichten(Buehne b, Ansicht an, String[] fa, int breite, int hoehe, Attest a) throws Exception {
         Fall c = new Fall(fa);
-        c.an = sz.ansicht(fa[1]);
+        c.an = an;
         c.t0 = (Instant.parse(fa[2]).toEpochMilli() - b.uhr().start.toEpochMilli()) / 1000.0;
         c.bl0 = new Blick();
         c.an.setze(c.bl0, b.gelaende, b.utm(), b.uhr().bei(c.t0));

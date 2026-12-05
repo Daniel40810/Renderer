@@ -225,6 +225,19 @@ Seit S6c-2b (Seegang Werkbuch 83, Befund L4o: an der Böschung ein helles Band m
   Gewicht): Sie gehören zu den Wellen der Synthese, die dort der Löser ersetzt (L4r: große, glatte Flecken auf 2–3 m
   tiefem Wasser im Rechteck).
 
+## Seit WH4 (Werkbuch Wellenstudio 13, WSF34 A, WSF35 A): das Fenster des Wellenstudios
+
+Das Fenster des Wellenstudios (`lauf.Studiofenster`) legt sein Bild im Aufbau des Auflaufs ab, mit dem Wasser über dem Grund
+– das Wasser der Bühne zeichnet dort die Fläche des Boussinesq-Lösers mit seiner Optik, das Studio legt Lippe, Schaum, Walze
+und Gischt darüber. Wert 12 der Werte (`sw[12]`) setzt Bits in `swN.z` (Bit 0 bleibt „gesetzt“):
+- Bit 3 (8): Übergänge wie die Schwämme des Lösers – seeseitig `SW_BAND` (8 m), an den Seiten `SW_BAND_SEITE` (30 m);
+- Bit 1 (2): auch landwärts über `SW_BAND_OST` (40 m), im offenen Wasser;
+- Bit 2 (4): kein Weißwasser an der Front (`netz_rumpf.glsl`).
+
+`wasser.frag` (der Weg ohne Netz, weiter vom Auge) nimmt im Rechteck seit WH4 dieselben Regeln wie das Netz: Höhen der langen
+Wellen der Synthese × (1 − Gewicht) (ihre aufgelöste Varianz und die Restvarianz bleiben), Neigung des Lösers, Schaum der
+Statistik × (1 − Gewicht). Bis WH4 kam das Rechteck des Auflaufs dort kaum vor (es liegt nah am Auge, wo das Netz zeichnet).
+
 ## Seit S6e (Seegang Werkbuch 85, A21): die Fläche des Lösers als B-Spline
 
 - `swFlaeche` (wasser.glsl) nimmt Stand und Wasser als **quadratischen B-Spline über 3 × 3 Zellen** um die nächste Mitte (bis S6d bilinear).

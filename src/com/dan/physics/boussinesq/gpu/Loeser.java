@@ -127,6 +127,82 @@ public final class Loeser implements AutoCloseable {
         schritte = 0;
     }
 
+    /**
+     * Seit WH1 (Werkbuch Wellenstudio 12): wie {@link #anfang}, aber voll ist nur, was unter dem Spiegel liegt und mit dem
+     * seeseitigen Rand (i = 0) verbunden ist (4 Nachbarn), wie beim Auflauf (Seegang Werkbuch 74, F4). Senken hinter einem
+     * Deich oder einer Warft bleiben trocken. Für echtes Gelände; der gedachte Strand braucht das nicht.
+     */
+    public void anfangVerbunden() {
+        anfang();
+        boolean[] v = new boolean[n];
+        int[] q = new int[n];
+        int kopf = 0, ende = 0;
+        for (int j = 0; j < ny; j++) {
+            int c = j * nx;
+            if (z[c] < s) { v[c] = true; q[ende++] = c; }
+        }
+        while (kopf < ende) {
+            int c = q[kopf++], i = c % nx, j = c / nx;
+            int[] nb = {i > 0 ? c - 1 : -1, i < nx - 1 ? c + 1 : -1, j > 0 ? c - nx : periodischY ? c + (ny - 1) * nx : -1, j < ny - 1 ? c + nx : periodischY ? c - (ny - 1) * nx : -1};
+            for (int m : nb) if (m >= 0 && !v[m] && z[m] < s) { v[m] = true; q[ende++] = m; }
+        }
+        float[] a = zustand.floats(NF * n);
+        for (int c = 0; c < n; c++) if (!v[c]) a[F_W * n + c] = z[c];
+        zustand.schreibe(a);
+    }
+
+    /**
+     * Seit WH4 (Werkbuch Wellenstudio 13): der Seegang von Anfang an im ganzen Gitter statt nur in der Erzeugungszone – nach
+     * linearer Theorie die Einzelwellen von {@link #feld} zur Zeit des Lösers: in nassen Zellen w = s + η, Fluss P, Q = c η k/|k|
+     * und U, V wie das Ziel der Zone (mit dem Dispersionsfaktor der Tiefe am Ort, bq_zeit.comp). Die Höhe ist je Zelle so
+     * begrenzt, dass Hs höchstens die Hälfte der Tiefe ist, und läuft unter 0,4 m Tiefe aus [G]; Wellenzahlen der Tiefe am
+     * Rand (kein Shoaling, keine Brechung; das holt der Löser nach). Ohne das brauchten die Wellen eine bis zwei Minuten, bis
+     * sie das Fenster einer Anwendung füllten (WH4 an der Westspitze nach 47 s: Hs 1,2 m am Rand, ab 330 m 0). Nach
+     * {@link #anfang} oder {@link #anfangVerbunden}, vor dem ersten Schritt; die Karte muss ruhen.
+     */
+    public void anfangWellen() {
+        Wellenfeld f = feld;
+        if (f == null || f.n == 0) return;
+        int nc = Math.min(f.n, KOMP_MAX);
+        float[] a = zustand.floats(NF * n);
+        double hs = Math.max(0.05, f.hs), b13 = 1.0 / 15 + 1.0 / 3;
+        double[] cx = new double[nc], cy = new double[nc];
+        for (int q = 0; q < nc; q++) {
+            double kk = Math.max(1e-6, Math.hypot(f.kx[q], f.ky[q])), c = f.omega[q] / kk;
+            cx[q] = c * f.kx[q] / kk;
+            cy[q] = c * f.ky[q] / kk;
+        }
+        for (int j = 0; j < ny; j++) {
+            double y = (j + 0.5) * dy;
+            for (int i = 0; i < nx; i++) {
+                int c = j * nx + i;
+                double zc = a[F_Z * n + c], d = a[F_W * n + c] - zc;
+                if (d <= 1e-3) continue;
+                double fa = Math.min(1, 0.5 * d / hs), t = Math.max(0, Math.min(1, (d - 0.05) / 0.35));
+                fa *= t * t * (3 - 2 * t);
+                if (fa <= 0) continue;
+                double x = (i + 0.5) * dx, dl = Math.max(0.5, s - zc);
+                if (dispTiefe > 0) dl = Math.min(dl, dispTiefe);
+                double c1 = b13 * dl * dl, e = 0, pu = 0, pv = 0, p0 = 0, q0 = 0;
+                for (int q = 0; q < nc; q++) {
+                    double cs = f.a[q] * Math.cos(f.kx[q] * x + f.ky[q] * y + f.phi[q] - f.omega[q] * zeit);
+                    e += cs;
+                    p0 += cx[q] * cs;
+                    q0 += cy[q] * cs;
+                    pu += cx[q] * (1 + c1 * f.kx[q] * f.kx[q]) * cs;
+                    pv += cy[q] * (1 + c1 * f.ky[q] * f.ky[q]) * cs;
+                }
+                double w = Math.max(zc + 0.01, a[F_W * n + c] + fa * e);
+                a[F_W * n + c] = (float) w;
+                a[F_P * n + c] = (float) (fa * p0);
+                a[F_Q * n + c] = (float) (fa * q0);
+                a[F_U * n + c] = (float) (fa * pu);
+                a[F_V * n + c] = (float) (fa * pv);
+            }
+        }
+        zustand.schreibe(a);
+    }
+
     /** Neuer Ruhewasserspiegel ohne Neustart: d und Gefälle neu, das Wasser bleibt, wo es ist (bis zum nächsten Anfang). */
     public void wasserstand(double s) {
         this.s = s;
@@ -136,6 +212,48 @@ public final class Loeser implements AutoCloseable {
             d[c] = Math.max(0, s - z[c]);
             a[F_D * n + c] = (float) d[c];
         }
+        for (int j = 0; j < ny; j++)
+            for (int i = 0; i < nx; i++) {
+                int c = j * nx + i;
+                a[F_DX * n + c] = (float) Math.max(-Referenz.GEF_MAX, Math.min(Referenz.GEF_MAX, (d[id(i + 1, j)] - d[id(i - 1, j)]) / (2 * dx)));
+                a[F_DY * n + c] = (float) Math.max(-Referenz.GEF_MAX, Math.min(Referenz.GEF_MAX, (d[id(i, j + 1)] - d[id(i, j - 1)]) / (2 * dy)));
+            }
+        zustand.schreibe(a);
+    }
+
+    /**
+     * Seit WH1 (Werkbuch Wellenstudio 12): neuer Ruhewasserspiegel, und das Wasser geht mit – für die Tide in einer Anwendung.
+     * Nasse Zellen heben oder senken den Spiegel um die Änderung (fällt er unter den Grund, bleibt die Zelle trocken liegen,
+     * ohne Fluss); trockene Zellen unter dem neuen Spiegel füllen sich ruhend, wo eine nasse daneben liegt (sonst blieben
+     * Senken im Land voll). Wellen und Flüsse bleiben. Liest und schreibt den Zustand: die Karte muss ruhen.
+     */
+    public void wasserstandHeben(double sNeu) {
+        double ds = sNeu - s;
+        this.s = sNeu;
+        float[] a = zustand.floats(NF * n);
+        boolean[] nass = new boolean[n];
+        for (int c = 0; c < n; c++) nass[c] = a[F_W * n + c] - a[F_Z * n + c] > 1e-3;
+        double[] d = new double[n];
+        for (int j = 0; j < ny; j++)
+            for (int i = 0; i < nx; i++) {
+                int c = j * nx + i;
+                float zc = a[F_Z * n + c];
+                if (nass[c]) {
+                    double w = a[F_W * n + c] + ds;
+                    if (w <= zc + 1e-3) {
+                        a[F_W * n + c] = zc;
+                        a[F_P * n + c] = 0;
+                        a[F_Q * n + c] = 0;
+                    } else a[F_W * n + c] = (float) w;
+                } else if (sNeu > zc + 1e-3 && (nass[id(i - 1, j)] || nass[id(i + 1, j)] || nass[id(i, j - 1)] || nass[id(i, j + 1)])) {
+                    a[F_W * n + c] = (float) sNeu;
+                    a[F_P * n + c] = 0;
+                    a[F_Q * n + c] = 0;
+                    a[F_MW * n + c] = 0;                                    // Mittel der Abweichung vom Ziel (relativ zu s)
+                }
+                d[c] = Math.max(0, sNeu - zc);
+                a[F_D * n + c] = (float) d[c];
+            }
         for (int j = 0; j < ny; j++)
             for (int i = 0; i < nx; i++) {
                 int c = j * nx + i;

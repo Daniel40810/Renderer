@@ -58,6 +58,11 @@ void main() {
     float aufgL = 0.0, foam = 0.0;
     bool film = false;                                                   // seit S10c-0: Film im Tal
     vec3 lang = vec3(0.0);
+    // seit WH4 (Werkbuch Wellenstudio 13): im Rechteck trägt der Löser die langen Wellen (wie im Netz: netz.comp, netz_rumpf.glsl).
+    // Bis WH4 lag dort nur der Auflauf nah am Auge, wo das Netz zeichnet; das Fenster des Wellenstudios reicht weiter, und hier
+    // kamen die Wellen der Synthese, ihr Weißwasser und ihre Schaumköpfe zum Stand des Lösers dazu.
+    // Die Höhen der Synthese gehen im Band auf 0 (ihre aufgelöste Varianz bleibt, die Restvarianz fürs Glitzern ist dieselbe).
+    float swgW = messAus(MESS_AUFLAUF) ? 0.0 : swGewicht(P.xz);
     if (see.x > 0.5 && seeWerte(P.xz, sw)) {
         if (seeMehr.z > 0.5 && sw[0] > 0.0 && sw[1] > 0.0) {
             // P13c (F159 A): die langen Wellen mit Höhe. Tiefe h0 unter der Ebene aus dem Bild darunter; Kämme spitz nach
@@ -71,12 +76,16 @@ void main() {
             float a[LANG];
             vec3 m = seeAmplituden(fuss, sw, a);
             float ka = seeKammAnteil(sw[0], h0), be = (ka - 0.5) / 0.375, sr = sqrt(m.y);
+            if (swgW > 0.0) {                                            // seit WH4: im Rechteck des Lösers ohne Höhe
+                for (int i = 0; i < LANG; i++) a[i] *= 1.0 - swgW;
+                sr *= 1.0 - swgW;
+            }
             // Der Strahl sucht die Höhe nur, wo die Spanne der Kämme mehr als 1,5 Bildpunkte hoch ist (weiter draußen ist
             // eine Welle kleiner als ein Bildpunkt; die Normale kommt dort trotzdem aus der Höhe) [G]. Die 4 bis 16 Schritte der
             // Vorsuche nehmen nur die tragenden Wellen (a > 0,15 σ), die 5 Halbierungen alle (Lauf C: +6,3 ms an der Westspitze).
             float nrm = sqrt(1.0 + 0.5 * be * be);
             float zMax = (3.5 + 5.625 * be) * sr / nrm, zMin = -3.5 * sr;
-            if (m.y > 1e-6 && (zMax - zMin) / (t * licht.x) > 1.5) {
+            if (sr > 1e-3 && (zMax - zMin) / (t * licht.x) > 1.5) {
                 float tA = treffen(d, eta + zMax), tB = treffen(d, eta + zMin);
                 if (tA < 0.0) tA = vorn.w;
                 if (tB < 0.0 || tB <= tA) tB = 2.0 * t - tA;
@@ -144,6 +153,11 @@ void main() {
     }
     if (!messAus(MESS_SCHUTZ)) seeKr *= ufSchutzKr(vec2(P.x, -P.z), boeMehr.x);   // seit S10d: Windschatten
     foam = max(foam, schaumStreifen(P.xz, fuss));                       // seit S10d: Schaumstreifen ab Bft 7
+    if (swgW > 0.0) {                                                    // seit WH4: im Rechteck Neigung des Lösers, kein Schaum der Statistik
+        vec2 sgr;
+        if (swEta(P.xz, sgr) != KEIN) lang.xy = mix(lang.xy, sgr, swgW);
+        foam *= 1.0 - swgW;
+    }
     if (film) { foam = 0.0; lang.xy *= FILM_NEIGUNG; }                  // seit S10c-0: Film auf dem Grund, ohne Schaum
     vec3 o = wasserOptik(d, P, senk, fuss, eta, tg, wegG, px, lang, aufgL, foam);
     farbe = vec4(min(o, vec3(HDR_MAX)), 1.0);

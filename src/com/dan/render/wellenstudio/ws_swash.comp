@@ -1,0 +1,39 @@
+#version 460
+// ws_swash.comp – render.wellenstudio (seit WH1, Werkbuch Wellenstudio 12): aus den Feldern des Bilds (ws_feld.comp) das Bild
+// des Rechtecks im Aufbau des Auflaufs (physics.swash, swash_bild.comp), damit Gelände und Wasser einer Anwendung das
+// Fenster des Studios lesen (lauf.Studiofenster legt es unter "Swash/Bild" ab). Je Zelle:
+//   x  Wasser über dem Grund (m): seit WH4 (Werkbuch Wellenstudio 13, WSF34 A) zeichnet die Anwendung die Fläche des Lösers
+//      mit ihrer Optik wie beim Auflauf (render.water ab SW_NETZ_ZEIGEN, darunter das Gelände den Film); WH1–WH1g immer 0,
+//      da zeichnete das Studio das Wasser selbst;
+//   y  Stand relativ zum Ruhewasser (m): w − s (trocken: der Boden);
+//   z  Zeit, zu der die Zelle zuletzt nass war (s, in der Zeit des Lösers): jetzt, wo Wasser steht, sonst aus der Nässe des
+//      Gedächtnisses (n = exp(−Alter / τ)), −1e30 nie;
+//   w  versickert oberhalb der Front: 0.
+// Danach je Zeile (art 1) der Spülsaum: Index + 1 der letzten Zelle von der See her, die seit kurzem nass war (Nässe über
+// K.nassSaum), 0 ohne. ξ (x) zeigt landwärts wie die x-Achse des Auflaufs.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Feld { vec4 FE[]; };
+layout(std430, binding = 1) writeonly buffer Bild { vec4 SB[]; };
+layout(push_constant) uniform P {
+    int nx, ny, n, art;
+    float s, zeit, tauNass, nassSaum;
+} K;
+void main() {
+    int c = int(gl_GlobalInvocationID.x);
+    if (K.art == 0) {
+        if (c >= K.n) return;
+        vec4 A = FE[4 * c], B = FE[4 * c + 1], C = FE[4 * c + 2];
+        float tn;
+        if (C.z > 2e-3) tn = K.zeit;
+        else if (B.z > 1e-4) tn = K.zeit + K.tauNass * log(B.z);
+        else tn = -1e30;
+        SB[c] = vec4(C.z, A.x - K.s, tn, 0.0);
+    } else {
+        if (c >= K.ny) return;
+        int k = 0;
+        for (int i = 0; i < K.nx; i++) {
+            if (FE[4 * (c * K.nx + i) + 1].z <= K.nassSaum) { k = i; break; }
+        }
+        SB[K.n + c] = vec4(intBitsToFloat(k), 0.0, 0.0, 0.0);
+    }
+}

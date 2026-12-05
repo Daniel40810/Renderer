@@ -1,6 +1,6 @@
 # com.dan.render.wellenstudio – Bild des Wellenstudios
 
-**Stand: Wellenstudio WS4d (05.12.2026).** Zeichnet Wasser, Brandung, Schaum, Gischt und Strand aus den Feldern des Boussinesq-Lösers (`physics.boussinesq`), für Standbilder und Studio (Werkbuch Wellenstudio 1–6). Die Schicht `render` kennt `physics` nicht: Die Schicht `lauf` (`lauf.Wellenstudio`) setzt beides zusammen.
+**Stand: Wellenstudio WH4 (05.12.2026).** Zeichnet Wasser, Brandung, Schaum, Gischt und Strand aus den Feldern des Boussinesq-Lösers (`physics.boussinesq`), für Standbilder und seit WH1 eingebettet im Bild einer Anwendung (Werkbuch Wellenstudio 1–12; das eigene Programm des Studios gibt es seit WH3 nicht mehr, `lauf.Studiofenster`). Die Schicht `render` kennt `physics` nicht: Die Schicht `lauf` (`lauf.Wellenstudio`) setzt beides zusammen.
 
 ## Klassen
 
@@ -12,6 +12,15 @@
 | `Studiofeld` | Felder des Bilds aus dem Löser (`ws_feld.comp`); Gedächtnis von Schaum (frisch, alt) und Nässe. Seit WS5a `schaum()` zum Messen; seit WS5b hält alter Schaum bei Wind länger (`Wellenstudio` setzt `tauAlt`) |
 | `Studiobild` | Bildteil: Netz (Clipmap), Wasser, Gelände, Walze, Lippe (`ws_kamm.comp`, `ws_lippe.*`), Gischt als Teilchen |
 | `Vergleich` | Referenzfoto über dem Bild (Schieber oder überblendet), nach der Filmkurve |
+
+Seit WH1 (Werkbuch Wellenstudio 12):
+
+- `Ort.ausHoehe(name, Hoehe, ost, nord, azimut, nx, ny, dx, wasserstand, uferAnteil)`: Ausschnitt aus einer beliebigen Höhe (etwa dem Gelände einer Anwendung); `welt(ξ, ζ)`, `tiefeMax(s)`.
+- `Studiobild.eingebettet`: nur im Gitter zeichnen (kein Meer draußen, kein Gelände), am Rand bei W, S und N über `band` (8 m, wie `SW_BAND` des Wassers der Anwendung) je Bildpunkt gestreut ausblenden (`imFenster` in `ws_gemein.glsl`, Kopf `fenster`); `stufen` der Clipmap (eingebettet 7). `zeichnenTeil(a, z, wasser, gischt)`: die Anwendung zeichnet die Gischt erst nach ihrem Wasser.
+- `Studiobild.rinf` (seit WH1b): R∞ je Kanal wie das Wasser der Anwendung (`core.szene.Wasseralbedo.saeule`), statt aus `schwebstoff` geschätzt.
+- `Studiofeld` (seit WH1b–WH1g): Schaumkronen aus dem Wind, von den Kämmen vorgezogen (`kappe` = Anteil W der Fläche, daraus die Schwelle der Flecken nach `KAPPE_UEBER`; Flecken längs der Kämme, Lebensdauer `tauKappe`; im Gedächtnis `w` = Anteil aus Schaumkronen, daraus alter Schaum nur bis rund 0,2), `zoneRand`: in der Erzeugungszone kein Brechen, keine Lippe, keine Schaumkronen. Push-Konstanten von `ws_feld.comp` seit WH1d 112 Byte.
+- Seit WH4 (Werkbuch Wellenstudio 13, WSF34 A, WSF35 A): eingebettet zeichnet die Anwendung die Fläche des Lösers mit ihrer Optik (das Bild trägt das Wasser über dem Grund); das Wasser des Studios ist dann eine **Auflage** (`zAuflage`: vormultipliziert gemischt, ohne Tiefe zu schreiben, die Scheitel 3 cm + 1,5 ‰ des Abstands zum Auge hin): die überhängende Lippe als Wasser, Schaum und Walze (das Durchscheinen dünner Kämme nicht: als Licht auf der Fläche der Anwendung gab es ein Gitter heller Linien). Frischer Schaum aus Schaumkronen hebt keine Walze (`walze`: Anteil aus Schaumkronen in `B.z − 1`, wo Wasser steht; sonst schwebten sie als Klumpen). Am Rand blendet sie wie die Fläche der Anwendung aus (`randGewicht`: `band` seeseitig, `bandSeite` an den Seiten, `bandOst` landwärts); das gewürfelte Ausblenden (`imFenster`, WH1) ist weg. Ohne `eingebettet` (Messwerkzeug `StudioBilder`) zeichnet das Studio sein Wasser wie bisher selbst.
+- `Studiofeld.swashBild(...)` mit `ws_swash.comp`: das Bild des Fensters im Aufbau des Auflaufs (`physics.swash`, `swash_bild.comp`) – je Zelle das Wasser über dem Grund (seit WH4; WH1–WH1g h = 0, das Wasser der Anwendung zeichnete im Rechteck nicht), Stand relativ zum Ruhewasser, Zeit zuletzt nass aus der Nässe des Gedächtnisses, danach je Zeile der Spülsaum (letzte Zelle von der See her mit Nässe über `nassSaum`).
 
 ## Shader
 
