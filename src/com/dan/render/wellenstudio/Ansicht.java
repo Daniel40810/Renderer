@@ -48,10 +48,16 @@ import java.util.List;
  *                  (WS4c1). Blick 20° nach Süden, die Bahn 0,54 der Breite wie im Foto [G]
  * @param saettigung Abzug (seit WS4a3): Sättigung nach der Kurve (1 neutral). Die Fotos sind bearbeitet (Polfilter,
  *                  Sättigung): Himmel 1° über der Kimm mit b* −29 gibt keine Luft her; die Szene bleibt physikalisch [G]
+ * @param wbRot, wbBlau Weißabgleich (seit WS4d, WSF24 A): Verstärkung von Rot und Blau gegen Grün vor der Kurve, wie die
+ *                  Kamera (1 neutral). Wellen 5 nach der Messung in WS4d1: Die Kette gab fürs Foto R ×1,81 / B ×2,13 (Himmel) und
+ *                  R ×1,12 / B ×2,34 (Wasser), im Mittel R ×1,43 / B ×2,23; aus dem HDR-Bild nachgerechnet trifft R ×1,45 / B ×1,9
+ *                  beide Felder am besten (ΔE 24 und 9 statt 30 und 23). Ein Abgleich für beide geht nicht ganz: Im Foto ist der
+ *                  Himmel viel röter als das Wasser, in der Szene fast gleich [G]
  */
 public record Ansicht(String name, String referenz, double vorUfer, double laengs, double augenhoehe, double seitlich, double neigung,
                       double bildwinkel, double hs, double tp, double wind, double stunde, double schwebstoff, double spreizung,
-                      java.time.LocalDate datum, double sichtKm, double blenden, double saettigung, double wasserstand, String ort) {
+                      java.time.LocalDate datum, double sichtKm, double blenden, double saettigung, double wasserstand, String ort,
+                      double wbRot, double wbBlau) {
 
     /** Orte der Ansichten (seit WS5c): der gerade Strand mit zwei Sandbänken, der steile Strand mit Shorebreak. */
     public static final String GERADE = "gerade", STEIL = "steil";
@@ -63,12 +69,12 @@ public record Ansicht(String name, String referenz, double vorUfer, double laeng
 
 
     public static final List<Ansicht> ALLE = List.of(
-            new Ansicht("Wellen 1 – Brandung, mehrere Linien", "Wellen1.png", 8, 0.5, 2.0, 0, -3.6, 10, 1.6, 7, 12, 13.5, 0.55, 40, java.time.LocalDate.of(2026, 7, 20), 80, 0, 1.6, -0.5, GERADE),
-            new Ansicht("Wellen 2 – Sturmflut, breite Brandung", "Wellen2.png", 6, 0.35, 1.7, 3, -1.2, 14, 2.2, 8, 18, 15.0, 0.6, 25, java.time.LocalDate.of(2026, 10, 10), 30, 0, 1.2, 1.5, GERADE),
-            new Ansicht("Wellen 3 – grüne Kämme", "Wellen3.png", 6, 0.62, 1.7, 20, -5.6, 36, 1.4, 6.5, 11, 16.0, 0.5, 50, java.time.LocalDate.of(2026, 8, 15), 80, 1.0, 1.0, 0, STEIL),
-            new Ansicht("Wellen 4 – Lippe (Tele)", "Wellen4.png", 0.5, 0.45, 1.3, 0, -2.2, 12, 1.5, 8, 10, 15.5, 0.45, 60, java.time.LocalDate.of(2026, 7, 20), 80, 0, 1.5, 0, STEIL),
-            new Ansicht("Wellen 5 – Abendlicht", "Wellen5.png", 8, 0.55, 1.6, -20, -12.6, 32, 1.0, 7, 6, 18.05, 0.4, 50, java.time.LocalDate.of(2026, 10, 10), 30, 0, 1.3, 0, STEIL),
-            new Ansicht("Überblick", null, 40, 0.5, 18, 0, -12, 60, 1.6, 7, 12, 14.0, 0.5, 40, java.time.LocalDate.of(2026, 7, 20), 30, 0, 1.0, 0, GERADE));
+            new Ansicht("Wellen 1 – Brandung, mehrere Linien", "Wellen1.png", 8, 0.5, 2.0, 0, -3.6, 10, 1.6, 7, 12, 13.5, 0.55, 40, java.time.LocalDate.of(2026, 7, 20), 80, 0, 1.6, -0.5, GERADE, 1, 1),
+            new Ansicht("Wellen 2 – Sturmflut, breite Brandung", "Wellen2.png", 6, 0.35, 1.7, 3, -1.2, 14, 2.2, 8, 18, 15.0, 0.6, 25, java.time.LocalDate.of(2026, 10, 10), 30, 0, 1.2, 1.5, GERADE, 1, 1),
+            new Ansicht("Wellen 3 – grüne Kämme", "Wellen3.png", 6, 0.62, 1.7, 20, -5.6, 36, 1.4, 6.5, 11, 16.0, 0.5, 50, java.time.LocalDate.of(2026, 8, 15), 80, 1.0, 1.0, 0, STEIL, 1, 1),
+            new Ansicht("Wellen 4 – Lippe (Tele)", "Wellen4.png", 0.5, 0.45, 1.3, 0, -2.2, 12, 1.5, 8, 10, 15.5, 0.45, 60, java.time.LocalDate.of(2026, 7, 20), 80, 0, 1.5, 0, STEIL, 1, 1),
+            new Ansicht("Wellen 5 – Abendlicht", "Wellen5.png", 8, 0.55, 1.6, -20, -12.6, 32, 1.0, 7, 6, 18.05, 0.4, 50, java.time.LocalDate.of(2026, 10, 10), 30, 0, 1.3, 0, STEIL, 1.45, 1.9),
+            new Ansicht("Überblick", null, 40, 0.5, 18, 0, -12, 60, 1.6, 7, 12, 14.0, 0.5, 40, java.time.LocalDate.of(2026, 7, 20), 30, 0, 1.0, 0, GERADE, 1, 1));
 
     /** Der Blick dieser Ansicht über einem Ort (UTM 32), beim Wasserstand der Ansicht. */
     public Blick blick(Ort o) { return blick(o, wasserstand); }

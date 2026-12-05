@@ -21,6 +21,13 @@ public final class Ort {
      */
     public double schaumHalt = 1;
     /**
+     * Wo auf der Front die Walze einer brechenden Welle beginnt und wo sie voll ist (Lage 0 Tal, 1 Kamm; seit WS4d, WSF25 A):
+     * flacher Strand 0,45–0,7 (WS5g), steiler 0,8–0,95. Am steilen Strand stürzt die Welle; im Augenblick des Brechens ist nur
+     * die Lippe weiß, die Front darunter noch grün (Foto Wellen 4). Mit 0,45–0,7 deckte die Walze im Tele die ganze Front
+     * (WS4c: Front ΔE 36) [G].
+     */
+    public double walzeAb = 0.45, walzeVoll = 0.7;
+    /**
      * Gesättigte Brandung (seit WS5h): 1 am flachen Strand, wo jede Welle als Schwall über die Bänke läuft (ganze Front weiß);
      * 0 am steilen Strand, dort stürzt jede Welle einzeln, die Front darunter bleibt Wasser (WS5g: Wellen 4 blieb weiß, weil
      * das Kriterium H/d im Flachen vor dem steilen Strand immer greift) [G].
@@ -156,6 +163,8 @@ public final class Ort {
         Ort o = new Ort("Steiler Strand", nx, ny, dx, dx, true, z, ost0, nord0, azimut, wasserstand, ufer);
         o.schaumHalt = 0.5;
         o.weissBrandung = 0;
+        o.walzeAb = 0.8;
+        o.walzeVoll = 0.95;
         return o;
     }
 }

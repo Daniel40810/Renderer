@@ -9,7 +9,8 @@
 layout(set = 0, binding = 0) uniform sampler2D hdr;
 layout(std430, set = 0, binding = 1) readonly buffer Tabelle { vec4 t[]; };
 layout(std430, set = 0, binding = 2) readonly buffer Parameter { float p[24]; };
-layout(push_constant) uniform Q { float faktor; int kurve; int n; float ohneVorbelichtung; int nacht; float saett; } q;
+// seit Wellenstudio WS4d: Weißabgleich wR, wG, wB (Verstärkung je Kanal vor der Kurve, wie die Kamera; 1 neutral)
+layout(push_constant) uniform Q { float faktor; int kurve; int n; float ohneVorbelichtung; int nacht; float saett; float wR; float wG; float wB; } q;
 layout(location = 0) out vec4 aus;
 
 const float STAEBCHEN_K = 0.04;
@@ -34,6 +35,7 @@ void main() {
         float mf = max(c.r, max(c.g, c.b));
         if (wf > 0.0 && mf > 0.0) c *= 1.0 - wf + wf * pow(1.0 + pow(mf / FARBTREU, 4.0), -0.25);
     }
+    c *= vec3(q.wR, q.wG, q.wB);
     if (q.kurve == 0) { aus = vec4(abzug(c), 1.0); return; }
     mat3 m = mat3(p[0], p[3], p[6], p[1], p[4], p[7], p[2], p[5], p[8]);       // Zeilen von Film.negative.matrix()
     vec3 h = m * c * p[9];

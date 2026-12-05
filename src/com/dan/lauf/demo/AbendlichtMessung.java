@@ -66,8 +66,11 @@ public final class AbendlichtMessung {
         float[] px = z.hdr.lies();
         int w = z.breite, h = z.hoehe, n = px.length / (w * h);
         double vb = z.vorbelichtung, f = st.rahmen.belichtung.faktor(), sa = st.rahmen.saettigung;
+        double[] wb = st.rahmen.weiss;                                              // seit WS4d: Weißabgleich vor der Kurve
         Filmkurve k = new Filmkurve(st.rahmen.film);
-        System.out.printf(Locale.GERMANY, "Kette Szene → Bild (Belichtung %.3e, Sättigung %.2f):%n", f, sa);
+        System.out.printf(Locale.GERMANY, "Kette Szene → Bild (Belichtung %.3e, Weißabgleich %.2f/%.2f/%.2f, Sättigung %.2f):%n", f, wb[0], wb[1], wb[2], sa);
+        double lr = 0, lb = 0;
+        int nw = 0;
         for (int q = 0; q < felder.length; q++) {
             double[] r = felder[q], m = new double[3];
             int x0 = (int) (r[0] * w), y0 = (int) (r[1] * h), x1 = (int) (r[2] * w), y1 = (int) (r[3] * h);
@@ -78,7 +81,7 @@ public final class AbendlichtMessung {
                 cnt++;
             }
             for (int c = 0; c < 3; c++) m[c] /= Math.max(1, cnt);
-            double[] e = {m[0] * f, m[1] * f, m[2] * f}, kv = k.anwenden(e[0], e[1], e[2]), ab = abzug(kv, sa);
+            double[] e = {m[0] * f * wb[0], m[1] * f * wb[1], m[2] * f * wb[2]}, kv = k.anwenden(e[0], e[1], e[2]), ab = abzug(kv, sa);
             double[] fo = StudioBilder.mittel(foto, r), fl = new double[3];
             for (int c = 0; c < 3; c++) fl[c] = linear(fo[c] / 255);
             // rückwärts: Abzug umkehren, dann die Kurve (je Kanal multiplikativ, die Kurve steigt in jedem Kanal)
@@ -91,9 +94,19 @@ public final class AbendlichtMessung {
             double feh = Math.max(Math.abs(y[0] - ziel[0]), Math.max(Math.abs(y[1] - ziel[1]), Math.abs(y[2] - ziel[2])));
             System.out.printf(Locale.GERMANY, "  %-14s Szene %s cd/m² (Y %.0f, R/G %.2f, B/G %.2f)%n", namen[q], drei(m), y(m), m[0] / m[1], m[2] / m[1]);
             System.out.printf(Locale.GERMANY, "  %-14s   linear %s  Kurve %s  Abzug %s  Foto %s%n", "", lab(e), lab(kv), lab(ab), lab(fl));
+            double[] sz = {x[0] / (f * wb[0]), x[1] / (f * wb[1]), x[2] / (f * wb[2])};
             System.out.printf(Locale.GERMANY, "  %-14s   fürs Foto bräuchte die Szene %s cd/m² (Y %.0f, R/G %.2f, B/G %.2f; Rest %.3f)%n", "",
-                    drei(new double[] {x[0] / f, x[1] / f, x[2] / f}), y(x) / f, x[0] / x[1], x[2] / x[1], feh);
+                    drei(sz), y(sz), sz[0] / sz[1], sz[2] / sz[1], feh);
+            // seit WS4d (WSF24 A): Weißabgleich, mit dem diese Szene die Farbe des Fotos gäbe (Verhältnisse, Grün 1)
+            double gr = (x[0] / x[1]) / (m[0] / m[1]), gb = (x[2] / x[1]) / (m[2] / m[1]);
+            System.out.printf(Locale.GERMANY, "  %-14s   Weißabgleich fürs Foto: R ×%.2f, B ×%.2f%n", "", gr, gb);
+            if (feh < 0.01 && gr > 0 && gb > 0) {
+                lr += Math.log(gr);
+                lb += Math.log(gb);
+                nw++;
+            }
         }
+        if (nw > 0) System.out.printf(Locale.GERMANY, "  Weißabgleich fürs Foto im Mittel (Logarithmus, %d Felder): R ×%.2f, B ×%.2f%n", nw, Math.exp(lr / nw), Math.exp(lb / nw));
     }
 
     static double[] abzug(double[] c, double s) {
