@@ -55,12 +55,39 @@ void main() {
     // seit WS1d: was weder Netz noch Bildpunkt zeigen (Restvarianz σ² der kurzen Wellen), kippt die Facetten, die man sieht,
     // zum Auge hin; so spiegelt das ferne Meer den Himmel über der Kimm (dunkler, blauer) statt des hellen Dunsts an der
     // Kimm, wie eine glatte Fläche es täte [G]
+    // seit WS4d (WSF23 A, B33): nicht mehr eine Normale, um 1,1 σ zum Auge gekippt, sondern das Mittel über fünf Neigungen
+    // längs des Blicks (Gauß-Hermite, σ je Achse aus der Restvarianz), Fresnel und Himmel je Neigung, gewichtet nach der
+    // Fläche, die das Auge von der Facette sieht (∝ max(0, nᵢ·v) / nᵢ·n). Im streifenden Blick sind Fresnel und Himmel stark
+    // nichtlinear: Die vom Auge weg geneigten Facetten spiegeln den hellen Himmel über der Kimm mit hohem Fresnel. Mit einer
+    // Normale war bei Wellen 5 das Wasser neben der Glitzerbahn 2–3 Blenden zu dunkel (WS4c). Die Gewichte kippen das Mittel
+    // weiter zum Auge, wie es die eine Normale tat
     vec3 vh = normalize(vec3(v.x, 0.0, v.z) + 1e-5);
-    vec3 nR = normalize(n + 1.1 * sqrt(rest) * vh);
-    float F = fresnelW(dot(nR, v));
-    vec3 r = reflect(-v, nR);
-    r.y = max(r.y, 0.005);
-    vec3 Lr = ansicht(ansichtT, normalize(r), hw.sonne.w);
+    float sig = sqrt(rest);
+    const float GH_X[5] = float[](0.0, 1.3556262, -1.3556262, 2.8569700, -2.8569700);
+    const float GH_W[5] = float[](0.5333333, 0.2220759, 0.2220759, 0.0112574, 0.0112574);
+    float F = 0.0, sw = 0.0;
+    vec3 FLr = vec3(0.0);
+    for (int iq = 0; iq < 5; iq++) {
+        vec3 ni = normalize(n + GH_X[iq] * sig * vh);
+        float nv = dot(ni, v);
+        if (nv <= 0.0) continue;
+        float wq = GH_W[iq] * nv / max(dot(ni, n), 0.05);
+        float Fq = fresnelW(nv);
+        vec3 rq = reflect(-v, ni);
+        rq.y = max(rq.y, 0.005);
+        F += wq * Fq;
+        FLr += wq * Fq * ansicht(ansichtT, normalize(rq), hw.sonne.w);
+        sw += wq;
+    }
+    if (sw > 0.0) {
+        F /= sw;
+        FLr /= sw;
+    } else {
+        F = fresnelW(0.02);
+        vec3 r0 = reflect(-v, n);
+        r0.y = max(r0.y, 0.005);
+        FLr = F * ansicht(ansichtT, normalize(r0), hw.sonne.w);
+    }
     vec3 hv = normalize(v + l);
     float al = clamp(sqrt(2.0 * rest) + 0.02, 0.02, 0.5) + wild * 0.3;
     float nh = max(dot(n, hv), 0.0), D = al * al / (L_PI * pow(nh * nh * (al * al - 1.0) + 1.0, 2.0));
@@ -88,7 +115,7 @@ void main() {
     vec3 tint = mix(vec3(0.20, 0.62, 0.46), vec3(0.46, 0.50, 0.20), smoothstep(0.1, 0.6, sb));
     float vorwaerts = pow(clamp(dot(-v, l) * 0.5 + 0.5, 0.0, 1.0), 3.0);
     vec3 Lsss = schaumV.w * kamm * zuMir * tint * (0.08 * Es * (0.25 + 2.0 * vorwaerts) * max(0.05, l.y) + 0.12 * himmelE(normalize(vec3(-n.x, 0.6, -n.z))));
-    vec3 Lw = F * Lr + glanz + (1.0 - F) * (Lk + Lsss);
+    vec3 Lw = FLr + glanz + (1.0 - F) * (Lk + Lsss);
     // ---- Schaum: frisch als dichte, blasige Decke, alt als Netz und Schlieren längs der Strömung (Zellrauschen in einem Raum,
     // der mit der Strömung gestreckt ist), weich nach der Größe eines Bildpunkts (seit WS2b)
     vec2 fl = C.xy;
@@ -180,7 +207,7 @@ void main() {
     if (innen && film < 1.0) {
         vec3 nN = normalize(richtungWelt(vec3(0.0, 0.0, 1.0)));
         vec3 Lg = grund / L_PI * (Es * max(0.0, l.y) + himmelE(nN));
-        L = mix(Lg * (1.0 - F) + F * Lr, L, film);
+        L = mix(Lg * (1.0 - F) + FLr, L, film);
     }
     farbe = vec4(min(L * hw.sonneE.w, vec3(60000.0)), 1.0);
 }

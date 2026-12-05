@@ -107,6 +107,7 @@ public final class StudioBilder {
                         boolean gi = st.bild.gischtAn, ge = st.bild.gelaendeAn, ku = st.rahmen.kurve;
                         double fk = st.bild.faktorKurz, as = st.bild.albedoSchaum, sk = st.himmel.sichtKm, bl = st.rahmen.belichtung.blenden,
                                 sa = st.rahmen.saettigung;
+                        double[] wb = st.rahmen.weiss.clone();
                         boolean sl = st.rahmen.belichtung.spitzlicht;
                         switch (sch.trim()) {
                             case "gischt" -> st.bild.gischtAn = false;
@@ -119,6 +120,7 @@ public final class StudioBilder {
                             case "abzug" -> {                                             // seit WS4a3: ohne Korrektur und Sättigung
                                 st.rahmen.belichtung.blenden = 0;
                                 st.rahmen.saettigung = 1;
+                                st.rahmen.weiss = new double[] {1, 1, 1};                // seit WS4d auch ohne Weißabgleich
                             }
                             default -> { continue; }
                         }
@@ -149,6 +151,7 @@ public final class StudioBilder {
                         st.himmel.sichtKm = sk;
                         st.rahmen.belichtung.blenden = bl;
                         st.rahmen.saettigung = sa;
+                        st.rahmen.weiss = wb;
                         st.rahmen.belichtung.spitzlicht = sl;
                     }
                 }

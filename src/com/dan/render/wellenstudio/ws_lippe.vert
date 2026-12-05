@@ -14,6 +14,17 @@ layout(location = 3) out float vUeber;
 layout(location = 4) out float vH;
 const int M = 4, S = 10;
 
+// seit WS4d (B32): Hat die Zeile davor (bzw. danach) keinen Kamm, endet die Lippe dort und läuft auf null aus. Vorher endete
+// das Band mit gerader Kante; im Tele von Wellen 4 (Lippe auf 2 m Kamm) eine flache Platte
+float hatKamm(int jj, float x) {
+    if (jj < 0 || jj >= NY()) return 0.0;
+    for (int k = 0; k < M; k++) {
+        vec4 bk = KA[2 * (jj * M + k) + 1];
+        if (bk.w > 0.5 && abs(KA[2 * (jj * M + k)].x - x) < 1.5) return 1.0;
+    }
+    return 0.0;
+}
+
 vec3 punkt(vec4 a, vec4 b, float zeta, float s) {
     float u = min(1.15 * a.w, 1.2 * a.z) * b.z * (s - 0.15 * s * s * s);      // seit WS3d höchstens 1,2 H weit
     float v = 0.12 * a.z * sin(3.14159265 * s) * b.z - 0.85 * a.z * b.z * s * s * s;
@@ -46,6 +57,7 @@ void main() {
     float s = float(g.x) / float(S);
     bool zwei = g.y == 1;
     vec4 a = zwei ? a1 : a0, b = zwei ? b1 : b0;
+    b.z *= zwei ? hatKamm(j1 + 1, a1.x) : hatKamm(j - 1, a0.x);
     float zeta = (float(zwei ? j1 : j) + 0.5) * gitter.w;
     vec3 p = punkt(a, b, zeta, s);
     vS = s;

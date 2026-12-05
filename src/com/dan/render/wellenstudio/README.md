@@ -1,6 +1,6 @@
 # com.dan.render.wellenstudio – Bild des Wellenstudios
 
-**Stand: Wellenstudio WS4c (05.12.2026).** Zeichnet Wasser, Brandung, Schaum, Gischt und Strand aus den Feldern des Boussinesq-Lösers (`physics.boussinesq`), für Standbilder und Studio (Werkbuch Wellenstudio 1–6). Die Schicht `render` kennt `physics` nicht: Die Schicht `lauf` (`lauf.Wellenstudio`) setzt beides zusammen.
+**Stand: Wellenstudio WS4d (05.12.2026).** Zeichnet Wasser, Brandung, Schaum, Gischt und Strand aus den Feldern des Boussinesq-Lösers (`physics.boussinesq`), für Standbilder und Studio (Werkbuch Wellenstudio 1–6). Die Schicht `render` kennt `physics` nicht: Die Schicht `lauf` (`lauf.Wellenstudio`) setzt beides zusammen.
 
 ## Klassen
 
@@ -17,10 +17,11 @@
 
 - `ws_gemein.glsl`: gemeinsame Teile (Walze, gefiltertes Rauschen `fbmF`, kurze Wellen `kurzA`).
 - `ws_netz.vert`: Netz mit der Hebung der Walze.
-- `ws_wasser.frag`: Spiegelung (Fresnel), Glanz (GGX), Licht aus dem Wasser, Schaum und Walze. Seit WS4a3 scheint die ganze steile Front durch (oliv bei trübem Wasser), und Schaum lässt Gegenlicht durch. Seit WS5b deckt viel alter Schaum die Fläche als löchriger Teppich.
+- `ws_wasser.frag`: Spiegelung (Fresnel), Glanz (GGX), Licht aus dem Wasser, Schaum und Walze. Seit WS4d ist die Spiegelung ein Mittel über fünf Neigungen der Facetten längs des Blicks (Gauß-Hermite, gewichtet nach der sichtbaren Fläche), nicht mehr eine gekippte Normale. Seit WS4a3 scheint die ganze steile Front durch (oliv bei trübem Wasser), und Schaum lässt Gegenlicht durch. Seit WS5b deckt viel alter Schaum die Fläche als löchriger Teppich.
 - `ws_gelaende.frag`: Sand trocken und nass.
 - `ws_gischt.*`: Gischt. Tropfen seit WS4c2 2–8 mm (vorher 4–16 mm, im Tele von Wellen 4 runde Scheiben).
-- `ws_lippe.*`: Lippe.
+- `ws_lippe.*`: Lippe. Seit WS4d läuft sie an den Enden des Kamms auf null aus.
+- `ws_feld.comp`: Felder des Bilds. Die Walze einer brechenden Welle liegt auf der Front ab `Ort.walzeAb` bis `walzeVoll` (flach 0,45–0,7, steil seit WS4d 0,8–0,95).
 
 ## Licht und Farbe (WS4a2–WS4a4)
 
@@ -36,7 +37,7 @@ Sichtweiten außer 30 und 80 km rechnen ihre Streutafeln beim ersten Mal rund 13
 
 - Der Dunst der Luft (`core.szene.Atmosphere`) ist grau: Eine andere Sicht ändert die Farbe des Himmels nicht, nur seine Helligkeit (Einfachstreuung spektral, 80 bis 7 km). Die Farbe gibt die Höhe der Sonne.
 - Wellen 5: Mit der Sonne bei 1° war die Farbe des Himmels in der Szene richtig (R/G 3,42, das Foto braucht 3,47), aber 1,3 Blenden zu hell; gelb wurde er erst in der Schulter der Kurve. Eine Glitzerbahn gab es nicht, durch den Dunst kamen rund 40 lx an. Im Foto steht die Sonne über dem Bildrand; mit 4,5° läuft die Bahn bis vor die Kamera, der Himmel wird golden (R/G 1,9).
-- Offen: Wasser neben der Bahn 2–3 Blenden zu dunkel (eine gekippte Normale für Fresnel und Himmel statt eines Mittels über die Facetten); Farbe des Fotos (lachsrot, mehr Blau) wohl Weißabgleich oder Bearbeitung.
+- Seit WS4d: Spiegelung als Mittel über die Facetten (B33); Weißabgleich je Ansicht (`Ansicht.wbRot`, `wbBlau`, im Rahmen vor der Kurve) für die Farbe, die Kamera oder Bearbeitung dem Foto geben.
 
 ## Messen und Versuche (`lauf.demo.StudioBilder`)
 

@@ -63,6 +63,12 @@ public final class Rahmen implements AutoCloseable {
      * Vergleich mit Fotos, die so bearbeitet sind (Polfilter, Sättigung); die Szene selbst bleibt physikalisch.
      */
     public double saettigung = 1;
+    /**
+     * Weißabgleich (seit Wellenstudio WS4d, WSF24 A): Verstärkung je Kanal (R, G, B, linear) nach der Belichtung und vor der
+     * Kurve, wie die Kamera ihn anwendet; 1, 1, 1 neutral. Für Fotos, deren Farbe die Kamera oder die Bearbeitung gibt (Wellen 5:
+     * lachsrot bei einer goldenen Szene); die Szene selbst bleibt physikalisch. Die Belichtung misst davor.
+     */
+    public double[] weiss = {1, 1, 1};
     private Bildziel ziel;
     private final Abtaster punkt;
     private final Kernel histogramm;
@@ -171,12 +177,13 @@ public final class Rahmen implements AutoCloseable {
         Zeichner z = ausgaben.computeIfAbsent(aus.format, fm -> {
             Zeichner.Art art = new Zeichner.Art().ohneTiefe();
             art.farben = new int[] {fm};
-            return Zeichner.lade(g, PFAD + "voll.vert", PFAD + "ausgabe.frag", 24, null, art, Kernel.Bindung.TEXTUR, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
+            return Zeichner.lade(g, PFAD + "voll.vert", PFAD + "ausgabe.frag", 36, null, art, Kernel.Bindung.TEXTUR, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
         });
         long satz = z.satz(punkt.an(ziel.hdr), tabelle, parameter);
-        byte[] push = new byte[24];
+        byte[] push = new byte[36];
         ByteBuffer.wrap(push).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(0, (float) faktor).putInt(4, kurve ? 1 : 0).putInt(8, Filmkurve.N)
-                .putFloat(12, (float) ohneVorbelichtung).putInt(16, belichtung.nachtsehen ? 1 : 0).putFloat(20, (float) saettigung);
+                .putFloat(12, (float) ohneVorbelichtung).putInt(16, belichtung.nachtsehen ? 1 : 0).putFloat(20, (float) saettigung)
+                .putFloat(24, (float) weiss[0]).putFloat(28, (float) weiss[1]).putFloat(32, (float) weiss[2]);
         a.zeichne("Ausgabe", new Bild[] {aus}, null, null, null, Ablauf.und(Ablauf.textur(Ablauf.ZEICHNEN, ziel.hdr), Ablauf.liest(Ablauf.ZEICHNEN, tabelle, parameter)), c -> {
             try (MemoryStack s = stackPush()) {
                 z.zeichne(c, satz, s.bytes(push), 3, 1);

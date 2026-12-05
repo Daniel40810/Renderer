@@ -30,6 +30,8 @@ public final class Studiofeld implements AutoCloseable {
     public double tauFrisch = 2.0, tauAlt = 9, tauNass = 240, quelle = 1.0;
     /** Walze der gesättigten Brandung (nach H/d, ganze Front weiß): 1 an, 0 aus (seit WS5h; der Ort setzt sie). */
     public double weissFaktor = 1;
+    /** Lage auf der Front, ab der die Walze einer brechenden Welle beginnt und wo sie voll ist (seit WS4d; der Ort setzt sie). */
+    public double walzeAb = 0.45, walzeVoll = 0.7;
 
     /** Aus dem Zustand eines Lösers (Felder wie physics.boussinesq: z an 0, w an 4, P an 5, Q an 6, η_t an 9, Alter des Brechens an 10, Stärke an 11). */
     public Studiofeld(Geraet g, Konto konto, Puffer zustand, int nx, int ny, double dx, double dy, boolean periodisch) {
@@ -56,7 +58,7 @@ public final class Studiofeld implements AutoCloseable {
             p.putInt(0, nx).putInt(4, ny).putInt(8, n).putInt(12, fach);
             p.putFloat(16, (float) dt).putFloat(20, (float) dx).putFloat(24, (float) dy).putFloat(28, periodisch ? 1f : 0f);
             p.putFloat(32, (float) tauFrisch).putFloat(36, (float) tauAlt).putFloat(40, (float) tauNass).putFloat(44, (float) quelle);
-            p.putFloat(48, anfang ? 1f : 0f).putFloat(52, (float) weissFaktor).putFloat(56, 0f).putFloat(60, 0f);
+            p.putFloat(48, anfang ? 1f : 0f).putFloat(52, (float) weissFaktor).putFloat(56, (float) walzeAb).putFloat(60, (float) walzeVoll);
             a.rechne("Studio, Feld", k, satz, p, Kernel.gruppen(n, 64), 1, 1, new Mittel[] {zustand, gedaechtnis}, new Mittel[] {feld, gedaechtnis});
         } finally {
             memFree(p);

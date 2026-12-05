@@ -17,7 +17,7 @@ layout(push_constant) uniform P {
     int nx, ny, n, fach;            // fach: welches der zwei Fächer jetzt gelesen wird (0/1)
     float dt, dx, dy, periodisch;
     float tauFrisch, tauAlt, tauNass, quelle;
-    float anfang, weissFaktor, frei1, frei2;   // weissFaktor seit WS5h: Walze aus H/d (1 flacher Strand, 0 steiler)
+    float anfang, weissFaktor, walzeAb, walzeVoll;   // weissFaktor seit WS5h: Walze aus H/d (1 flacher Strand, 0 steiler); walzeAb/Voll seit WS4d
 } K;
 const int F_Z = 0, F_D = 1, F_W = 4, F_P = 5, F_Q = 6, F_ET = 9, F_BRA = 10, F_ST = 11;
 float sf(int f, int c) { return S[f * K.n + c]; }
@@ -78,7 +78,7 @@ void main() {
             weissV *= K.weissFaktor;
         }
     }
-    stW = st * smoothstep(0.45, 0.7, lageF);
+    stW = st * smoothstep(K.walzeAb, K.walzeVoll, lageF);             // seit WS4d je Ort (flach 0,45–0,7, steil 0,8–0,95)
     // ---- Gedächtnis: zurückverfolgen, mischen
     vec4 g;
     if (K.anfang > 0.5) g = vec4(0.0, 0.0, h > 2e-3 ? 1.0 : 0.0, 0.0);
