@@ -27,8 +27,8 @@ void main() {
     float dd = sf(F_D, c);
     // Schwelle nach der Zellgröße (wie Referenz.brechenAn, seit WS2b)
     float brAn = clamp(0.65 * pow(0.25 / K.dx, 0.55), 0.3, 0.65), brAus = BR_AUS / BR_AN * brAn;
-    // nicht in der Erzeugungszone (seit WS3a, wie Referenz)
-    bool an = h > 0.05 && (float(c % K.nx) + 0.5) * K.dx > K.zone && (et > brAn || (dd > 0.05 && eta > BR_ETA * dd && et > brAus));
+    // nicht in den ersten 2 m am Rand (seit WS3f; WS3a nahm die ganze Erzeugungszone aus, das machte Wellen 2 instabil; wie Referenz)
+    bool an = h > 0.05 && (float(c % K.nx) + 0.5) * K.dx > 2.0 && (et > brAn || (dd > 0.05 && eta > BR_ETA * dd && et > brAus));
     float al = sf(F_BRA, c);
     if (an) al = min(al, 0.0);
     else if (al < 1e8) al = et > brAus ? al + K.dt : 1e9;
