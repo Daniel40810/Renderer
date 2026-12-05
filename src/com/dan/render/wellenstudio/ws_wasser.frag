@@ -132,14 +132,28 @@ void main() {
                        walze(bilinear(1, lok + ey), lok + ey).x - walze(bilinear(1, lok - ey), lok - ey).x) / (2.0 * e);
         vec3 nK = normalize(richtungWelt(normalize(vec3(-(grad + gw), 1.0))));
         if (lippe > 0.0) nK = normalize(mix(nK, ng, lippe));
-        vec3 nW = normalize(nK + 0.25 * vec3(fbmF(lok * 6.0, 2, fussL * 6.0) - 0.37, 0.0, fbmF(lok * 6.0 + 7.7, 2, fussL * 6.0) - 0.37));
+        // seit WS3e: Weißwasser als Schaum statt Schnee. Schlieren laufen die Front hinab (Laufrichtung −∇w): fein quer zum
+        // Kamm (rund 0,25 m), lang längs (rund 2 m), sie wandern mit der Zeit. Dazu Fasern (0,15 m), blasige Normale, tiefe
+        // Mulden, Schatten von der Sonne weg; am Rand ausgefranst mit Löchern, dünne Stellen grünlich [G]
+        // Laufrichtung fest zum Strand (+ξ) seit WS3f2: aus −∇w drehte sie um jeden Klumpen, die Schlieren wurden Marmor. Auf der
+        // steilen Front ändert sich ξ kaum mit der Höhe – so stehen die Schlieren im Bild senkrecht [G]
+        vec2 lauf = vec2(1.0, 0.0);
+        vec2 kammR = vec2(-lauf.y, lauf.x);
+        vec2 qs = vec2(dot(lok, kammR) * 4.0, dot(lok, lauf) * 0.5 - achse.w * 0.3);
+        // Fuß auf der Walze nach ihrer eigenen Neigung zum Auge (seit WS3f): die Front steht steil, der Blick trifft sie fast
+        // senkrecht; mit dem Fuß der flachen Fläche (fussL) war alles Rauschen weggefiltert, die Walze glatt wie Schnee
+        float fussW = fuss / clamp(abs(dot(v, nK)), 0.05, 1.0);
+        float schl = fbmF(qs, 3, fussW * 4.0) / 0.875;
+        float faser = fbmF(lok * 7.0 + vec2(achse.w * 0.8, 0.0), 3, fussW * 7.0) / 0.875;
+        vec3 nW = normalize(nK + 0.45 * vec3(fbmF(lok * 6.5, 3, fussW * 6.5) - 0.44, 0.0, fbmF(lok * 6.5 + 7.7, 3, fussW * 6.5) - 0.44));
         float mulde = wz.z;
-        float ao = mix(1.0, 0.45, smoothstep(0.35, 0.85, mulde));
-        vec3 Ew = Es * max(0.0, dot(nW, l)) * mix(1.0, 0.7, mulde) + himmelE(nW) * ao;
-        vec3 Lwalze = optik.z / L_PI * Ew * (0.95 + 0.1 * fbmF(lok * 9.0, 2, fussL * 9.0));
-        float rand0 = 1.0 - smoothstep(0.0, 0.5, roll);
-        Lwalze = mix(Lwalze, Lwalze * vec3(0.78, 0.95, 0.88), 0.5 * rand0);
-        L = mix(L, Lwalze, smoothstep(0.0, 0.85, roll));
+        float ao = mix(1.0, 0.35, smoothstep(0.3, 0.85, mulde)) * mix(0.7, 1.05, schl);
+        vec3 Ew = Es * max(0.0, dot(nW, l)) * mix(1.0, 0.55, mulde) + himmelE(nW) * ao;
+        vec3 Lwalze = optik.z / L_PI * Ew * mix(0.62, 1.08, schl) * (0.9 + 0.2 * faser);
+        float deckW = smoothstep(0.0, 0.85, roll) * smoothstep(0.15, 0.55, roll + 0.5 * (schl - 0.5) + 0.3 * (faser - 0.5));
+        float duenn = 1.0 - smoothstep(0.25, 0.75, deckW);
+        Lwalze = mix(Lwalze, Lwalze * vec3(0.72, 0.92, 0.84), 0.6 * duenn);
+        L = mix(L, Lwalze, deckW);
     }
     // dünner Film am Rand: der Grund scheint durch, Wasser blendet weich aus
     float film = smoothstep(2e-3, 0.03, h);

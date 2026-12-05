@@ -44,6 +44,17 @@ public final class StudioBilder {
                     st.feld.neu();
                     st.seegang();
                     st.vorlauf(vor);
+                    // seit WS3f: läuft der Löser aus dem Ruder? (NaN oder Spiegel mehr als 4 Hs vom Ruhewasser)
+                    {
+                        float[] w = st.loeser.feld(4), zb = st.loeser.feld(0);
+                        int schlecht = 0;
+                        for (int c = 0; c < w.length; c++) {
+                            if (!Float.isFinite(w[c])) schlecht++;
+                            else if (w[c] - zb[c] > 1e-3 && Math.abs(w[c] - ort.wasserstand) > 4 * an.hs()) schlecht++;   // nur nasse Zellen (WS3g)
+                        }
+                        if (schlecht > 0) System.out.printf("INSTABIL %s: %d Zellen (NaN oder |η| > 4 Hs)%n", an.name(), schlecht);
+                        else System.out.printf("stabil %s nach %.0f s%n", an.name(), vor);
+                    }
                     double tLauf = (System.nanoTime() - t0) * 1e-9;
                     BufferedImage refBild = an.referenz() == null ? null : foto(ref, an.referenz());
                     int h = refBild != null ? (int) Math.round((double) breite * refBild.getHeight() / refBild.getWidth()) : breite * 9 / 16;
@@ -54,9 +65,11 @@ public final class StudioBilder {
                     File f = new File(aus, System.getProperty("studio.praefix", "WS_") + k + ".png");
                     ImageIO.write(tafel, "png", f);
                     System.out.printf("%s: Vorlauf %.0f s Modellzeit in %.1f s, Bild in %.1f s, dt %.4f s -> %s%n", an.name(), vor, tLauf, tBild, st.dt(), f);
-                    if (Boolean.getBoolean("studio.profil") && k == 0) {
-                        File fp = new File(aus, System.getProperty("studio.praefix", "WS_") + "profil.csv");
-                        profil(st, ort, 30, fp);
+                    // Profil (seit WS3a); seit WS3e für mehrere Ansichten: studio.profil = true (nur Wellen 1) oder Liste wie 0,1
+                    String pr = System.getProperty("studio.profil", "");
+                    if (pr.equals("true") ? k == 0 : ("," + pr + ",").contains("," + k + ",")) {
+                        File fp = new File(aus, System.getProperty("studio.praefix", "WS_") + "profil_" + k + ".csv");
+                        profil(st, ort, 30, fp, an.name());
                     }
                     // seit WS1i: dasselbe Bild mit je einer Schicht aus (Eigenschaft studio.ohne = gischt,gelaende,kurz,schaum), zur
                     // Suche nach Fehlern im Bild; „schaum“ macht den Schaum schwarz statt ihn wegzulassen (man sieht, wo er liegt)
@@ -91,7 +104,7 @@ public final class StudioBilder {
      * Punkte): Ruhetiefe d, Hrms = √8 σ(η), Hrms/d, Anteil der Punkte mit Brechen (Stärke > 0,1), mittlere Stärke, Anteil
      * nass. Schreibt die CSV-Datei und gibt alle 5 m eine Zeile aus (von der Erzeugungszone bis an den Strand).
      */
-    static void profil(Wellenstudio st, Ort ort, double sekunden, File datei) throws java.io.IOException {
+    static void profil(Wellenstudio st, Ort ort, double sekunden, File datei, String name) throws java.io.IOException {
         int nx = ort.nx, ny = ort.ny;
         double[] s1 = new double[nx], s2 = new double[nx], br = new double[nx], sst = new double[nx], nass = new double[nx];
         float[] d = st.loeser.feld(1), z = st.loeser.feld(0);
@@ -115,8 +128,8 @@ public final class StudioBilder {
             proben++;
         }
         StringBuilder csv = new StringBuilder("x_m;zum_Ufer_m;d_m;Hrms_m;Hrms_d;Anteil_brechend;Staerke_mittel;Anteil_nass\n");
-        System.out.printf("Profil Wellen 1 über %.0f s (%d Proben, %.1f s Rechnung): x, zum Ufer, d, Hrms, Hrms/d, brechend, Stärke, nass%n",
-                sekunden, proben, (System.nanoTime() - t0) * 1e-9);
+        System.out.printf("Profil %s über %.0f s (%d Proben, %.1f s Rechnung): x, zum Ufer, d, Hrms, Hrms/d, brechend, Stärke, nass%n",
+                name, sekunden, proben, (System.nanoTime() - t0) * 1e-9);
         for (int i = 0; i < nx; i++) {
             double m = Math.max(1, nass[i]), mu = s1[i] / m, var = Math.max(0, s2[i] / m - mu * mu), hr = Math.sqrt(8 * var);
             double dd = 0;

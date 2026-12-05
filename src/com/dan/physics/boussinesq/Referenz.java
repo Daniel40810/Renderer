@@ -312,8 +312,9 @@ public final class Referenz {
                 // Brechen
                 double sq = Math.sqrt(G * Math.max(h, 0.01)), et = etaT[c] / sq, eta = w[c] - s;
                 // Kamm über BR_ETA der Ruhewassertiefe d (bei H_b ≈ 0,78 d steht der Kamm rund 0,5 d hoch), und er steigt
-                // nicht in der Erzeugungszone (seit WS3a: dort zwingt die Relaxation den Spiegel, das gab am Rand 53 % „Brechen“)
-                boolean an = h > 0.05 && (i + 0.5) * dx > zone && (et > brAn || (d[c] > 0.05 && eta > BR_ETA * d[c] && et > brAus));
+                // nicht in den ersten 2 m am Rand (seit WS3a: dort gab die Relaxation 53 % „Brechen“). Seit WS3f nur dort und nicht
+                // in der ganzen Erzeugungszone: ohne Brechen darin lief Wellen 2 (Hs 2,2 m) am Ende der Zone aus dem Ruder
+                boolean an = h > 0.05 && (i + 0.5) * dx > 2.0 && (et > brAn || (d[c] > 0.05 && eta > BR_ETA * d[c] && et > brAus));
                 if (an) brAlter[c] = Math.min(brAlter[c], 0);
                 else if (brAlter[c] < 1e8) brAlter[c] = et > brAus ? brAlter[c] + dt : 1e9;
                 double st = brAlter[c] < 1e8 ? Math.min(1, Math.max(0, (et - brAus) / (brAn - brAus))) : 0;
