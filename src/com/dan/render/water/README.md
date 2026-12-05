@@ -231,3 +231,57 @@ Seit S6c-2b (Seegang Werkbuch 83, Befund L4o: an der Böschung ein helles Band m
   - Bilinear lag die Linie, an der das Netz das Gelände schneidet, auf den Diagonalen der Zellen. An den 1-m-Zellen der Flutkante war das eine Treppe (L4y).
   - Der B-Spline ist in der Neigung stetig; er glättet über ± 1,5 Zellen.
   - Die Neigung des Wassers (`gh`, Front) kommt aus der Ableitung des Splines.
+
+## Seit S10a (Seegang Werkbuch 118)
+
+- `seegangWeg()` nimmt alle Netze des Seegangs weg (die Bühne beim Wechsel der Quelle).
+- Szenen ohne Seegang im Archiv bekommen von `lauf.Windseefeld` zwei Netze der Windsee („Windsee G2“, „Windsee G3“);
+  das Bild zeigt sie als Stufe 2 wie den Seegang eines Archivs. Live gibt es damit Seegang (vorher Stufe 1).
+- Seit dem Befund in L8a: trägt ein Netz die Windsee (`seeZ[g].w` = 1), ist die Länge seiner Richtung der Faktor der
+  Kräusel; `seeWerte` legt ihn in `seeKr` (`wasser.glsl`), `kraeuselungMit` nimmt die Varianz mal `seeKr`, die Wellen mal
+  √`seeKr`. Netze eines Archivs: `seeZ.w` = 0, `seeKr` = 1, bitgleich wie vorher.
+
+## Seit S10b (Seegang Werkbuch 119)
+
+- `Uferbild` (Bildteil vor Gelände und Wasser): fragt je Bild die Quelle (`lauf.Uferfeld`) nach dem Feld des Uferbands
+  für das Auge, lädt ein neues über einen von drei Zwischenpuffern hinter den Kopf, schreibt den Kopf
+  (`Uferband.kopfSchreiben`) und legt den Puffer unter `Uferband.PUFFER` („Ufer/Band“) ab. Ohne Feld legt es nichts ab.
+- `wasser.frag` (Bindung 19) und `netz_rumpf.glsl` (Bindung 24) binden `core/gpu/uferband.glsl`. Im Band ersetzen die
+  Walzen der Ereignisse (`ufSurf`) das Weißwasser der Statistik (McCowan, `bw`) um das Gewicht des Bands (A35: der harte
+  weiße Streifen an der Wasserlinie); der Schaum ist `max(alt, Walzen · ufMuster)`. Im Rechteck des Lösers (Gewicht
+  `swGewicht`) keins. Ohne Puffer (`uferAn` = false oder nichts abgelegt) ein leerer Puffer: Gewicht 0, Schaum 0 –
+  dieselben Zahlen wie vorher (`bw · (1 − 0)`, `max(x, 0)`).
+- Seit L8b: im Band trägt das Wasser die langen Wellen nur bis Hs ≤ 0,78 h₀ (`ufGewicht`, im alten Weg); vorher zeigten ihre Täler über flachem Wasser den Grund als braune Streifen.
+- Seit L8b2: das Gewicht folgt Hs ohne die Richtung der Wellen; so ersetzt das Band das Weißwasser auch an Ufern, von denen die Wellen weglaufen (dort ohne Walzen).
+
+## Seit S10c-0 (Seegang Werkbuch 120)
+
+Film im Tal (A46): Liegt das Gelände im Bild vor der Fläche der Welle, aber unter dem Ruhewasser an seinem Ort (η_Bild dort, 2 mm … 1,5 m [G]), zeichnet das Wasser dort einen Film auf dem Grund (Tiefe des Geländes, Säule 0, Neigung der Welle 0,3 [G], ohne Schaum) statt den Sand. `netz_fuss.glsl` (`filmImTal`), `netz_vorlauf.frag` (liest die Tiefe darunter, Bindung 7), `netz_rumpf.glsl` (vor B48), `wasser.frag` (nach der Suche der langen Wellen). Messschalter `MESS_FILM` (4096): wie vor S10c.
+
+## Seit S10d (Seegang Werkbuch 122)
+
+- **A46, Höhe im Netz:** `netz.comp` liest die Höhe des Grunds aus der Clipmap des Geländes (`netz_boden.glsl`, Bindungen 20 und 21) und trägt über flachem Grund nur Wellen bis H_s ≤ 0,78 h (H_s der aufgelösten Wellen der Stufe), das Tal höchstens bis 0,9 h; über trockenem Grund keine Welle. Der Faktor geht im Scheitel (Art + 2 · round(1000 s)) an `netz.vert` und dämpft in `netz_rumpf.glsl` die Neigung. Aus: `tiefeNetz` (`-Dlauf.tiefenetz=aus`), `MESS_TIEFE`.
+- **Windschatten:** Kräusel nach `ufSchutzKr` (`MESS_SCHUTZ`).
+- **Trübungssaum:** im flachen Wasser am Ufer mehr Schwebstoff (`ufTruebSaum`); die Tafeln der Stufen der Trübung liegen dafür auch ohne Netz des Sediments (`truebSaum`, `-Dlauf.truebsaum=aus`, `MESS_SAUM`).
+- **Schaumstreifen** ab Bft 7 längs des Winds (`schaumStreifen` in `wasser.glsl`, `MESS_STREIFEN`).
+
+## Seit A59, A62 (Seegang Werkbuch 123)
+
+- Kein Trübungssaum im Netz des Sediments (`truebungImNetz`): dort kennt das Archiv die aufgewirbelte Trübung selbst.
+- `netz.comp`: in den groben Stufen (Scheitel ab 4 m auseinander) der höchste Grund aus fünf Proben über die Zelle.
+
+## Seit L8f (Seegang Werkbuch 124)
+
+`wasser.glsl`: die Front unter der Zelle wie `core.szene.Spiegelbild` (`frontAm`, `frontRausch`, `frontHash`; `Netz.z.z` = 1), bitgleich mit Java (WaterCheck Teil 2). `WaterCheck` Teil 0 prüft den Saum ohne Front; die Front prüft `lauf.demo.FrontCheck`.
+
+## Seit L8h (Seegang Werkbuch 124)
+
+`wasser.glsl`: **Loch hinter Bauwerkskanten** – eine trockene Zelle von G3 neben einer nassen zeigt den Spiegel, wo die Flut des Uferbands (2 m, echtes Gelände) sie unter dem Spiegel erreicht (`ufLoch`, nur mit `UFER_BINDUNG`, `Netz.z.w`). Befund Westspitze: das Deckwerk ist in G3 eine Treppe von Bauwerkskanten auf dem 20-m-Raster; seewärts der echten Kante, aber landseitig der Treppe lagen Dreiecke mit Gelände bis −0,5 m NHN ohne Wasser. `netz_vorlauf.frag` bindet dafür das Uferband (Bindung 23). Die Front greift nicht an Bauwerkskanten (`frontNass`).
+
+## Seit K6 der Kosten (Seegang Werkbuch 129, SF213 A)
+
+`netz_ohne10.frag`, `netz_halb_ohne10.frag`: das Netz ohne den Code von S10 (Uferband, Windschatten, Trübungssaum, Front, Loch). Nur zum Messen: `Wasserbild.OHNE10_LADEN` mit `-Dkosten.ohne10=an` lädt sie, `ohne10` zeichnet mit ihnen (`lauf.demo.KostenDiagnose`, Variante OHNE_S10_UEBERSETZT).
+
+## Seit L8p (Seegang Werkbuch 131)
+
+K7 (`netz_aussen.frag`, `netz_halb_aussen.frag`, `Wasserbild.aussenAb`) ist zurückgebaut – kein messbarer Gewinn (Werkbuch 130, B44). Die Reichweite von S10 wirkt über `core/gpu/uferband.glsl`.

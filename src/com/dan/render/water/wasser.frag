@@ -15,14 +15,28 @@
 // weg; vorher suchte der alte Weg auch dort und verwarf erst danach (rund 1,5 ms je Bild mit viel Wasser, L2j).
 #define SWASH_BINDUNG 17    // seit S6c-2: das Bild des Auflaufs (wasser.glsl)
 #define SPIEGEL_GROB_BINDUNG 18   // seit S9b-1: die grobe Tiefe für die Spiegelung (wasser_optik.glsl)
+#define UFER_BINDUNG 19           // seit S10b: das Uferband (core/gpu/uferband.glsl)
 #include "/com/dan/render/water/wasser.glsl"
 #include "/com/dan/render/water/seegang.glsl"
 #include "/com/dan/render/water/wasser_optik.glsl"
 #include "/com/dan/render/water/netz.glsl"
 #define ZAEHL_BINDUNG 15
 #include "/com/dan/render/water/netz_zaehler.glsl"
+#include "/com/dan/core/gpu/uferband.glsl"
 layout(set = 0, binding = 16) uniform usampler2D netzMaske;             // seit S3c-8: hier zeichnet das Netz (gilt mit nsch.w = 1)
 layout(location = 0) out vec4 farbe;
+
+// seit S10b: Schaum der Walzen des Uferbands am Ort P (relativ zum Auge, z Süd) mit der Tiefe h₀; setzt ufGew (wie weit
+// das Band hier das Weißwasser ersetzt). Im Rechteck des Lösers keins.
+float ufGew = 0.0;
+float uferSchaum(vec3 P, float h0, float fuss) {
+    float g, w = ufSurf(vec2(P.x, -P.z), h0, g);
+    float frei = 1.0 - swGewicht(P.xz);
+    ufGew = g * frei;
+    if (w <= 0.0) return 0.0;
+    vec2 welt = vec2(P.x, -P.z) + ufMehr.yz - 0.03 * ufRicht.zw * ufMehr.x;
+    return w * frei * ufMuster(welt, fuss, w);
+}
 
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
@@ -42,15 +56,20 @@ void main() {
     float fuss = t * licht.x / max(abs(dot(d, senk)), 0.02), rest;
     float sw[6];
     float aufgL = 0.0, foam = 0.0;
+    bool film = false;                                                   // seit S10c-0: Film im Tal
     vec3 lang = vec3(0.0);
     if (see.x > 0.5 && seeWerte(P.xz, sw)) {
         if (seeMehr.z > 0.5 && sw[0] > 0.0 && sw[1] > 0.0) {
             // P13c (F159 A): die langen Wellen mit Höhe. Tiefe h0 unter der Ebene aus dem Bild darunter; Kämme spitz nach
             // dem Kammanteil; der Strahl trifft die Fläche η_Bild + ζ_s: zwischen der Höhe der höchsten Kämme und der
             // tiefsten Täler in 16 Schritten, dann 5-mal halbiert.
+            float h0 = tg > 0.0 ? max(0.0, dot(P - d * wegG, senk)) : 1e4;
+            // seit S10b: im Uferband die langen Wellen höchstens so hoch, wie das Wasser trägt (Hs ≤ γ h₀); sonst zeigten ihre
+            // Täler über flachem Wasser den Grund als braune Streifen (L8b)
+            float ugw = ufGewicht(vec2(P.x, -P.z), h0) * (1.0 - swGewicht(P.xz));
+            if (ugw > 0.0) sw[0] *= mix(1.0, clamp(0.78 * h0 / max(sw[0], 1e-3), 0.0, 1.0), ugw);
             float a[LANG];
             vec3 m = seeAmplituden(fuss, sw, a);
-            float h0 = tg > 0.0 ? max(0.0, dot(P - d * wegG, senk)) : 1e4;
             float ka = seeKammAnteil(sw[0], h0), be = (ka - 0.5) / 0.375, sr = sqrt(m.y);
             // Der Strahl sucht die Höhe nur, wo die Spanne der Kämme mehr als 1,5 Bildpunkte hoch ist (weiter draußen ist
             // eine Welle kleiner als ein Bildpunkt; die Normale kommt dort trotzdem aus der Höhe) [G]. Die 4 bis 16 Schritte der
@@ -81,7 +100,16 @@ void main() {
                     tP = ti;
                 }
                 t = tH;
-                if (t >= wegG || t <= 0.0) discard;
+                if (t <= 0.0) discard;
+                if (t >= wegG) {
+                    // seit S10c-0 (A46): das Tal liegt hinter dem Grund. Der Spiegel traf vor dem Grund (oben: t < wegG), der
+                    // Grund liegt also unter dem Ruhewasser: dort steht ein Film (wie netz_fuss.glsl, filmImTal)
+                    vec3 Pg = d * wegG;
+                    float u = eta - (Pg.y + auge.x + auge.y * dot(Pg.xz, Pg.xz));
+                    if (messAus(MESS_FILM) || u <= FILM_MIN || u >= FILM_MAX) discard;
+                    t = wegG;
+                    film = true;
+                }
                 P = d * t;
                 senk = normalize(vec3(2.0 * auge.y * P.x, 1.0, 2.0 * auge.y * P.z));
             }
@@ -105,13 +133,19 @@ void main() {
                 }
             }
             float fk = schaumKoepfe(P.xz, fuss, sw, z0.x, m);
-            foam = 1.0 - (1.0 - fk) * (1.0 - bw);
+            // seit S10b (A35): im Uferband die Walzen der Ereignisse statt des Weißwassers der Statistik
+            float ufW = uferSchaum(P, h0, fuss);
+            foam = max(1.0 - (1.0 - fk) * (1.0 - bw * (1.0 - ufGew)), ufW);
         } else {
             lang = seegangLang(P.xz, fuss, sw, aufgL);
-            foam = schaum(P.xz, sw);
+            float h0 = tg > 0.0 ? max(0.0, dot(P - d * wegG, senk)) : 1e4;
+            foam = max(schaum(P.xz, sw), uferSchaum(P, h0, fuss));
         }
     }
+    if (!messAus(MESS_SCHUTZ)) seeKr *= ufSchutzKr(vec2(P.x, -P.z), boeMehr.x);   // seit S10d: Windschatten
+    foam = max(foam, schaumStreifen(P.xz, fuss));                       // seit S10d: Schaumstreifen ab Bft 7
+    if (film) { foam = 0.0; lang.xy *= FILM_NEIGUNG; }                  // seit S10c-0: Film auf dem Grund, ohne Schaum
     vec3 o = wasserOptik(d, P, senk, fuss, eta, tg, wegG, px, lang, aufgL, foam);
     farbe = vec4(min(o, vec3(HDR_MAX)), 1.0);
-    gl_FragDepth = vorn.w / (t * cosA);
+    gl_FragDepth = film ? tg : vorn.w / (t * cosA);
 }

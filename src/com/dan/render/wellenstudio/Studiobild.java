@@ -1,0 +1,235 @@
+package com.dan.render.wellenstudio;
+
+import com.dan.core.gpu.Ablauf;
+import com.dan.core.gpu.Abtaster;
+import com.dan.core.gpu.Bild;
+import com.dan.core.gpu.Bildteil;
+import com.dan.core.gpu.Bildziel;
+import com.dan.core.gpu.Geraet;
+import com.dan.core.gpu.Kernel;
+import com.dan.core.gpu.Konto;
+import com.dan.core.gpu.Puffer;
+import com.dan.core.gpu.Zeichner;
+import com.dan.core.raum.Blick;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+import static org.lwjgl.vulkan.VK13.*;
+
+/**
+ * Gelände und Wasser des Studios (Wellenstudio WS1, WS3) als ein {@link Bildteil}: Licht des Himmels als
+ * Kugelflächenfunktionen ({@code ws_licht.comp}), dann das Gelände und das Wasser als Clipmap um das Auge
+ * ({@code ws_netz.vert}, {@code ws_gelaende.frag}, {@code ws_wasser.frag}). Steht im Rahmen vor dem Himmel (der füllt,
+ * was leer bleibt, und legt die Luftperspektive darüber).
+ */
+public final class Studiobild implements Bildteil {
+    public static final int KOPF = 64 + 14 * 16, STUFEN = 10, ZELLEN = 128, RING = 3, KOMP = 256;
+    private static final String P = "/com/dan/render/wellenstudio/";
+
+    private final Geraet g;
+    private final Zeichner zGelaende, zWasser, zGischt, zLippe;
+    private final Kernel kLicht, kGischt, kKamm;
+    /** Lippe (WS3c): Kammpunkte junger Brecher, je Zeile bis zu KAEMME, je zwei vec4 (ws_kamm.comp); Zeilen höchstens ZEILEN_MAX. */
+    public static final int KAEMME = 4, ZEILEN_MAX = 2048;
+    private final Puffer kamm;
+    /** Gischt (WS3): Teilchen im Ring, Zähler. */
+    public static final int TEILCHEN = 1 << 17;
+    private final Puffer teilchen, zaehler;
+    private long gischtSchritt;
+    private final Puffer kopf, licht;
+    private final Puffer[] wellenP = new Puffer[RING];
+    private final Abtaster linear;
+    private final ByteBuffer kb = ByteBuffer.allocateDirect(KOPF).order(ByteOrder.nativeOrder());
+    private final Puffer feld;
+    private int ring;
+
+    // ---- was je Bild gilt (Studio setzt es)
+    public volatile Ort ort;
+    public volatile double wasserstand, modellzeit, anlauf = 1, tiefeDraussen = 5;
+    /** Der einlaufende Seegang draußen (seewärts des Gitters). */
+    public volatile Einzelwellen wellen;
+    /** Wind lokal (ξ, ζ) in m/s. */
+    public volatile double windXi, windZeta;
+    public volatile double schwebstoff = 0.5, kWasser = 1.6, rrsFaktor = 1.0, albedoSchaum = 0.75, faktorKurz = 1.0;
+    public volatile double[] sand = {0.66, 0.58, 0.44};
+    public volatile double rippel = 1.0, schaumKorn = 0.45, schaumDeckung = 1.0, schaumGlanz = 0.0, durchscheinen = 1.0;
+    public volatile boolean gelaendeAn = true, wasserAn = true, gischtAn = true, lippeAn = true;
+    /** Modellzeit seit dem vorigen Bild (für die Gischt; 0: sie steht). Rate (Tropfen je m² und s bei voller Stärke). */
+    public volatile double dtGischt, gischtRate = 45;
+
+    public Studiobild(Geraet g, Konto konto, Puffer feld) {
+        this.g = g;
+        this.feld = feld;
+        Kernel.Bindung Pu = Kernel.Bindung.PUFFER, X = Kernel.Bindung.TEXTUR;
+        Zeichner.Art a = new Zeichner.Art();
+        a.farben = new int[] {Bild.RGBA16F};
+        zGelaende = Zeichner.lade(g, P + "ws_netz.vert", P + "ws_gelaende.frag", 16, null, a, Pu, Pu, Pu, Pu, X, Pu, X);
+        Zeichner.Art b = new Zeichner.Art();
+        b.farben = new int[] {Bild.RGBA16F};
+        zWasser = Zeichner.lade(g, P + "ws_netz.vert", P + "ws_wasser.frag", 16, null, b, Pu, Pu, Pu, Pu, X, Pu, X);
+        kLicht = Kernel.lade(g, P + "ws_licht.comp", 0, null, Pu, Pu, X);
+        Zeichner.Art gi = new Zeichner.Art();
+        gi.farben = new int[] {Bild.RGBA16F};
+        gi.mischen = true;
+        gi.tiefeSchreiben = false;
+        zGischt = Zeichner.lade(g, P + "ws_gischt.vert", P + "ws_gischt.frag", 0, null, gi, Pu, Pu, Pu, Pu, X, Pu, X, Pu);
+        kGischt = Kernel.lade(g, P + "ws_gischt.comp", 64, null, Pu, Pu, Pu);
+        Zeichner.Art li = new Zeichner.Art();
+        li.farben = new int[] {Bild.RGBA16F};
+        zLippe = Zeichner.lade(g, P + "ws_lippe.vert", P + "ws_lippe.frag", 0, null, li, Pu, Pu, Pu, Pu, X, Pu, X, Pu);
+        kKamm = Kernel.lade(g, P + "ws_kamm.comp", 32, null, Pu, Pu);
+        kamm = Puffer.speicher(g, konto, "Studio, Kämme", 32L * KAEMME * ZEILEN_MAX);
+        kamm.nullen();
+        teilchen = Puffer.speicher(g, konto, "Studio, Gischt", 32L * TEILCHEN);
+        zaehler = Puffer.speicher(g, konto, "Studio, Gischt-Zähler", 16);
+        float[] leer = new float[8 * TEILCHEN];
+        for (int i = 0; i < TEILCHEN; i++) leer[8 * i + 3] = -1;
+        teilchen.schreibe(leer);
+        zaehler.nullen();
+        kopf = Puffer.speicher(g, konto, "Studio, Kopf", KOPF);
+        licht = Puffer.speicher(g, konto, "Studio, Himmelslicht", 9 * 16);
+        for (int i = 0; i < RING; i++) wellenP[i] = Puffer.geteilt(g, konto, "Studio, Einzelwellen " + i, 32L * KOMP);
+        linear = new Abtaster(g, true, false);
+    }
+
+    @Override public String name() { return "Wellenstudio"; }
+
+    /** Lage des Auges im Gitter (ξ, ζ) aus dem Blick, in double. */
+    public static double[] lokal(Ort o, double ost, double nord) {
+        double a = Math.toRadians(o.azimut), de = ost - o.ost0, dn = nord - o.nord0;
+        return new double[] {de * Math.sin(a) + dn * Math.cos(a), -de * Math.cos(a) + dn * Math.sin(a)};
+    }
+
+    @Override public void zeichnen(Ablauf a, Bildziel z) {
+        Ort o = ort;
+        if (o == null) return;
+        Blick b = z.blick;
+        // ---- Einzelwellen draußen (lokal, zur Modellzeit)
+        int r = ring++ % RING;
+        Einzelwellen wf = wellen;
+        int nc = wf == null ? 0 : Math.min(wf.a().length, KOMP);
+        if (nc > 0) {
+            ByteBuffer wb = org.lwjgl.system.MemoryUtil.memAlloc(32 * nc).order(ByteOrder.nativeOrder());
+            try {
+                for (int q = 0; q < nc; q++) {
+                    double al = (wf.phi()[q] - wf.omega()[q] * modellzeit) % (2 * Math.PI);
+                    wb.putFloat(32 * q, (float) wf.a()[q]).putFloat(32 * q + 4, (float) wf.kx()[q]).putFloat(32 * q + 8, (float) wf.ky()[q]).putFloat(32 * q + 12, (float) Math.cos(al));
+                    wb.putFloat(32 * q + 16, (float) Math.sin(al)).putFloat(32 * q + 20, 0).putFloat(32 * q + 24, 0).putFloat(32 * q + 28, 0);
+                }
+                wellenP[r].schreibe(wb, 0);
+            } finally {
+                org.lwjgl.system.MemoryUtil.memFree(wb);
+            }
+        }
+        // ---- Kopf
+        double[] ae = lokal(o, b.ost, b.nord);
+        double A = Math.toRadians(o.azimut), R = 6_371_000 / (1 - 0.13);
+        double[][] bas = b.basis();
+        double t = 1 / Math.tan(Math.toRadians(b.bildwinkel) / 2);
+        kb.clear();
+        for (float f : b.ansichtProjektion()) kb.putFloat(f);
+        kb.putFloat((float) ae[0]).putFloat((float) ae[1]).putFloat((float) b.hoehe).putFloat((float) (1 / (2 * R)));
+        kb.putFloat((float) Math.sin(A)).putFloat((float) Math.cos(A)).putFloat((float) wasserstand).putFloat((float) (modellzeit % 3600));
+        kb.putFloat(o.nx).putFloat(o.ny).putFloat((float) o.dx).putFloat((float) o.dy);
+        kb.putFloat((float) (o.nx * o.dx)).putFloat((float) (o.ny * o.dy)).putFloat(o.periodischY ? 1 : 0).putFloat(nc);
+        kb.putFloat((float) windXi).putFloat((float) windZeta).putFloat((float) Math.hypot(windXi, windZeta)).putFloat((float) faktorKurz);
+        kb.putFloat((float) kWasser).putFloat((float) rrsFaktor).putFloat((float) albedoSchaum).putFloat((float) schwebstoff);
+        kb.putFloat(z.breite).putFloat(z.hoehe).putFloat((float) (Math.toRadians(b.bildwinkel) / z.hoehe)).putFloat(STUFEN);
+        kb.putFloat((float) bas[0][0]).putFloat((float) bas[0][1]).putFloat((float) bas[0][2]).putFloat((float) ((double) z.breite / z.hoehe / t));
+        kb.putFloat((float) bas[1][0]).putFloat((float) bas[1][1]).putFloat((float) bas[1][2]).putFloat((float) (1 / t));
+        kb.putFloat((float) bas[2][0]).putFloat((float) bas[2][1]).putFloat((float) bas[2][2]).putFloat((float) b.nah);
+        kb.putFloat(0.25f).putFloat(ZELLEN).putFloat((float) tiefeDraussen).putFloat((float) anlauf);
+        double[] sd = sand;
+        kb.putFloat((float) sd[0]).putFloat((float) sd[1]).putFloat((float) sd[2]).putFloat((float) rippel);
+        kb.putFloat((float) schaumKorn).putFloat((float) schaumDeckung).putFloat((float) schaumGlanz).putFloat((float) durchscheinen);
+        kb.flip();
+        a.durchgang("Studio, Kopf", new Ablauf.Zugriff[] {new Ablauf.Zugriff(kopf, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, 0)},
+                c -> vkCmdUpdateBuffer(c, kopf.handle, 0, kb));
+        Bild ansicht = z.geteilt("Himmel/Ansicht"), durch = z.geteilt("Himmel/Durchlaessigkeit");
+        Puffer hw = z.puffer("Himmel/Werte");
+        a.rechne("Studio, Himmelslicht", kLicht, kLicht.satz(hw, licht, linear.an(ansicht)), null, 1, 1, 1,
+                Ablauf.und(Ablauf.liest(Ablauf.RECHNEN, hw), Ablauf.textur(Ablauf.RECHNEN, ansicht), Ablauf.schreibt(licht)));
+        Puffer wl = wellenP[r];
+        int scheitel = ZELLEN * ZELLEN * 6;
+        if (gelaendeAn) {
+            long s = zGelaende.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht));
+            a.zeichne("Studio, Gelände", new Bild[] {z.hdr}, null, z.tiefe, null,
+                    Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
+                    c -> zGelaende.zeichne(c, s, push(0), scheitel, STUFEN));
+        }
+        if (wasserAn) {
+            long s = zWasser.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht));
+            a.zeichne("Studio, Wasser", new Bild[] {z.hdr}, null, z.tiefe, null,
+                    Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
+                    c -> zWasser.zeichne(c, s, push(1), scheitel, STUFEN));
+        }
+        if (lippeAn && wasserAn && ort != null && ort.ny <= ZEILEN_MAX) {
+            Ort ol = ort;
+            ByteBuffer p = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder());
+            p.putInt(0, ol.nx).putInt(4, ol.ny).putInt(8, KAEMME).putInt(12, 0);
+            p.putFloat(16, (float) ol.dx).putFloat(20, (float) ol.dy).putFloat(24, 0.3f).putFloat(28, (float) wasserstand);
+            long sk = kKamm.satz(feld, kamm);
+            a.rechne("Studio, Kämme", kKamm, sk, p, Kernel.gruppen(ol.ny, 64), 1, 1, new com.dan.core.gpu.Mittel[] {feld},
+                    new com.dan.core.gpu.Mittel[] {kamm});
+            long s = zLippe.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht), kamm);
+            a.zeichne("Studio, Lippe", new Bild[] {z.hdr}, null, z.tiefe, null,
+                    Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht, kamm), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
+                    c -> zLippe.zeichne(c, s, null, 60, (ol.ny - 1) * KAEMME));
+        }
+        if (gischtAn) {
+            if (dtGischt > 0) gischtSchritt(a, dtGischt);
+            long s = zGischt.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht), teilchen);
+            a.zeichne("Studio, Gischt", new Bild[] {z.hdr}, null, z.tiefe, null,
+                    Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht, teilchen), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
+                    c -> zGischt.zeichne(c, s, null, 6 * TEILCHEN, 1));
+        }
+    }
+
+    private final ByteBuffer pushG = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder()).putInt(0, 0);
+    private final ByteBuffer pushW = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder()).putInt(0, 1);
+
+    private ByteBuffer push(int art) { return art == 0 ? pushG : pushW; }
+
+    /** Gischt um dt weiter: neue Tropfen aus dem Feld, dann alle bewegen (in den Ablauf). */
+    public void gischtSchritt(Ablauf a, double dt) {
+        Ort o = ort;
+        if (o == null || dt <= 0) return;
+        ByteBuffer p = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder());
+        int jede = 1;
+        p.putInt(0, o.nx).putInt(4, o.ny).putInt(8, 0).putInt(12, TEILCHEN);
+        p.putFloat(16, (float) dt).putFloat(20, (float) o.dx).putFloat(24, (float) o.dy).putFloat(28, (float) gischtRate);
+        p.putFloat(32, (float) windXi).putFloat(36, (float) windZeta).putFloat(40, (float) wasserstand).putFloat(44, (float) (modellzeit % 3600));
+        p.putInt(48, (int) (gischtSchritt++ & 0x7fffffff)).putInt(52, jede);
+        long satz = kGischt.satz(feld, teilchen, zaehler);
+        int zellen = ((o.nx + jede - 1) / jede) * ((o.ny + jede - 1) / jede);
+        a.rechne("Studio, Gischt neu", kGischt, satz, p, Kernel.gruppen(zellen, 64), 1, 1, new com.dan.core.gpu.Mittel[] {feld, teilchen, zaehler},
+                new com.dan.core.gpu.Mittel[] {teilchen, zaehler});
+        p.putInt(8, 1);
+        a.rechne("Studio, Gischt bewegen", kGischt, satz, p, Kernel.gruppen(TEILCHEN, 64), 1, 1, new com.dan.core.gpu.Mittel[] {teilchen},
+                new com.dan.core.gpu.Mittel[] {teilchen});
+    }
+
+    /** Alle Tropfen weg (Neustart). */
+    public void gischtLeeren() {
+        float[] leer = new float[8 * TEILCHEN];
+        for (int i = 0; i < TEILCHEN; i++) leer[8 * i + 3] = -1;
+        teilchen.schreibe(leer);
+    }
+
+    @Override public void close() {
+        zGelaende.close();
+        zWasser.close();
+        zGischt.close();
+        zLippe.close();
+        kKamm.close();
+        kamm.close();
+        kLicht.close();
+        kGischt.close();
+        teilchen.close();
+        zaehler.close();
+        kopf.close();
+        licht.close();
+        for (Puffer p : wellenP) p.close();
+        linear.close();
+    }
+}

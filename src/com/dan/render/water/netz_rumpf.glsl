@@ -19,18 +19,21 @@
 // des Netzes damit vor seiner Suche.
 #define SWASH_BINDUNG 22    // seit S6c-2: das Bild des Auflaufs (wasser.glsl)
 #define SPIEGEL_GROB_BINDUNG 23   // seit S9b-1: die grobe Tiefe für die Spiegelung (wasser_optik.glsl)
+#define UFER_BINDUNG 24           // seit S10b: das Uferband (core/gpu/uferband.glsl)
 #include "/com/dan/render/water/wasser.glsl"
 #include "/com/dan/render/water/seegang.glsl"
 #include "/com/dan/render/water/wasser_optik.glsl"
 #include "/com/dan/render/water/netz.glsl"
 #include "/com/dan/render/water/netz_daten.glsl"
 #include "/com/dan/render/water/netz_fuss.glsl"
+#include "/com/dan/core/gpu/uferband.glsl"
 layout(location = 0) in vec3 vP;
 layout(location = 1) in vec2 vX0;
 layout(location = 2) in float vEta;
 layout(location = 3) in float vWelle;
 layout(location = 4) flat in int vL;
 layout(location = 5) in float vNah;
+layout(location = 7) in float vTief;     // seit S10d-0 (A46): Faktor der Welle nach der Tiefe (netz.comp)
 layout(location = 6) flat in uint vId;  // seit S3c-6 (N6): Nummer des Dreiecks (ab 1)
 layout(set = 0, binding = 19) uniform usampler2D sieger;                // N6: Sieger des Vorlaufs je Bildpunkt (0 keiner)
 layout(location = 0) out vec4 farbe;
@@ -157,9 +160,18 @@ void main() {
     if (!mitFuss) discard;
     zaehle(px, 2u);
     float cosA = dot(d, vorn.xyz);
-    gl_FragDepth = tiefe;
     float tg = texelFetch(tiefeUnten, px, 0).r;
-    if (seeMehr.w > 0.5 && tg > tiefe) discard;                         // B48: das Gelände liegt davor
+    // seit S10c-0 (A46): liegt das Gelände davor, aber unter dem Ruhewasser, steht dort ein Film (netz_fuss.glsl, filmImTal):
+    // der Bildpunkt rückt auf den Grund; sonst B48 wie bisher
+    bool film = false;
+    if (tg > tiefe) {
+        vec3 Pg;
+        float wg, eg;
+        film = filmImTal(d, tg, Pg, wg, eg);
+        if (film) { P = Pg; t = wg; eta = eg; tiefe = tg; }
+        else if (seeMehr.w > 0.5) discard;                             // B48: das Gelände liegt davor
+    }
+    gl_FragDepth = tiefe;
     zaehle(px, 3u);
     float wegG = tg > 0.0 ? vorn.w / tg / cosA : 1e30;
     vec3 senk = normalize(vec3(2.0 * auge.y * P.x, 1.0, 2.0 * auge.y * P.z));
@@ -178,6 +190,8 @@ void main() {
     }
     float nz = max(nn.z, 0.05);
     vec2 grad = vec2(-nn.x / nz, -nn.y / nz);                          // ∂η/∂Ost, ∂η/∂Nord
+    if (film) grad *= FILM_NEIGUNG;                                     // seit S10c-0: der Film liegt auf dem Grund
+    grad *= clamp(vTief, 0.0, 1.0);                                     // seit S10d-0: flach wie die Welle im Netz
     // seit S6c-2 (Seegang Werkbuch 82): im Rechteck des Auflaufs die Neigung des Lösers. Weißwasser seit S6c-2b (Datei 83)
     // an der Front, wo Stand UND Tiefe steil sind: Auf dem dünnen Film einer Böschung ist der Stand so steil wie die Böschung
     // (L4o: die ganze Böschung weiß), am ruhenden Ufer die Tiefe (L4q: ein heller Streifen am Fuß); nur eine Walze hat beides.
@@ -196,6 +210,7 @@ void main() {
     }
     float sw[6];
     bool hatSee = see.x > 0.5 && !messAus(MESS_SEEWERTE) && seeWerte(P.xz, sw);
+    if (!messAus(MESS_SCHUTZ)) seeKr *= ufSchutzKr(vec2(P.x, -P.z), boeMehr.x);   // seit S10d: Windschatten
     float mss = hatSee ? sw[4] : 0.0;
     vec3 lang = vec3(grad, max(0.0, mss - au.x));
     float foam = 0.0;
@@ -204,8 +219,16 @@ void main() {
             float h0 = tg > 0.0 ? max(0.0, dot(P - d * wegG, senk)) : 1e4;
             float bw = messAus(MESS_WEISS) ? 0.0 : seeBrechen(vWelle, seeKammAnteil(sw[0], h0), h0);
             float fk = messAus(MESS_KOEPFE) ? 0.0 : schaumKoepfe(P.xz, fuss, sw, vWelle, vec3(sw[0] * sw[0] / 16.0, au.y, au.x));
-            foam = 1.0 - (1.0 - fk) * (1.0 - bw);
-        } else foam = schaum(P.xz, sw);
+            // seit S10b (A35): im Uferband die Walzen der Ereignisse statt des Weißwassers der Statistik
+            float ufG, ufW = ufSurf(vec2(P.x, -P.z), h0, ufG);
+            if (ufW > 0.0) ufW *= ufMuster(vec2(P.x, -P.z) + ufMehr.yz - 0.03 * ufRicht.zw * ufMehr.x, fuss, ufW);
+            foam = max(1.0 - (1.0 - fk) * (1.0 - bw * (1.0 - ufG)), ufW);
+        } else {
+            float h0 = tg > 0.0 ? max(0.0, dot(P - d * wegG, senk)) : 1e4, ufG;
+            float ufW = ufSurf(vec2(P.x, -P.z), h0, ufG);
+            if (ufW > 0.0) ufW *= ufMuster(vec2(P.x, -P.z) + ufMehr.yz - 0.03 * ufRicht.zw * ufMehr.x, fuss, ufW);
+            foam = max(schaum(P.xz, sw), ufW);
+        }
     }
     // seit S4a: im Bereich des Schaumfelds gilt das Feld (es kennt Schaumkronen und Brechen und hat ein Gedächtnis), am
     // Rand des groben Rasters weich in die Statistik von P13c
@@ -235,6 +258,8 @@ void main() {
         schaumT *= 1.0 - swg;
         foam = swSchaum;
     }
+    foam = max(foam, schaumStreifen(P.xz, fuss));                       // seit S10d: Schaumstreifen ab Bft 7
+    if (film) { foam = 0.0; blasen = 0.0; glatt = 0.0; schaumT = 0.0; }   // seit S10c-0: im Film kein Schaum (h₀ = 0 hieße überall Brechen)
     vec3 o = wasserOptik(d, P, senk, fuss, eta, tg, wegG, px, lang, au.x, foam);
     farbe = vec4(min(o, vec3(HDR_MAX)), 1.0);
     // seit S3c-8: hier zeichnet das Netz, im inneren Bereich (imNetz wie der alte Weg); im äußersten Ring zeichnen beide,

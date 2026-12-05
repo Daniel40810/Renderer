@@ -292,6 +292,7 @@ public final class Wetterlage implements AutoCloseable {
         w.nebel = Math.max(0, Math.min(1, s.fog()));
         w.sichtKm = Math.max(0.03, s.visibilityKm());
         w.temperatur = s.temperature();
+        w.taupunkt = s.dewPoint();                                          // seit S10c: für das Trocknen des Bodens
         w.nebelHoehe = s.phase() == Weather.Phase.NEBEL ? 200 : 80 + 120 * (1 - w.nebel);
         w.naesse = Math.max(0, Math.min(1, s.wetness()));
         w.schneedecke = schneeM;

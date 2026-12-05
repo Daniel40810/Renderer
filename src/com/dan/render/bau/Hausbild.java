@@ -49,6 +49,8 @@ import static org.lwjgl.vulkan.VK13.*;
 public final class Hausbild implements Bildteil {
     public static final String VERSION = "0.2";
     public static final String SCHATTEN = "Bau/Schatten", SCHATTENWERTE = "Bau/Schattenwerte";
+    /** Seit K1 der Kosten (Seegang Werkbuch 129): die Abbildungen der Schattenkarten als double (je Karte 16, Spalten, Raum relativ zum Auge) – für Teile, die vor dem Zeichnen prüfen, ob sie in einer Karte liegen. */
+    public static final String KASKADEN_WERTE = "Bau/Kaskaden";
     public static final int KASKADEN = 3;
     /** Kopf (Byte) und Schattenwerte (Byte), wie bau.glsl und bauschatten.glsl. */
     static final int KOPF = 64 + 3 * 16, WERTE = KASKADEN * 64 + 4 * 16;
@@ -215,6 +217,7 @@ public final class Hausbild implements Bildteil {
     @Override public void zeichnen(Ablauf a, Bildziel z) {
         z.geteilt.remove(SCHATTEN);
         z.puffer.remove(SCHATTENWERTE);
+        z.werte.remove(KASKADEN_WERTE);
         // Bereiche: Häuser [0, zahlHaeuser), Körper [zahlHaeuser, zahl) – je nach Schalter
         int von = an ? 0 : zahlHaeuser, bis = koerperAn ? zahl : zahlHaeuser;
         if (bis <= von) return;
@@ -315,6 +318,9 @@ public final class Hausbild implements Bildteil {
         if (l != null) {
             z.geteilt.put(SCHATTEN, schatten);
             z.puffer.put(SCHATTENWERTE, werte);
+            double[] kw = new double[16 * KASKADEN];
+            for (int k = 0; k < KASKADEN; k++) for (int i = 0; i < 16; i++) kw[16 * k + i] = matrix[k][i];
+            z.werte.put(KASKADEN_WERTE, kw);
         }
     }
 

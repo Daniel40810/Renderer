@@ -50,7 +50,7 @@ public final class Gelaendebild implements Bildteil {
     public static final String VERSION = "0.3";
     public static final int EBENEN = 5, GITTER = 257, BLOECKE = 8;
     /** Kopf des Puffers der Stufen (Bytes) und Bytes je Stufe (gelaende.glsl). */
-    static final int KOPF = 64 + 16 * 16, JE_STUFE = 48;                     // seit W6d ein vec4 mehr (sandWind)
+    public static final int KOPF = 64 + 16 * 16, JE_STUFE = 48;                     // seit W6d ein vec4 mehr (sandWind)
 
     public final Gelaende gelaende;
     public final Material material;
@@ -75,6 +75,19 @@ public final class Gelaendebild implements Bildteil {
     private final Geraet g;
     private final Konto konto;
     private final Zeichner zeichner;
+    /** Seit K6 der Kosten (Seegang Werkbuch 129): gelaende.frag ohne den Code von S10 – nur geladen mit {@code -Dkosten.ohne10=an}. */
+    private final Zeichner zeichnerOhne10;
+    public static final boolean OHNE10_LADEN = "an".equalsIgnoreCase(System.getProperty("kosten.ohne10"));
+    /** Seit K6: mit dem Shader ohne S10 zeichnen (nur, wenn er geladen ist; zum Messen). */
+    public volatile boolean ohne10;
+    /**
+     * Seit K2 und K5 der Kosten (Seegang Werkbuch 129, SF213 A), Bits im Kopf (sandWind.w): {@link #K2} die Nässe fern
+     * einfacher (Teek-Rauschen nur am Band, Muster fern ihr Mittel, Kräuselung fern keine, Film-Keule nur mit Film),
+     * {@link #K5} die Körnung des Sands nur in den Maßstäben, die der Bildpunkt auflöst. Aus: {@code -Dkosten.k2=aus},
+     * {@code -Dkosten.k5=aus} (zum Messen).
+     */
+    public static final int K2 = 1, K5 = 2;
+    public volatile int kosten = ("aus".equalsIgnoreCase(System.getProperty("kosten.k2")) ? 0 : K2) | ("aus".equalsIgnoreCase(System.getProperty("kosten.k5")) ? 0 : K5);
     private final Kernel kSicht, kLicht;
     private final Puffer daten, sicht, stufenPuffer, licht;
     private final Puffer[] zwischen = new Puffer[3];
@@ -113,10 +126,27 @@ public final class Gelaendebild implements Bildteil {
      * den Spülsaum aus dem Löser ({@code gelaende.frag}); aus mit {@link #swashAn} = false.
      */
     public static final String SWASH_BILD = "Swash/Bild";
+    /**
+     * Seit S10d-0 (Seegang Werkbuch 122, A46): Schlüssel im Bildziel für die Daten der Clipmap (Ebene 0: Höhe) und die
+     * Stufen (Kopf {@link #KOPF} Bytes, je Stufe {@link #JE_STUFE}); Werte unter STUFEN_PUFFER: Stufen, T, M. Das Wasser liest
+     * daraus die Höhe des Grunds unter den Scheiteln seines Netzes ({@code render/water/netz_boden.glsl}).
+     */
+    public static final String DATEN = "Gelaende/Daten", STUFEN_PUFFER = "Gelaende/Stufen";
     /** Seit S6c-2: das Bild des Auflaufs im Gelände an (aus mit {@code -Dgelaende.swash=aus}). */
     public volatile boolean swashAn = !"aus".equals(System.getProperty("gelaende.swash"));
     /** Seit S6c-2: Puffer, wenn kein Bild des Auflaufs abgelegt ist (Bindung 15). */
     private Puffer swashLeer;
+    /** Seit S10b: das Uferband (lauf.Uferfeld legt es unter {@link com.dan.core.szene.Uferband#PUFFER} ab; Bindung 18); aus mit false. */
+    public volatile boolean uferAn = true;
+    private Puffer uferLeer;
+    /** Seit S10c: die Nässe mit Gedächtnis (lauf.Naessefeld legt sie unter {@link com.dan.core.szene.Naesse#PUFFER} ab; Bindung 19); aus mit false. */
+    public volatile boolean naesseAn = true;
+    private Puffer naesseLeer;
+    /**
+     * Seit S10d (Seegang Werkbuch 122, SF203/SF204 A): Spuren am Ufer – Teek-Linie und Schlickfilm aus dem Höchststand im
+     * Feld der Nässe, Schaumflocken am Luv-Ufer ab Bft 7; aus mit false ({@code -Dlauf.spuren=aus}).
+     */
+    public volatile boolean spurenAn = !"aus".equalsIgnoreCase(System.getProperty("lauf.spuren", "an"));
     private final Abtaster punkt;
     private Bild nassBild;
     private Gitter nassGitter;
@@ -166,12 +196,22 @@ public final class Gelaendebild implements Bildteil {
     public long hochgeladen, bloecke, bloeckeVerdeckt, bloeckeAusser;
 
     /**
+     * Seit L8i (Seegang Werkbuch 125, Befund B34): die Mindesthöhe der Bauwerke im Bild ({@code -Dlauf.mindesthoehe=an}).
+     * Vorgabe aus: Die Mindesthöhe hebt zum Backen von G3 die Pixel zwischen der echten Deichlinie und dem Kantenzug der
+     * Zellen auf die Krone; im Bild standen diese Dreiecke als flache Plateaus mit geraden Kanten auf dem 20-m-Raster vor
+     * der echten Kante (die Kerben der Westspitze). Das Wasser zeigt η_Bild ohnehin nur, wo hydro es hat (Saum und Loch
+     * achten auf Bauwerkskanten und das echte Gelände).
+     */
+    public static volatile boolean MINDEST = "an".equalsIgnoreCase(System.getProperty("lauf.mindesthoehe", "aus"));
+
+    /**
      * Aus einem Gebiet ({@code gelaende/}, {@code rauheit/}, {@code luftbild/}); seit P6e mit der Mindesthöhe der
-     * Bauwerke, wo das Gebiet eine hat (Deiche so hoch, wie hydro sie rechnet; {@link Gebiet#mindesthoehe}).
+     * Bauwerke, wo das Gebiet eine hat (Deiche so hoch, wie hydro sie rechnet; {@link Gebiet#mindesthoehe}); seit L8i nur
+     * noch mit {@link #MINDEST}.
      */
     public static Gelaendebild aus(Geraet g, Konto konto, File gebiet) throws IOException {
         Gelaende gel = Gelaende.ordner(new File(gebiet, "gelaende"));
-        Gelaende.Stufe m = Gebiet.mindesthoehe(gebiet);
+        Gelaende.Stufe m = MINDEST ? Gebiet.mindesthoehe(gebiet) : null;
         if (m != null) gel = gel.mitMindesthoehe(m);
         Gelaende.Stufe fein = gel.stufen()[0];
         double e0 = fein.suedwestOst, n0 = fein.suedwestNord + fein.kachelnNord * fein.kachel();
@@ -230,9 +270,14 @@ public final class Gelaendebild implements Bildteil {
         Kernel.Bindung P = Kernel.Bindung.PUFFER, X = Kernel.Bindung.TEXTUR;
         Zeichner.Art art = new Zeichner.Art();
         art.farben = new int[] {Bild.RGBA16F};
-        zeichner = Zeichner.lade(g, p + "gelaende.vert", p + "gelaende.frag", 16, null, art, P, P, P, P, X, P, X, X, X, X, X, P, X, P, X, P, P, X);   // seit Wetter W2 16, 17
+        zeichner = Zeichner.lade(g, p + "gelaende.vert", p + "gelaende.frag", 16, null, art, P, P, P, P, X, P, X, X, X, X, X, P, X, P, X, P, P, X, P, P);   // seit Wetter W2 16, 17; seit S10b 18; seit S10c 19
+        zeichnerOhne10 = OHNE10_LADEN ? Zeichner.lade(g, p + "gelaende.vert", p + "gelaende_ohne10.frag", 16, null, art, P, P, P, P, X, P, X, X, X, X, X, P, X, P, X, P, P, X, P, P) : null;
         swashLeer = Puffer.speicher(g, konto, "Gelände, ohne Auflauf", 64);
         swashLeer.schreibe(new float[16]);
+        uferLeer = Puffer.speicher(g, konto, "Gelände, ohne Uferband", com.dan.core.szene.Uferband.KOPF + 32);
+        uferLeer.schreibe(new float[(com.dan.core.szene.Uferband.KOPF + 32) / 4]);
+        naesseLeer = Puffer.speicher(g, konto, "Gelände, ohne Nässe", com.dan.core.szene.Naesse.KOPF + 64);
+        naesseLeer.schreibe(new float[(com.dan.core.szene.Naesse.KOPF + 64) / 4]);
         kSicht = Kernel.lade(g, p + "sicht.comp", 0, null, P, P, P, P, X);
         kLicht = Kernel.lade(g, p + "licht.comp", 0, null, P, P, P, P, X, P, X, X);
         punkt = new Abtaster(g, false, false);
@@ -567,6 +612,10 @@ public final class Gelaendebild implements Bildteil {
         hochladen(a);
         if (gezeigt == null) return;
         schreibeStufen(a, z, xz);
+        // seit S10d-0 (Seegang Werkbuch 122, A46): die Höhen für das Netz des Wassers (render.water, netz.comp)
+        z.puffer.put(DATEN, daten);
+        z.puffer.put(STUFEN_PUFFER, stufenPuffer);
+        z.werte.put(STUFEN_PUFFER, new double[] {stufen, T, M});
     }
 
     /** Was seit dem letzten Bild geladen ist, in den Zwischenpuffer und von dort auf die Karte. */
@@ -690,7 +739,7 @@ public final class Gelaendebild implements Bildteil {
         double[] sand = material.albedo != null && material.albedo.length > 2 && material.albedo[2] != null && !Double.isNaN(material.albedo[2][0]) ? material.albedo[2] : new double[] {0.45, 0.40, 0.32};
         kopf.putFloat((float) sand[0]).putFloat((float) sand[1]).putFloat((float) sand[2]).putFloat((float) sandStruktur);   // w seit W6b
         double rr = rippelRichtung;                                          // seit W6d: die Windrippel quer zum Wind
-        kopf.putFloat(Double.isNaN(rr) ? 0 : (float) -rr).putFloat(Double.isNaN(rr) ? 0 : 1).putFloat(0).putFloat(0);
+        kopf.putFloat(Double.isNaN(rr) ? 0 : (float) -rr).putFloat(Double.isNaN(rr) ? 0 : 1).putFloat(spurenAn ? 0 : 1).putFloat(kosten);   // z seit S10d, w seit K2/K5
         // seit S6c-2: das Rechteck des Auflaufs (relativ zum Auge dieses Bilds)
         double[] sw = swashAn && z.puffer.containsKey(SWASH_BILD) ? z.werte.get(SWASH_BILD) : null;
         if (sw != null && sw.length >= 12) {
@@ -763,20 +812,25 @@ public final class Gelaendebild implements Bildteil {
                     c -> vkCmdUpdateBuffer(c, gestaltPuffer.handle, 0, gestaltKopf));
         }
         Puffer swP = swashAn && z.werte.containsKey(SWASH_BILD) ? z.puffer.getOrDefault(SWASH_BILD, swashLeer) : swashLeer;   // seit S6c-2
+        String uk = com.dan.core.szene.Uferband.PUFFER;
+        Puffer ufP = uferAn && z.werte.containsKey(uk) ? z.puffer.getOrDefault(uk, uferLeer) : uferLeer;                  // seit S10b
+        String nk = com.dan.core.szene.Naesse.PUFFER;
+        Puffer naP = naesseAn && z.werte.containsKey(nk) ? z.puffer.getOrDefault(nk, naesseLeer) : naesseLeer;          // seit S10c
         Puffer wetW = z.puffer.getOrDefault("Wetter/Werte", ohneWetter);       // seit Wetter W2
         Bild wetK = z.geteilt.getOrDefault("Wetter/Wolken", leer);
-        long satz = zeichner.satz(daten, sicht, stufenPuffer, werte, punkt.an(durch), licht, punkt.an(nb), punkt.an(bb), punkt.an(db), punkt.an(fb), punkt.an(bauB), bauW,
-                punkt.an(gb), gp, punkt.an(ansicht), swP, wetW, wiederholt.an(wetK));
+        Zeichner zz = ohne10 && zeichnerOhne10 != null ? zeichnerOhne10 : zeichner;   // seit K6: zum Messen ohne S10 übersetzt
+        long satz = zz.satz(daten, sicht, stufenPuffer, werte, punkt.an(durch), licht, punkt.an(nb), punkt.an(bb), punkt.an(db), punkt.an(fb), punkt.an(bauB), bauW,
+                punkt.an(gb), gp, punkt.an(ansicht), swP, wetW, wiederholt.an(wetK), ufP, naP);
         List<int[]> wahl = waehle(z.blick);
         ByteBuffer push = ByteBuffer.allocateDirect(16 * Math.max(1, wahl.size())).order(ByteOrder.nativeOrder());
         a.zeichne("Gelände", new Bild[] {z.hdr}, null, z.tiefe, null,
-                Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, daten, sicht, stufenPuffer, werte, licht, bauW, gp, swP, wetW),
+                Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, daten, sicht, stufenPuffer, werte, licht, bauW, gp, swP, wetW, ufP, naP),
                         Ablauf.textur(Ablauf.ZEICHNEN, verschieden(durch, nb, bb, db, fb, bauB, gb, ansicht, wetK))), c -> {
                     int i = 0;
                     for (int[] w : wahl) {
                         ByteBuffer p = push.slice(16 * i++, 16).order(ByteOrder.nativeOrder());
                         p.putInt(0, w[0]).putInt(4, w[1]).putInt(8, w[2]).putInt(12, 0);
-                        zeichner.zeichne(c, satz, p, 6 * B * B, 1);
+                        zz.zeichne(c, satz, p, 6 * B * B, 1);
                     }
                 });
     }
@@ -832,6 +886,7 @@ public final class Gelaendebild implements Bildteil {
     @Override public void close() {
         stop();
         zeichner.close();
+        if (zeichnerOhne10 != null) zeichnerOhne10.close();
         kSicht.close();
         kLicht.close();
         daten.close();
@@ -846,6 +901,8 @@ public final class Gelaendebild implements Bildteil {
         gestaltLeer.close();
         gestaltOhne.close();
         swashLeer.close();
+        uferLeer.close();
+        naesseLeer.close();
         if (gestaltBild != null) gestaltBild.close();
         if (gestaltPuffer != null) gestaltPuffer.close();
         if (bodBild != null) bodBild.close();

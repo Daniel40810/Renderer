@@ -80,6 +80,9 @@ public final class Wasserbild implements Bildteil {
     public volatile boolean swashAn = !"aus".equals(System.getProperty("wasser.swash"));
     /** Seit S6c-2: Puffer, wenn kein Bild des Auflaufs abgelegt ist. */
     private Puffer swashLeer;
+    /** Seit S10b: das Uferband (lauf.Uferfeld legt es ab; Bindung 19 des alten Wegs, 24 des Netzes); aus mit false. */
+    public volatile boolean uferAn = true;
+    private Puffer uferLeer;
     private static final double[][] LANG = Seegangsoptik.wellen();
     private static final double[] BAENDER = Seegangsoptik.baender(), CDF = Seegangsoptik.cdf(), CDQ = Seegangsoptik.cdq(), LAENGSTE = Seegangsoptik.laengste();
     private static final float KEIN = -1.0e30f;
@@ -106,6 +109,23 @@ public final class Wasserbild implements Bildteil {
      * {@code Seegang/Netz} (Stufen, n, innerer Bereich in UTM: Ost von, bis, Nord von, bis).
      */
     public static final String NETZ_GEZEICHNET = "Wasser/Netz";
+    /**
+     * Seit S10d-0 (Seegang Werkbuch 122, A46): das Netz begrenzt die Höhe seiner Wellen nach der Tiefe über dem Gelände
+     * ({@code netz.comp}, Höhen aus der Clipmap des Geländes); aus: wie vorher (auch Messschalter {@code MESS_TIEFE}).
+     */
+    public volatile boolean tiefeNetz = !"aus".equalsIgnoreCase(System.getProperty("lauf.tiefenetz", "an"));
+    /**
+     * Seit S10d (SF204 A): der Trübungssaum im flachen Wasser am Ufer (aus dem Uferband; die Tafeln der Stufen der Trübung
+     * liegen dafür auch ohne Netz des Sediments); aus: wie vorher (auch Messschalter {@code MESS_SAUM}).
+     */
+    public volatile boolean truebSaum = !"aus".equalsIgnoreCase(System.getProperty("lauf.truebsaum", "an"));
+    /**
+     * Seit S10d-0: Schlüssel, unter denen render.terrain.Gelaendebild seine Daten und Stufen ablegt (dieselben Zeichenketten
+     * dort: DATEN, STUFEN_PUFFER; die Module derselben Schicht kennen einander nicht), und die Größe eines leeren Kopfs mit
+     * einer Stufe (Gelaendebild.KOPF + JE_STUFE = 320 + 48; netz_boden.glsl).
+     */
+    public static final String GELAENDE_DATEN = "Gelaende/Daten", GELAENDE_STUFEN = "Gelaende/Stufen";
+    public static final int GELAENDE_LEER = 320 + 48;
     /** Trübung am Ort aus dem Netz des Sediments (P9b); aus: der Schwebstoff der Szene, auch wenn ein Netz gesetzt ist. */
     public volatile boolean truebung = true;
 
@@ -206,6 +226,11 @@ public final class Wasserbild implements Bildteil {
      */
     public volatile boolean spiegelHalb = !"aus".equals(System.getProperty("lauf.spiegelhalb"));
     private final Zeichner netzZeichnerH, netzSchattenH, zMisch;
+    /** Seit K6 der Kosten (Seegang Werkbuch 129): das Netz ohne den Code von S10 (netz_ohne10.frag, netz_halb_ohne10.frag) – nur geladen mit {@code -Dkosten.ohne10=an}. */
+    private final Zeichner netzZeichnerO, netzSchattenO, netzZeichnerHO, netzSchattenHO;
+    public static final boolean OHNE10_LADEN = "an".equalsIgnoreCase(System.getProperty("kosten.ohne10"));
+    /** Seit K6: das Netz mit dem Shader ohne S10 zeichnen (nur, wenn er geladen ist; zum Messen). */
+    public volatile boolean ohne10;
     private final Kernel kHalb;
     private Bild spA, spB;
     private Puffer shPuffer;
@@ -264,28 +289,34 @@ public final class Wasserbild implements Bildteil {
         Kernel.Bindung P = Kernel.Bindung.PUFFER, X = Kernel.Bindung.TEXTUR;
         Zeichner.Art art = new Zeichner.Art();
         art.farben = new int[] {Bild.RGBA16F};
-        zeichner = Zeichner.lade(g, p + "wasser.vert", p + "wasser.frag", 16, null, art, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, X, P, P);   // 17 seit S6c-2, 18 seit S9b-1
+        zeichner = Zeichner.lade(g, p + "wasser.vert", p + "wasser.frag", 16, null, art, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, X, P, P, P);   // 17 seit S6c-2, 18 seit S9b-1, 19 seit S10b
         // seit S3c: das Netz der Clipmap des Seegangs (render.seegang.Seegangbild legt sie ab)
         // seit S3c-8 (SF34 A): zweites Ziel des Netzes die Maske (Nummer des Dreiecks) für den alten Weg
         Zeichner.Art artN = new Zeichner.Art();
         artN.farben = new int[] {Bild.RGBA16F, SIEGER};
-        netzZeichner = Zeichner.lade(g, p + "netz.vert", p + "netz.frag", 16, null, artN, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P, P);   // 22 seit S6c-2, 23 seit S9b-1
+        netzZeichner = Zeichner.lade(g, p + "netz.vert", p + "netz.frag", 16, null, artN, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P, P, P);   // 24 seit S10b   // 22 seit S6c-2, 23 seit S9b-1
         // seit S3c-6 (N6): Vorlauf der Tiefe (Ziel: Nummer des Dreiecks) und Schattierung danach ohne Prüfung der Tiefe
         Zeichner.Art artV = new Zeichner.Art();
         artV.farben = new int[] {SIEGER};
-        netzVorlauf = Zeichner.lade(g, p + "netz.vert", p + "netz_vorlauf.frag", 16, null, artV, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P);
+        netzVorlauf = Zeichner.lade(g, p + "netz.vert", p + "netz_vorlauf.frag", 16, null, artV, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P, P);   // 23 seit L8h: das Uferband (Loch)
         Zeichner.Art artS = new Zeichner.Art();
         artS.farben = new int[] {Bild.RGBA16F, SIEGER};
         artS.tiefeTesten = artS.tiefeSchreiben = false;
-        netzSchatten = Zeichner.lade(g, p + "netz.vert", p + "netz.frag", 16, null, artS, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P, P);
+        netzSchatten = Zeichner.lade(g, p + "netz.vert", p + "netz.frag", 16, null, artS, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P, P, P);   // 24 seit S10b
         // seit S9c-1: dieselben mit aufgeschobener Spiegelung (zwei Ziele mehr), dazu Rechnen und Mischen
         Zeichner.Art artNH = new Zeichner.Art();
         artNH.farben = new int[] {Bild.RGBA16F, SIEGER, Bild.RGBA16F, Bild.RGBA16F};
-        netzZeichnerH = Zeichner.lade(g, p + "netz.vert", p + "netz_halb.frag", 16, null, artNH, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P, P);
+        netzZeichnerH = Zeichner.lade(g, p + "netz.vert", p + "netz_halb.frag", 16, null, artNH, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P, P, P);   // 24 seit S10b
         Zeichner.Art artSH = new Zeichner.Art();
         artSH.farben = new int[] {Bild.RGBA16F, SIEGER, Bild.RGBA16F, Bild.RGBA16F};
         artSH.tiefeTesten = artSH.tiefeSchreiben = false;
-        netzSchattenH = Zeichner.lade(g, p + "netz.vert", p + "netz_halb.frag", 16, null, artSH, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P, P);
+        netzSchattenH = Zeichner.lade(g, p + "netz.vert", p + "netz_halb.frag", 16, null, artSH, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P, P, P);   // 24 seit S10b
+        if (OHNE10_LADEN) {                                                    // seit K6 der Kosten: nur zum Messen
+            netzZeichnerO = Zeichner.lade(g, p + "netz.vert", p + "netz_ohne10.frag", 16, null, artN, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P, P, P);
+            netzSchattenO = Zeichner.lade(g, p + "netz.vert", p + "netz_ohne10.frag", 16, null, artS, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P, P, P);
+            netzZeichnerHO = Zeichner.lade(g, p + "netz.vert", p + "netz_halb_ohne10.frag", 16, null, artNH, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P, P, P);
+            netzSchattenHO = Zeichner.lade(g, p + "netz.vert", p + "netz_halb_ohne10.frag", 16, null, artSH, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, X, P, P, P, P, P);
+        } else netzZeichnerO = netzSchattenO = netzZeichnerHO = netzSchattenHO = null;
         kHalb = Kernel.lade(g, p + "spiegel_halb.comp", 0, null, P, P, P, P, X, X, X, X, P, X, P);
         Zeichner.Art artM = new Zeichner.Art().ohneTiefe();
         artM.farben = new int[] {Bild.RGBA16F};
@@ -294,8 +325,15 @@ public final class Wasserbild implements Bildteil {
         siegerLeer = new Bild(g, konto, "Wasser, ohne Sieger des Vorlaufs", 1, 1, SIEGER);
         siegerLeer.schreibe(ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()));
         zaehlLeer = Puffer.speicher(g, konto, "Wasser, ohne Zähler des Netzes", 16);
-        kNetz = Kernel.lade(g, p + "netz.comp", 0, null, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, P);   // 19 seit S6c-2
+        kNetz = Kernel.lade(g, p + "netz.comp", 0, null, P, P, P, P, X, X, X, X, P, P, P, P, X, P, P, P, P, P, P, P, P, P);   // 19 seit S6c-2, 20 und 21 seit S10d-0
+        // seit S10d-0 (A46): ohne Gelände leere Höhen (0 Stufen: das Netz trägt die Wellen wie vorher)
+        bodenLeer = Puffer.speicher(g, konto, "Wasser, ohne Höhen des Geländes", 16);
+        bodenLeer.schreibe(new float[4]);
+        stufenLeer = Puffer.speicher(g, konto, "Wasser, ohne Stufen des Geländes", GELAENDE_LEER);
+        stufenLeer.schreibe(new float[GELAENDE_LEER / 4]);
         swashLeer = Puffer.speicher(g, konto, "Wasser, ohne Auflauf", 64);
+        uferLeer = Puffer.speicher(g, konto, "Wasser, ohne Uferband", com.dan.core.szene.Uferband.KOPF + 32);
+        uferLeer.schreibe(new float[(com.dan.core.szene.Uferband.KOPF + 32) / 4]);
         // seit S9b-1: die grobe Tiefe (Kopf, Tiefe darunter, Kacheln) und ihr leerer Platz (sgKopf.w = 0: der alte Weg)
         kGrob = Kernel.lade(g, p + "tiefe_grob.comp", 0, null, P, X, P);
         grobLeer = Puffer.speicher(g, konto, "Wasser, ohne grobe Tiefe", 48);
@@ -331,6 +369,16 @@ public final class Wasserbild implements Bildteil {
         seeNeuGelegt = true;
     }
 
+    /**
+     * Seit S10a (Seegang Werkbuch 118): nimmt alle Netze des Seegangs weg, beim Wechsel der Quelle. Bis dahin blieben die
+     * Netze eines Szenarios mit Seegang im Bild des nächsten stehen (B1 in Datei 118).
+     */
+    public synchronized void seegangWeg() {
+        if (seeNetze.isEmpty()) return;
+        seeNetze.clear();
+        seeNeuGelegt = true;
+    }
+
     /** Setzt das Netz des Sediments für die Trübung am Ort (null nimmt es weg; P9b). Danach wird der Puffer neu angelegt. */
     public synchronized void boden(Bodennetz b) {
         bodNetz = b;
@@ -361,7 +409,17 @@ public final class Wasserbild implements Bildteil {
 
     /** Neue Stände der Trübung über einen Zwischenpuffer auf die Karte; beim ersten Mal dazu die Tafeln der Stufen. */
     private void hochladenBoden(Ablauf a) {
+        hochladenStufen(a);
         if (bodPuffer == null) return;
+        hochladenTruebung(a);
+    }
+
+    /**
+     * Die Tafeln der Säule je Stufe der Trübung (beim ersten Mal und wenn sich n ändert); seit S10d auch ohne Netz des
+     * Sediments, wenn der Trübungssaum an ist.
+     */
+    private void hochladenStufen(Ablauf a) {
+        if (bodPuffer == null && !truebSaum) return;
         if (stufenN != optik.n) {
             // Tafeln der Säule je Stufe hinter die wirksame Fläche (zu groß für vkCmdUpdateBuffer: über einen Zwischenpuffer)
             int je = 3 * Saeule.JE_KANAL;
@@ -391,6 +449,9 @@ public final class Wasserbild implements Bildteil {
             stufenZw = zw;
             stufenN = optik.n;
         }
+    }
+
+    private void hochladenTruebung(Ablauf a) {
         Bodennetz.Spur s = bodNetz.truebung;
         List<long[]> k = new ArrayList<>();
         bodHoch.clear();
@@ -423,6 +484,7 @@ public final class Wasserbild implements Bildteil {
     }
 
     private Puffer stufenZw;
+    private Puffer bodenLeer, stufenLeer;
     private final List<Puffer> altZw = new ArrayList<>();
 
     /** Der Puffer des Seegangs auf der Karte (ohne Netze ein leerer), für Prüfungen. */
@@ -719,7 +781,11 @@ public final class Wasserbild implements Bildteil {
             else kopf.putFloat((float) (s.gitter.x0 - b.ost)).putFloat((float) (s.gitter.y0 - b.nord)).putFloat((float) s.gitter.dx).putFloat((float) (1 / s.gitter.dx));
         }
         // seit S3c-7 (SF33 A): z die Art des Übergangs am Rand eines feineren Netzes (Seegangsnetz.RAND_ART)
-        for (int q = 0; q < SEENETZE; q++) kopf.putFloat((float) gew[q][0]).putFloat((float) gew[q][1]).putFloat(Seegangsnetz.RAND_ART).putFloat(0);
+        // seit S10a: w = 1, wenn die Länge der Richtung den Faktor der Kräusel trägt (Netz der Windsee)
+        for (int q = 0; q < SEENETZE; q++) {
+            Seegangsnetz s = q < ns ? seeNetze.get(q) : null;
+            kopf.putFloat((float) gew[q][0]).putFloat((float) gew[q][1]).putFloat(Seegangsnetz.RAND_ART).putFloat(s != null && s.kraeuselImVektor ? 1 : 0);
+        }
         for (double[] l : LANG) {
             double k = Math.hypot(l[0], l[1]);
             double ph = l[0] * b.ost + l[1] * b.nord + l[2] - Wasseroptik.omega(k) * zeit;
@@ -731,7 +797,10 @@ public final class Wasserbild implements Bildteil {
         for (double c : CDQ) kopf.putFloat((float) c);
         // Trübung am Ort (P9b)
         Bodennetz bn = bodPuffer != null && truebung && bodNetz != null && bodNetz.truebung.gesetzt() ? bodNetz : null;
-        if (bn == null) kopf.putInt(0).putInt(0).putInt(0).putInt(0).putFloat(0).putFloat(0).putFloat(1).putFloat(1).putFloat(0).putFloat(1).putFloat(1).putFloat(1);
+        // seit S10d: ohne Netz bodZ.y = C der ersten Stufe, wenn die Tafeln der Stufen liegen (Trübungssaum), sonst −1
+        boolean tafeln = truebSaum && stufenN == optik.n;
+        if (bn == null) kopf.putInt(0).putInt(0).putInt(0).putInt(0).putFloat(0).putFloat(0).putFloat(1).putFloat(1)
+                .putFloat(0).putFloat(tafeln ? (float) stufe(0) : -1).putFloat((float) (1 / Math.log(STUFE_FAKTOR))).putFloat(1);
         else {
             double[] gw = bn.truebung.gewicht(zeit);
             kopf.putInt(1).putInt(bn.gitter.nx).putInt(bn.gitter.ny).putInt((int) gw[1]);
@@ -837,6 +906,8 @@ public final class Wasserbild implements Bildteil {
         maskeGilt = false;
         // seit S6c-2: das Bild des Auflaufs (Bindung 19 des Kernels, 22 des Netzes, 17 des alten Wegs)
         Puffer swP = swash(z) != null ? z.puffer.get(SWASH_BILD) : swashLeer;
+        String uk = com.dan.core.szene.Uferband.PUFFER;                     // seit S10b: das Uferband (19 des alten Wegs, 24 des Netzes)
+        Puffer ufP = uferAn && z.werte.containsKey(uk) ? z.puffer.getOrDefault(uk, uferLeer) : uferLeer;
         // seit S3c: das Netz der Clipmap, wo render.seegang eine ablegt
         Puffer sn = netz ? z.puffer.get("Seegang/Netz") : null;
         double[] snw = z.werte.get("Seegang/Netz");
@@ -851,16 +922,23 @@ public final class Wasserbild implements Bildteil {
             Puffer ve = z.puffer("Seegang/Versatz"), no = z.puffer("Seegang/Normale"), au = z.puffer("Seegang/Aufgeloest"), sc = scheitel;
             Object[] bel = {kopfPuffer, staende, arten, werte, punkt.an(durch), punkt.an(ansicht), punkt.an(u), punkt.an(tu), saeulePuffer, lichtPuffer, see, trueb, punkt.an(bauB), bauW, sn, ve, no, au, sc};
             int gx = (n + 7) / 8;
-            Object[] belK = java.util.Arrays.copyOf(bel, bel.length + 1);
+            Object[] belK = java.util.Arrays.copyOf(bel, bel.length + 3);
             belK[bel.length] = swP;
+            // seit S10d-0 (A46): die Höhen des Geländes (render.terrain.Gelaendebild), sonst leer
+            Puffer gd = tiefeNetz ? z.puffer.get(GELAENDE_DATEN) : null, gs = tiefeNetz ? z.puffer.get(GELAENDE_STUFEN) : null;
+            if (gd == null || gs == null) { gd = bodenLeer; gs = stufenLeer; }
+            belK[bel.length + 1] = gd;
+            belK[bel.length + 2] = gs;
             a.rechne("Wasser, Scheitel des Netzes", kNetz, kNetz.satz(belK), null, gx, gx, st,
-                    Ablauf.und(Ablauf.liest(Ablauf.RECHNEN, kopfPuffer, staende, arten, sn, ve, swP), Ablauf.schreibt(sc)));
+                    Ablauf.und(Ablauf.liest(Ablauf.RECHNEN, kopfPuffer, staende, arten, sn, ve, au, swP, gd, gs), Ablauf.schreibt(sc)));
             int scheitelZahl = 6 * (n - 1) * (n - 1);
             // seit S3c-6 (N6): Vorlauf der Tiefe und Zähler je Bildpunkt (Schalter vorlauf, zaehlen)
             boolean vl = vorlauf;
             Bild sg = vl ? sieger(z.breite, z.hoehe) : siegerLeer;
-            Object[] belN = java.util.Arrays.copyOf(bel, bel.length + 5), belV = java.util.Arrays.copyOf(bel, bel.length + 4);
+            Object[] belN = java.util.Arrays.copyOf(bel, bel.length + 6), belV = java.util.Arrays.copyOf(bel, bel.length + 5);
+            belV[bel.length + 4] = ufP;                                         // seit L8h: Bindung 23 des Vorlaufs, das Uferband (Loch)
             belN[bel.length + 4] = sgP;                                         // seit S9b-1: Bindung 23, die grobe Tiefe
+            belN[bel.length + 5] = ufP;                                         // seit S10b: Bindung 24, das Uferband
             belN[bel.length + 3] = belV[bel.length + 3] = swP;
             belN[bel.length] = punkt.an(sg);
             belV[bel.length] = punkt.an(siegerLeer);
@@ -869,7 +947,7 @@ public final class Wasserbild implements Bildteil {
             belN[bel.length + 2] = belV[bel.length + 2] = sch;
             ByteBuffer schub = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder());
             schub.putInt(0, vl ? 1 : 0).putInt(4, zl ? 1 : 0).putInt(8, z.breite);
-            Mittel[] liestN = {kopfPuffer, staende, arten, werte, saeulePuffer, lichtPuffer, see, trueb, bauW, sn, no, au, sc, sch, swP, sgP};
+            Mittel[] liestN = {kopfPuffer, staende, arten, werte, saeulePuffer, lichtPuffer, see, trueb, bauW, sn, no, au, sc, sch, swP, sgP, ufP};
             if (vl) {
                 long satzV = netzVorlauf.satz(belV);
                 a.zeichne("Wasser, Netz, Vorlauf", new Bild[] {sg}, new float[][] {{0, 0, 0, 0}}, tiefe, null,
@@ -877,7 +955,9 @@ public final class Wasserbild implements Bildteil {
                         c -> netzVorlauf.zeichne(c, satzV, schub, scheitelZahl, st));
             }
             boolean halb = spiegeln && spiegelHalb;                              // seit S9c-1 (SF175 A)
-            Zeichner zn = vl ? (halb ? netzSchattenH : netzSchatten) : (halb ? netzZeichnerH : netzZeichner);
+            boolean o10 = ohne10 && netzZeichnerO != null;                       // seit K6 der Kosten: zum Messen ohne S10 übersetzt
+            Zeichner zn = vl ? (halb ? (o10 ? netzSchattenHO : netzSchattenH) : (o10 ? netzSchattenO : netzSchatten))
+                    : (halb ? (o10 ? netzZeichnerHO : netzZeichnerH) : (o10 ? netzZeichnerO : netzZeichner));
             long satzN = zn.satz(belN);
             Bild nm = netzMaske(z.breite, z.hoehe);
             maskeGilt = true;
@@ -908,9 +988,9 @@ public final class Wasserbild implements Bildteil {
         boolean mg = maskeGilt && maske;
         Bild nmA = mg ? netzMaske : siegerLeer;
         schubAlt.putInt(12, mg ? 1 : 0);
-        long satz = zeichner.satz(kopfPuffer, staende, arten, werte, punkt.an(durch), punkt.an(ansicht), punkt.an(u), punkt.an(tu), saeulePuffer, lichtPuffer, see, trueb, punkt.an(bauB), bauW, snF, zp, punkt.an(nmA), swP, sgP);
+        long satz = zeichner.satz(kopfPuffer, staende, arten, werte, punkt.an(durch), punkt.an(ansicht), punkt.an(u), punkt.an(tu), saeulePuffer, lichtPuffer, see, trueb, punkt.an(bauB), bauW, snF, zp, punkt.an(nmA), swP, sgP, ufP);
         a.zeichne("Wasser", new Bild[] {hdr}, null, tiefe, null,
-                Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, new Mittel[] {kopfPuffer, staende, arten, werte, saeulePuffer, lichtPuffer, see, trueb, bauW, snF, swP, sgP}), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, u, tu, bauB, nmA), zz),
+                Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, new Mittel[] {kopfPuffer, staende, arten, werte, saeulePuffer, lichtPuffer, see, trueb, bauW, snF, swP, sgP, ufP}), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, u, tu, bauB, nmA), zz),
                 c -> zeichner.zeichne(c, satz, schubAlt, 3, 1));
     }
 
@@ -1040,6 +1120,7 @@ public final class Wasserbild implements Bildteil {
         kGrob.close();
         netzZeichnerH.close();
         netzSchattenH.close();
+        if (netzZeichnerO != null) { netzZeichnerO.close(); netzSchattenO.close(); netzZeichnerHO.close(); netzSchattenHO.close(); }
         zMisch.close();
         kHalb.close();
         if (spA != null) { spA.close(); spB.close(); shPuffer.close(); }
@@ -1048,6 +1129,9 @@ public final class Wasserbild implements Bildteil {
         netzLeer.close();
         schaumLeer.close();
         swashLeer.close();
+        uferLeer.close();
+        bodenLeer.close();
+        stufenLeer.close();
         if (scheitel != null) scheitel.close();
         kLicht.close();
         punkt.close();

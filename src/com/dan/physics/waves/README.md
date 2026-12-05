@@ -172,3 +172,29 @@ Gruppe in derselben Reihenfolge wie vorher. Abgabe zweidimensional (`fadenNummer
 **Seit S3d (Seegang Werkbuch 28):** `NahfeldKarte.anlaufInStuecken` gibt einen `Anlauf`, der mit `weiter(z)` je
 Aufruf höchstens z Runden rechnet (ein Stück endet spätestens an der nächsten Prüfung, alle 16 Runden). Dieselben Runden
 wie `anlauf`, bitgleich (NahfeldKarteCheck, Teil 8); die Anwendung rechnet so den Anlauf zwischen den Bildern.
+
+## Windsee 0.1 (Seegang Werkbuch 118, S10a; SF199 A): Seegang aus Wind, Fetch und Tiefe
+
+`Windsee` (kennt nur `java.*`) gibt Szenen ohne Spektrum einen Seegang: stationär, fetchbegrenzt, im flachen Wasser.
+
+| Teil | Was |
+|---|---|
+| `hsTp(u, fetch, tiefe)` | H_s, T_p nach Young und Verhagen (1996), Lake George; im Tiefen JONSWAP bzw. Pierson–Moskowitz, bei begrenzter Tiefe ε = 1,06 · 10⁻³ δ^1,3, ν = 0,20 δ^−0,375 |
+| `hsTpOrt`, `hsTpGrenze` | mit der mittleren Tiefe längs des Fetchs, begrenzt durch die voll ausgereifte See der Tiefe am Ort [G] |
+| `fetch(…)` | Fetch und Tiefenintegral je Zelle für eine Windrichtung: Rückgriff Spalte für Spalte (oder Zeile für Zeile) gegen den Wind, oben linear zwischen zwei Zellen; außerhalb des Gitters ein `Rand` |
+| `rechne(…)` | ein Gitter: fünf Strahlen (0°, ± 20°, ± 40°, Gewicht cos² [G]), wirksamer Fetch, H_s, T_p, Bedeckung, mss; der Rand aus dem nächstgröberen Gitter (`Strahlen.rand`), das gröbste setzt seine Randzelle fort (`kante`: nass offene See 100 km, trocken Land); trockene Zellen am Ufer aus nassen Nachbarn gefüllt (`fuelle`) |
+| `bedeckung(u, hs, tp)` | Schaumkrönchen: √(W_Callaghan · W_Monahan) wie das Schaumfeld, ab 3 m/s, voll ab 4 m/s, Wellenalter √(0,8 / (c_p/U)) in 0,5 … 2, ab H_s 2 cm [G] |
+| `mss(hs, tp)` | Neigungsvarianz eines JONSWAP (γ 3,3) bis 1,25 Hz (1 m Wellenlänge, wo die Kräuselung beginnt) |
+
+Grenzen: stationär (keine Dauerbegrenzung), ohne Strömung, Richtung gleich der des Winds (kein schräger Fetch), ein Wind
+für das ganze Feld. Nah am Land und an den Grenzen von Schatten verschmiert der Rückgriff den Fetch über einige Zellen
+(gegen genaue Strahlen ab 200 m vom Land: Median 0,3 %, 95 % unter 10 %). Breugem und Holthuijsen (2007) fanden in den
+Daten von Lake George für junge See im Tiefen rund 30 % höhere Wellen.
+
+```
+java -cp dist\Renderer.jar com.dan.lauf.demo.WindseeCheck --teil 1,2,3        ohne Gebiet
+java --enable-native-access=ALL-UNNAMED -cp dist\Renderer.jar com.dan.lauf.demo.WindseeCheck --szenen …\Hooge.szenen   alles, mit Attest
+```
+
+Seit dem Befund in L8a: `kraeusel(F)` = 1 − exp(−F / 25 m) [G] mit dem Fetch genau gegen den Wind (`Feld.kraeusel`):
+der Faktor der Kräusel am Ort. Am Lee-Ufer bleibt das Wasser auf den ersten Metern glatt.

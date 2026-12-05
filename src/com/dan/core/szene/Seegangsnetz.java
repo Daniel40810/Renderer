@@ -23,6 +23,13 @@ public final class Seegangsnetz {
     public int platzB = -1;
     /** Was seit dem letzten Hochladen neu ist (Bit 0, 1: Plätze). */
     public int neu;
+    /**
+     * Seit S10a (Seegang Werkbuch 118): ein Netz der Windsee. Die Länge des Richtungsvektors trägt dann den Faktor der
+     * Kräusel (0 … 1, wächst mit dem Fetch; das Bild liest ihn, wo H_s &gt; 0). Wer die Richtung liest, normiert ohnehin.
+     */
+    public volatile boolean kraeuselImVektor;
+    /** Seit S10b: zählt jeden geschriebenen Stand (wer aus den Werten ableitet, sieht so, dass sie neu sind). */
+    public volatile long fassung;
 
     public Seegangsnetz(Gitter gitter) {
         if (gitter.lage != Gitter.Lage.UTM) throw new IllegalArgumentException("Seegang: nur Gitter in UTM, nicht " + gitter);
@@ -34,6 +41,11 @@ public final class Seegangsnetz {
 
     /** Ein Stand: {@code waves.hs}, {@code .tp}, {@code .dir} (woher, Grad), {@code .mss}, {@code .diss}. */
     public synchronized void stand(double t, float[] hs, float[] tp, float[] dir, float[] mss, float[] diss) {
+        stand(t, hs, tp, dir, mss, diss, null);
+    }
+
+    /** Seit S10a: wie oben, die Richtung mal {@code kraeusel} (null: 1) – siehe {@link #kraeuselImVektor}. */
+    public synchronized void stand(double t, float[] hs, float[] tp, float[] dir, float[] mss, float[] diss, float[] kraeusel) {
         int p;
         boolean beide = false;
         if (platzB < 0 || t < zeit[platzB]) {
@@ -41,12 +53,12 @@ public final class Seegangsnetz {
             beide = true;
         } else if (t == zeit[platzB]) p = platzB;
         else p = 1 - platzB;
-        schreibe(p, t, hs, tp, dir, mss, diss);
-        if (beide) schreibe(1, t, hs, tp, dir, mss, diss);
+        schreibe(p, t, hs, tp, dir, mss, diss, kraeusel);
+        if (beide) schreibe(1, t, hs, tp, dir, mss, diss, kraeusel);
         platzB = p;
     }
 
-    private void schreibe(int p, double t, float[] hs, float[] tp, float[] dir, float[] mss, float[] diss) {
+    private void schreibe(int p, double t, float[] hs, float[] tp, float[] dir, float[] mss, float[] diss, float[] kraeusel) {
         float[] w = werte[p];
         int n = zellen;
         for (int c = 0; c < n; c++) {
@@ -54,13 +66,15 @@ public final class Seegangsnetz {
             w[n + c] = tp[c];
             // woher (von Gitternord im Uhrzeigersinn) → wohin, mathematisch im Gitter: θ = 270° − dir
             double th = Math.toRadians(270 - dir[c]);
-            w[2 * n + c] = hs[c] > 0 ? (float) Math.cos(th) : 0f;
-            w[3 * n + c] = hs[c] > 0 ? (float) Math.sin(th) : 0f;
+            double k = kraeusel == null ? 1 : Math.max(0, Math.min(1, kraeusel[c]));
+            w[2 * n + c] = hs[c] > 0 ? (float) (k * Math.cos(th)) : 0f;
+            w[3 * n + c] = hs[c] > 0 ? (float) (k * Math.sin(th)) : 0f;
             w[4 * n + c] = mss[c];
             w[5 * n + c] = diss[c];
         }
         zeit[p] = t;
         neu |= 1 << p;
+        fassung++;
     }
 
     public synchronized boolean gesetzt() { return platzB >= 0; }

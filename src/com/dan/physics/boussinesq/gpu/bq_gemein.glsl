@@ -1,0 +1,93 @@
+// bq_gemein.glsl – physics.boussinesq (Wellenstudio WS2): gemeinsamer Teil der Kernels des Boussinesq-Lösers. Dieselbe
+// Rechnung wie com.dan.physics.boussinesq.Referenz (dort die Herleitung), in float.
+//
+// Felder im Puffer S (je Feld n = nx · ny Werte, Zelle c = j · nx + i): siehe die Konstanten F_*.
+// Flächen in x: Puffer FX, je Feld (nx + 1) · ny Werte, Fläche (i, j) = Westrand der Zelle i; in y: Puffer FY, je Feld
+// nx · (ny + 1), Fläche (i, j) = Südrand der Zelle j. Je Fläche: Masse, Normalimpuls für die Zelle davor, für die Zelle
+// dahinter, Tangentialimpuls.
+#extension GL_GOOGLE_include_directive : require
+
+layout(std430, binding = 0) buffer Zustand { float S[]; };
+layout(std430, binding = 1) buffer FlaechenX { float FX[]; };
+layout(std430, binding = 2) buffer FlaechenY { float FY[]; };
+layout(std430, binding = 3) readonly buffer Wellen { vec4 WK[]; };
+
+layout(push_constant) uniform Kopf {
+    int nx, ny, n, flags;              // flags: 1 periodisch in y, 2 Dispersion an
+    float dx, dy, dt, s;               // Gitter, Schritt, Ruhewasserspiegel (m NHN)
+    float a0, a1, a2, b0;              // Adams-Bashforth: E, F, G; b0/b1 für die verzögerten Kreuzglieder
+    float b1, manning, zone, ramp;     // Reibung, Breite der Erzeugungszone (m), Anlauf tanh(t/T)
+    int e0, e1, e2, modus;             // Fächer des Verlaufs (0..2): jetzt, n−1, n−2; Art des Durchgangs
+    int fs0, fs1, ncomp, wbasis;       // Fächer der Kreuzglieder (0..1); Einzelwellen und ihr Anfang in WK
+    float schwammY, schwammOst, zeit, dGen;
+    float x0, y0, frei2, frei3;        // Lage des Gitters (für Ziel und Schwamm), frei
+} K;
+
+const int F_Z = 0, F_D = 1, F_DX = 2, F_DY = 3, F_W = 4, F_P = 5, F_Q = 6, F_U = 7, F_V = 8, F_ET = 9, F_BRA = 10, F_ST = 11,
+          F_DISP = 12, F_CC = 13, F_DD = 14, F_E = 15, F_F = 18, F_G = 21, F_FS = 24, F_GS = 26, NF = 28;
+
+const float G = 9.81, B = 1.0 / 15.0, THETA = 1.3;
+const float H_TROCKEN = 1e-3, D_DISP = 0.15, EPS = 1e-8;
+const float BR_AN = 0.65, BR_AUS = 0.15, BR_HALT = 1.0, BR_ETA = 0.5;     // BR_ETA: Kamm gegen die Ruhewassertiefe d (seit WS2b)
+
+float sf(int f, int c) { return S[f * K.n + c]; }
+void ss(int f, int c, float v) { S[f * K.n + c] = v; }
+
+bool periodisch() { return (K.flags & 1) != 0; }
+
+// Index mit Rand: x geklemmt, y periodisch oder geklemmt
+int id(int i, int j) {
+    i = clamp(i, 0, K.nx - 1);
+    if (periodisch()) j = (j % K.ny + K.ny) % K.ny;
+    else j = clamp(j, 0, K.ny - 1);
+    return j * K.nx + i;
+}
+
+float minmod3(float a, float b, float c) {
+    if (a > 0.0 && b > 0.0 && c > 0.0) return min(a, min(b, c));
+    if (a < 0.0 && b < 0.0 && c < 0.0) return max(a, max(b, c));
+    return 0.0;
+}
+float steigung(float l, float m, float r) { return minmod3(THETA * (m - l), 0.5 * (r - l), THETA * (r - m)); }
+
+float geschw(float h, float q) {
+    float h4 = h * h * h * h;
+    return h < H_TROCKEN ? 0.0 : 1.41421356 * h * q / sqrt(h4 + max(h4, EPS));
+}
+
+// Rekonstruktion von (w, h, Normalfluss, Tangentialfluss) am Rand der Zelle (i, j); ax = Achse (0 x, 1 y), sg = +1 / −1
+vec4 rek(int i, int j, int ax, float sg) {
+    int di = ax == 0 ? 1 : 0, dj = ax == 0 ? 0 : 1;
+    int cl = id(i - di, j - dj), cm = id(i, j), cr = id(i + di, j + dj);
+    float wl = sf(F_W, cl), wm = sf(F_W, cm), wr = sf(F_W, cr);
+    float hl = wl - sf(F_Z, cl), hm = wm - sf(F_Z, cm), hr = wr - sf(F_Z, cr);
+    int fn = ax == 0 ? F_P : F_Q, ft = ax == 0 ? F_Q : F_P;
+    float nl = sf(fn, cl), nm = sf(fn, cm), nr = sf(fn, cr);
+    float tl = sf(ft, cl), tm = sf(ft, cm), tr = sf(ft, cr);
+    return vec4(wm + 0.5 * sg * steigung(wl, wm, wr), max(0.0, hm + 0.5 * sg * steigung(hl, hm, hr)),
+                nm + 0.5 * sg * steigung(nl, nm, nr), tm + 0.5 * sg * steigung(tl, tm, tr));
+}
+
+// Fluss über eine Fläche (Kurganov-Petrova, hydrostatische Rekonstruktion): Masse, Normalimpuls links, rechts, tangential
+vec4 flaeche(vec4 L, vec4 R) {
+    float zL = L.x - L.y, zR = R.x - R.y, zs = max(zL, zR);
+    float hl = max(0.0, L.x - zs), hr = max(0.0, R.x - zs);
+    float uL = geschw(L.y, L.z), vL = geschw(L.y, L.w), uR = geschw(R.y, R.z), vR = geschw(R.y, R.w);
+    float cL = sqrt(G * hl), cR = sqrt(G * hr);
+    float ap = max(max(uL + cL, uR + cR), 0.0), am = min(min(uL - cL, uR - cR), 0.0);
+    float pl = hl * uL, pr = hr * uR, ql = hl * vL, qr = hr * vR;
+    float m, p, t;
+    if (ap - am < 1e-10) { m = 0.0; p = 0.5 * G * hl * hl; t = 0.0; }
+    else {
+        float ab = ap * am, nn = ap - am;
+        m = (ap * pl - am * pr + ab * (hr - hl)) / nn;
+        p = (ap * (pl * uL + 0.5 * G * hl * hl) - am * (pr * uR + 0.5 * G * hr * hr) + ab * (pr - pl)) / nn;
+        t = (ap * pl * vL - am * pr * vR + ab * (qr - ql)) / nn;
+    }
+    return vec4(m, p + 0.5 * G * (L.y * L.y - hl * hl), p + 0.5 * G * (R.y * R.y - hr * hr), t);
+}
+
+int nxf() { return K.nx + 1; }
+int nyf() { return K.ny + 1; }
+float fx(int f, int i, int j) { return FX[f * (K.nx + 1) * K.ny + j * (K.nx + 1) + i]; }
+float fy(int f, int i, int j) { return FY[f * K.nx * (K.ny + 1) + j * K.nx + i]; }

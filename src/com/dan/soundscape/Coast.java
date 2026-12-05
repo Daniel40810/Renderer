@@ -212,6 +212,51 @@ final class Coast {
                 Calls.normalize(o, sr);
                 return new Calls.Made("Rieseln", 58 + 12 * s, o);
             }
+            case KLATSCHEN -> {
+                // seit S10d: eine kleine Welle schlägt an eine steile Böschung – ein kurzer, heller Schlag (400 bis 1 500 Hz,
+                // 2 ms an, 60 ms ab), ein dumpfer Stoß darunter (120 Hz, 50 ms), dann Tropfen (1,5 bis 6 kHz, 0,3 s).
+                // 72 + 20 · lg(H / 0,3 m) dB, 55 bis 95 [G].
+                double hh = clamp(tone, 0.05, 1.5);
+                int n = (int) (0.6 * sr);
+                float[] slap = unit(filtered(new Dsp.Pink(seed + 1)::next, new Dsp.Biquad().bandpass(800 + 300 * r.uniform(), 0.6, sr), n));
+                float[] o = new float[n];
+                for (int i = 0; i < n; i++) {
+                    double t = i / sr;
+                    double env = Math.min(1, t / 0.002) * Math.exp(-t / 0.06);
+                    o[i] = (float) (slap[i] * env + 0.5 * Math.sin(Dsp.TAU * 120 * t) * Math.exp(-t / 0.05) * Math.min(1, t / 0.003));
+                }
+                pings(o, r, 0.02, 0.35, 260 * (0.5 + hh), 1500, 6000, 0.002, 0.006, 0.25, sr);
+                Calls.normalize(o, sr);
+                return new Calls.Made("Klatschen", clamp(72 + 20 * Math.log10(hh / 0.3), 55, 95) + lv, o);
+            }
+            case GLUCKSEN -> {
+                // seit S10d: Wasser läuft zwischen Steinen ab – eine Folge von Blasen, die in den Hohlräumen schwingen und
+                // deren Ton steigt (Minnaert, 150 bis 700 Hz, je 20 bis 60 ms, 40 bis 150 ms auseinander), darunter ein leises
+                // Rinnen (über 2 kHz). 60 + 12 · Stärke dB [G].
+                int blasen = (int) clamp(Math.round(tone), 2, 12);
+                double len = 0.15 + 0.1 * blasen + 0.3;
+                int n = (int) (len * sr);
+                float[] o = new float[n];
+                float[] hiss = unit(filtered(new Dsp.Pink(seed + 1)::next, new Dsp.Biquad().highpass(2000, 0.7, sr), n));
+                for (int i = 0; i < n; i++) {
+                    double t = i / sr;
+                    o[i] = (float) (0.08 * hiss[i] * Calls.smooth(t / 0.1) * Math.exp(-t / (0.5 * len)));
+                }
+                double t0 = 0.02;
+                for (int b = 0; b < blasen && t0 < len - 0.1; b++) {
+                    double f0 = 150 + 450 * r.uniform(), d = 0.02 + 0.04 * r.uniform(), a = 0.5 + 0.5 * r.uniform();
+                    int at = (int) (t0 * sr), m = (int) (d * 4 * sr);
+                    double ph = 0;
+                    for (int i = 0; i < m && at + i < n; i++) {
+                        double t = i / sr, f = f0 * (1 + 0.8 * t / d);
+                        ph += Dsp.TAU * f / sr;
+                        o[at + i] += (float) (a * Math.sin(ph) * Math.min(1, t / 0.002) * Math.exp(-t / d));
+                    }
+                    t0 += 0.04 + 0.11 * r.uniform();
+                }
+                Calls.normalize(o, sr);
+                return new Calls.Made("Glucksen", 60 + 12 * s, o);
+            }
             default -> throw new IllegalArgumentException("kein Klang der Küste: " + k);
         }
     }

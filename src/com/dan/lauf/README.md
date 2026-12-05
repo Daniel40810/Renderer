@@ -789,3 +789,84 @@ Seit FG3 (Werkbuch HalligHooge 196/197; F331–F338):
 
 Prüfung mit der Karte: `demo.WattCheck` (Tide gegen das Wasser der Bühne, Wind, Tritte, Pferdebus, Weg zum Japsand, Strom
 im Landunter).
+
+## Seit S10a (Seegang Werkbuch 118): die Windsee im Bild
+
+| Klasse | Was |
+|---|---|
+| `Windseefeld` (0.1) | Ohne Seegang der Quelle (live, „Ruhiger Tag“, „Sturmflut“, Sediment) die Windsee aus `physics.waves.Windsee` in Netzen wie `waves.*`: je Gitter des Wassers ab 15 m Zelle eines, gezogen auf mindestens 40 m (G2 200 m, G3 40 m; nass, wenn die Hälfte der Teile ≥ 2 cm Wasser hat). Wind: der des Bilds am Auge. Gerechnet im Hintergrund (ein Faden), wenn ein neues Paar der Stände kommt (vorwärts nur der neue) oder der Wind um mehr als 5° dreht oder 10 % seiner Stärke ändert; ohne Fenster (`synchron`) im Faden des Bilds. diss = Bedeckung · `Seegangsoptik.D_KAL`. `-Dlauf.windsee=aus` (`AN`) |
+| `Bild` | `windsee()`, `seegang()` (mit Windsee deren Netze), `seegangAusQuelle()` (nur die der Quelle: das Nahfeld braucht den Nachlauf des Archivs), `windFest` (für Prüfungen: ein fester Wind vor Daten und Regie) |
+| `Buehne` | gibt dem Flächenwart nur `seegangAusQuelle()`; beim Wechsel der Quelle `wasser.seegangWeg()` (B1: bis dahin blieben die Netze des Seegangs eines Szenarios im nächsten stehen) |
+| `demo.WindseeCheck` | Teile 1–3 ohne Gebiet (Formel, Fetch, Feld), 4 gegen `physics.waves` im Archiv „Ruhiger Tag mit Seegang“, 5 im Bild (aus, Windstille, Kosten in 1080p, Bilder `docs/status/S10a_*.png`, Wechsel der Szenarien); Attest `docs/status/S10a_Windsee.md` |
+
+Das Nahfeld (Water Surface Wavelets) bleibt Szenen mit Seegang im Archiv vorbehalten; die Windsee zeigt das Fernfeld
+(72 Wellen der Stufe 2) überall, auch am Auge. Anteile über 0,6 Hz (sehr kurzer Fetch) zeichnet der feste Satz der
+langen Wellen nicht; sie gehen als Neigung ins Glitzern.
+
+Seit dem Befund in L8a (Werkbuch 118): Das Windseefeld schreibt den Faktor der Kräusel (`Windsee.kraeusel`) als Länge der
+Richtung in die Netze (`Seegangsnetz.kraeuselImVektor`); das Bild dämpft damit die Kräusel am Lee-Ufer. Die Brecher aus
+P13c (Blöcke von 25 m an den Kanten) zeigten sich in Szenen mit Windsee als Platten auf dem Wasser: `Buehne` meldet der
+Brandung dort überall das Netz (`BRANDUNG_OHNE_BRECHER_M`), bis das Uferband (S10b) kommt; die Gischt bleibt.
+
+## Seit S10b (Seegang Werkbuch 119)
+
+| Klasse | Was |
+|---|---|
+| `Uferfeld` (0.1) | das Feld des Uferbands um das Auge: 320 × 320 Zellen zu 2 m; η_Bild des Spiegels, von den nassen Zellen eine Flut nach der Höhe (Sperre, η₀ landwärts; bis 2,5 m über η₀), Neigung und Normale aus dem Gelände über ± 4 Zellen gemittelt, Hs und Tp aus den Netzen des Seegangs auf einem Raster von 8 m (trocken gefüllt), Hs mal √(0,2 + 0,8 cos θ) gegen die Normale (0 für Wellen vom Ufer weg). Laufrichtung d̂ mit Hs² gewogen, neu erst ab 10°. Seit L8b sperrt auch der Abstand zum Wasser (Sperre ≥ η₀ + 0,8 · Abstand · tan β): flaches Watt, das das Wasser trocken nennt, bekommt keinen Film. Im Hintergrund (ein Faden) nach 48 m Weg, alle 2 s (wenn die Szenenzeit 5 s weiter ist), nach einem Sprung von 30 s, neuen Gittern oder einem neuen Stand des Seegangs (`Seegangsnetz.fassung`); `synchron` im Faden des Bilds. `-Dlauf.uferband=aus` (`AN`, `an`) |
+| `Buehne` | `uferfeld()`; das Uferband (`render.water.Uferbild`) vor dem Gelände in den Teilen des Bilds; ohne Fenster `synchron`; beim Wechsel der Quelle `vergiss()` |
+| `demo.UferbandCheck` | Teil 1 Formeln (Rayleigh, R₂ 2 %, Stockdon/EurOtop, Zunge gegen `physics.swash`, Auge, Stetigkeit, Brandung), 2 Feld in einer Testwelt (Strand, Deich hoch/niedrig, Lee), 3 Karte gegen Prozessor (`uferprobe.comp`), 4 im Bild (Windstille bitgleich, Ufer gesucht, Bilder `docs/status/S10b_*.png`, Kosten in 1080p); Attest `docs/status/S10b_Uferband.md` |
+
+Die Brecher aus P13c bleiben in Szenen mit Windsee aus (`BRANDUNG_OHNE_BRECHER_M`); die Brandung am Ufer zeigt jetzt das
+Uferband.
+
+## Seit S10c (Seegang Werkbuch 120)
+
+| Klasse | Aufgabe |
+|---|---|
+| `Naessefeld` | Feld der Nässe mit Gedächtnis um das Auge (Gitter des Uferfelds, 320 × 320 zu 2 m): je Zelle η₀ zu 13 Zeiten zurück aus den Ständen der Quelle des Szenarios (`Reihe`: die zwei Stände um jede Zeit, je Gitter bilinear zwischen nassen Zellmitten, das feinste gilt; Speicher der letzten 32 Stände), geflutet mit `Uferfeld.flut`; Überlaufhöhe (Priority-Flood, Barnes u. a. 2014); tan β. Im Hintergrund (eigener Faden), neu bei 48 m, 30 s Szenenzeit (alle 2 s), Sprung über 300 s, neuer Quelle; ohne Fenster im Faden des Bilds. Aus mit `-Dlauf.naesse=aus`. |
+| `Uferfeld.flut` | die Flut nach der Höhe als eigene Methode (für beide Felder) |
+| `Buehne` | legt `Naessefeld` und `render.terrain.Naessebild` an (vor dem Gelände), Trocknungszeiten aus dem Wetter (`naesseWetter`), `naessefeld()` |
+| `Wetterlage` | setzt `Wetterwerte.taupunkt` |
+| `demo.NaesseCheck` | Teil 1 Formeln (Lekner und Dorf gegen Ångström, Penman, seit trocken ohne gegen mit Zustand, Austrittspunkt gegen Turner, Überlauf gegen Iteration), 2 Feld in einer Testwelt, 3 Karte gegen Prozessor (`naesseprobe.comp`), 4 im Bild (Feld im Szenario, gleiche Zeit auf zwei Wegen bitgleich, Film im Tal, B19 an/aus, Hallig nach Landunter, Kosten 1080p); Attest `docs/status/S10c_Naesse.md` |
+
+## Seit S10d (Seegang Werkbuch 122)
+
+| Was | Inhalt |
+|---|---|
+| `Naessefeld` | Höchststand der letzten 25 h (`Quelle.hoch`; `Reihe`: Proben auf festen Zeiten m · 30 min, je sechs ein Block, im `Speicher` je Block das Höchste je Zelle; die Proben gehen nicht in den Speicher der Stände), geflutet wie η₀ |
+| `Uferfeld` | Windschatten (`schutz`: gegen den Wind bis 200 m, Hindernis ab 0,3 m über η₀, U/U₀ = 0,15 + 0,85 · glatt(2, 25, x/H) [G]); Häuser als Raster (`hausRaster`); Wind aus `windQuelle`, neu nach 10° Drehung |
+| `Uferton` | Ton am Ufer: bis acht Stellen der Wasserlinie bis 60 m vom Auge; je Bild fragt er `Uferband.land`, ob eine Zunge die Stelle bedeckt; Schwappen (flach), Klatschen und Glucksen (steil, tan β ab 0,15); nur bis Zeitraffer 1,5 |
+| `Buehne` | `uferTon` je Bild; Wind und Häuser ans Uferfeld |
+| `demo.SpurenCheck` | Teil 1 Formeln (Teek, Schlickfilm, Windschatten, Häuser, Packung der Tiefe, Klatschen und Glucksen, Uferton), 2 Karte gegen Java (`spurenprobe.comp`), 3 im Bild (A46, Höchststand gegen das Archiv, Teek, Windschatten, Trübungssaum, Schaumstreifen, Ton, Kosten); Attest `docs/status/S10d_Spuren.md` |
+
+## Seit A48, A55, A56 (Seegang Werkbuch 123)
+
+`Naessefeld`: rundet seine Werte auf halbe Genauigkeit; Höchststand der letzten Tide (`Quelle.hochTide`); Auflauf je Zelle aus dem Feld des Uferbands (`ufer`, `Quelle.auflauf`); Blöcke ohne Probe halten nichts, der Speicher 64 Blöcke.
+
+## Seit L8f (Seegang Werkbuch 124)
+
+`demo/FrontCheck`: die Front des Wassers unter der Zelle – Teil 1 die Regel in Java an einer Treppe nasser Zellen (gerade Strecken, Raster, Reichweite, einheitliche Blöcke bitgleich, Rauschen), Teil 2 im Bild (Lesezeichen 9: Westspitze im Landunter von oben, mit und ohne Front; ohne Spuren, Nässe, Uferband, S10d im Wasser zum Befund; Japsand mit und ohne Front). Attest `docs/status/L8f_Front.md`.
+
+## Seit L8h (Seegang Werkbuch 124)
+
+`Uferfeld`: das Feld trägt hinter dem Windschatten das Loch (`Uferband.loch`). `demo/FrontCheck` Teil 2 mit und ohne Loch (`L8h_Loch_Westspitze.png`), Teil 3 die Zellkarte mit gefülltem Loch (Grenze ≤ 100 Bildpunkte Loch).
+
+## Seit L8i (Seegang Werkbuch 125)
+
+`Buehne.uferbild()`; `demo/lochprobe.comp` und `FrontCheck.rueckLesen`: das Uferband, wie die Karte es liest, zurück und gegen Java (Feld, Kopf, `ufLoch` an den Orten der Zellkarte), dazu die Tiefe des Bilds an der Kerbe. FrontCheck Teil 3 vergleicht die Westspitze mit und ohne Mindesthöhe (`L8i_Mindesthoehe_Westspitze.png`). `BildCheck` prüft weiter mit Mindesthöhe und ohne Loch.
+
+## Seit SF209 A (Seegang Werkbuch 127)
+
+S10 ist abgenommen. `demo/NaesseCheck`: die Kosten der Nässe (A48) gelten bis 1,5 ms in der schlechtesten Ansicht (Japsand, Luv, 1080p; `KOSTEN_MS`), vorher 1 ms. `demo/SeegangAbnahme` mit `--aus S10` misst die Bildrate je Stufe wie in S9 (Lauf L8l), zum Vergleich mit L7m (`S9m_Abnahme.md`).
+
+## Seit L8m (Seegang Werkbuch 128, SF212 A)
+
+`demo/KostenDiagnose`: was nach S10 welcher Teil kostet – je Ansicht der Abnahme (Stufe Hoch) derselbe Vorlauf, dann drei Runden; in jeder Runde jede Variante (alles an; ohne S10; ohne Uferband; ohne Nässe und Spuren; ohne Trübungssaum, Höhe im Netz, Front und Loch; ohne Nahstruktur des Sands; ohne Kutschen; ohne Ringe des Regens) im Wechsel, 30 Bilder laufen, 60 messen. Gewertet je Runde der Unterschied zu „alles an“, über die Runden der Median. Attest `docs/status/L8m_Kosten.md`, alle Durchgänge in `L8m_Kosten.csv`. `Buehne.gespannAn` und `Buehne.regenRingeAn` (Vorgabe an) schalten zum Messen Gespanne und Regenringe ab.
+
+## Seit L8n (Seegang Werkbuch 129, SF213 A)
+
+`demo/KostenDiagnose`: Varianten für den Schritt Kosten – K1 alt, K2 alt, K3 alt, K5 alt (der Weg vor dem Schritt), ohne Höhe im Netz (K4 Befund), ohne S10 auch beim Übersetzen (K6, mit `-Dkosten.ohne10=an`); Auswahl mit `--varianten`. `demo/KostenCheck`: ändern K1–K6 das Bild? (K1 bitgleich, K5 und K3 gleich, K2 nur fern, K6 gleich); Attest `docs/status/L8n_Kosten_Bild.md`, Bilder `L8n_K*.png`.
+
+## Seit L8p (Seegang Werkbuch 131, SF216 A)
+
+`demo/KostenDiagnose`: Varianten R300, R150 (Reichweite von S10 im Bild), `--bilder-reichweite` (je Ansicht Standbilder ganz, 300 m, 150 m: `<aus>_R_<Szenario>_<Ansicht>.png`). `demo/KostenCheck`: Reichweite 0 bitgleich wie bisher, 300 und 150 m an Japsand und Westspitze (`L8p_R_*.png`); K1 vor den Pferdebussen nur Auskunft.

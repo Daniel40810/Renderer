@@ -110,6 +110,10 @@ void saeule(int basis, vec3 K, float D, vec3 Es, vec3 Em, vec3 senk, vec3 v, flo
     }
 }
 
+#ifdef UFER_BINDUNG
+float ufTruebSaum(vec2 q, float D);   // seit S10d: der Trübungssaum (core/gpu/uferband.glsl)
+#endif
+
 // Trübung am Ort p (x Ost, z Süd relativ zum Auge; P9b): C_opt (g/m³) aus dem Netz des Sediments, bilinear zwischen den
 // Zellmitten über die Zellen mit Wasser (trockene tragen 0 und zählen nicht), linear in der Zeit; zum Rand des Netzes
 // hin und außerhalb der Schwebstoff der Szene (aP.w).
@@ -133,6 +137,14 @@ float truebungOrt(vec2 p) {
     if (gewicht < 1e-4) return szene;
     float rand = clamp(min(min(ux, float(nx) - ux), min(uy, float(ny) - uy)) / bodZ.w, 0.0, 1.0);
     return mix(szene, summe / gewicht, rand);
+}
+
+// Seit A59 (Werkbuch 123): liegt p im Netz des Sediments? Dort kennt das Archiv die Trübung selbst (auch die aufgewirbelte),
+// der Trübungssaum käme doppelt dazu.
+bool truebungImNetz(vec2 p) {
+    if (bodN.x == 0) return false;
+    float ux = (p.x - bodF.x) * bodF.w, uy = (-p.y - bodF.y) * bodF.w;
+    return ux >= 0.0 && uy >= 0.0 && ux < float(bodN.y) && uy < float(bodN.z);
 }
 
 vec4 flWert(int o) { return vec4(sae[o], sae[o + 1], sae[o + 2], sae[o + 3]); }
@@ -226,11 +238,16 @@ vec3 wasserOptik(vec3 d, vec3 P, vec3 senk, float fuss, float eta, float tg, flo
     float D = 1e4;
     if (tg > 0.0) D = max(0.0, dot(P - d * wegG, senk));
     vec3 Lc, Lch, Gs, Ug, Rg;
+    // seit S10d (SF204 A): der Trübungssaum im flachen Wasser am Ufer (nur mit den Tafeln der Stufen, bodZ.y > 0)
+    float cSaum = 0.0;
+#ifdef UFER_BINDUNG
+    if (tg > 0.0 && D < 3.0 && bodZ.y > 0.0 && aP.w > 1e-3 && !messAus(MESS_SAUM) && !truebungImNetz(P.xz)) cSaum = ufTruebSaum(vec2(P.x, -P.z), D);
+#endif
     if (messAus(MESS_SAEULE)) { Lc = vec3(0.0); Lch = vec3(0.0); Gs = vec3(0.0); Ug = vec3(0.0); Rg = vec3(0.0); }   // seit S9a: Messschalter
-    else if (bodN.x == 0) saeule(0, daempfung(), D, Es, Em, senk, v, e, Lc, Lch, Gs, Ug, Rg);
+    else if (bodN.x == 0 && cSaum <= 0.0) saeule(0, daempfung(), D, Es, Em, senk, v, e, Lc, Lch, Gs, Ug, Rg);
     else {
         // P9b: Trübung am Ort – zwischen zwei Stufen der Tafeln, linear in ln C; jede Stufe mit ihrer Dämpfung
-        float lc = clamp(log(max(truebungOrt(P.xz), 1e-3) / bodZ.y) * bodZ.z, 0.0, float(S_STUFEN - 1));
+        float lc = clamp(log(max(truebungOrt(P.xz) + cSaum, 1e-3) / bodZ.y) * bodZ.z, 0.0, float(S_STUFEN - 1));
         int k0 = min(int(lc), S_STUFEN - 2);
         float fc = lc - float(k0), c0 = bodZ.y * exp(float(k0) / bodZ.z), c1 = bodZ.y * exp(float(k0 + 1) / bodZ.z);
         vec3 je = (aP.rgb + bb.rgb) / max(aP.w, 1e-6);

@@ -194,3 +194,5 @@ Erzeugt und nach Gehör gebaut [G], keine Aufnahmen (`Tritte`, `Roll`).
   Freilauf ticken, 9 Ticks je m Fahrt.
 - Prüfung (`SoundscapeCheck`, Tritte und Fahrrad): Pegel in 10 m, Klinker heller als Asphalt, Holz dumpf, Schlick und
   Wasser länger, Gras und Sand leiser; Fahrrad gegen die Rechnung, mit Freilauf heller.
+
+- Seit Seegang S10d (HalligHooge, Werkbuch 122): **Klatschen** (`KLATSCHEN`, tone = Höhe m: heller Schlag 400–1 500 Hz, dumpfer Stoß 120 Hz, Tropfen; 72 + 20 · lg(H / 0,3 m) dB) und **Glucksen** (`GLUCKSEN`, tone = Zahl der Blasen: Blasen in Hohlräumen mit steigendem Ton 150–700 Hz, leises Rinnen; 60 + 12 · Stärke dB) als Klänge der Küste.

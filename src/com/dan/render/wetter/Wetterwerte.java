@@ -46,6 +46,8 @@ public final class Wetterwerte {
      * wie Weather.fog: im Nebel gilt die Sicht 1 − 0,97 · Nebel km, wie W1); Temperatur (°C).
      */
     public volatile double sichtKm = 30, nebel, temperatur = 10;
+    /** Seit S10c: Taupunkt (°C) für das Trocknen des Bodens (core.szene.Naesse); NaN: unbekannt. */
+    public volatile double taupunkt = Double.NaN;
     /** Höhe des Nebels über dem Boden (m) [G]. */
     public volatile double nebelHoehe = 120;
     /**
@@ -178,7 +180,7 @@ public final class Wetterwerte {
     public void von(Wetterwerte o) {
         an = o.an; zeit = o.zeit; uhr = o.uhr; raffer = o.raffer; bedeckung = o.bedeckung; hoch = o.hoch; art = o.art; basis = o.basis; obergrenze = o.obergrenze;
         regen = o.regen; schnee = o.schnee; hagel = o.hagel; windOst = o.windOst; windNord = o.windNord; boe = o.boe;
-        sichtKm = o.sichtKm; sichtHimmelKm = o.sichtHimmelKm; sinSonne = o.sinSonne; nebel = o.nebel; temperatur = o.temperatur; nebelHoehe = o.nebelHoehe; naesse = o.naesse;
+        sichtKm = o.sichtKm; sichtHimmelKm = o.sichtHimmelKm; sinSonne = o.sinSonne; nebel = o.nebel; temperatur = o.temperatur; taupunkt = o.taupunkt; nebelHoehe = o.nebelHoehe; naesse = o.naesse;
         schneedecke = o.schneedecke; gewitter = o.gewitter; saat = o.saat; stufe = o.stufe; zugOst = o.zugOst; zugNord = o.zugNord;
         zugHochOst = o.zugHochOst; zugHochNord = o.zugHochNord; boden = o.boden;
     }

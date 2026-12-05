@@ -153,3 +153,40 @@ java --enable-native-access=ALL-UNNAMED -cp dist\Renderer.jar com.dan.core.gpu.d
 - Khronos Group: SPIR-V 1.6 Specification, Dekoration `NoContraction`; GLSL 4.60, Qualifizierer `precise`.
 - LWJGL 3.4.3: Bindungen für Vulkan, Vulkan Memory Allocator 3 (AMD) und shaderc (Google).
 - Werkbuch HalligHooge, Teil A, Abschnitte 6 und 12 (P0, P2).
+
+## Seit S10b (Seegang Werkbuch 119)
+
+`uferband.glsl`: das Uferband für alle Module, die es empfangen (`render.terrain`, `render.water`), wie `wetter.glsl`:
+Aufbau des Puffers „Ufer/Band“ (Kopf je Bild, danach je Zelle zwei vec4), `ufFeld`, `ufLand` (Zunge, Schaum, Glanz,
+Spitzen, Nässe, Hülle), `ufSurf` (Walzen, Gewicht gegen die Statistik), `ufMuster`. Vor dem Einbinden `UFER_BINDUNG`
+setzen. Formeln und Prozessor: `core.szene.Uferband`.
+
+## Seit S10c (Seegang Werkbuch 120)
+
+`naesse.glsl`: Nässe mit Gedächtnis für das Gelände (Bindung `NAESSE_BINDUNG`, Puffer „Ufer/Naesse“ aus `lauf.Naessefeld` über `render.terrain.Naessebild`). Kopf (Lage relativ zum Auge, Alter des Felds, Trocknungszeiten aus dem Wetter, Boden, Pfützen, 13 Zeiten zurück), je Zelle vier vec4 (η₀ zu 13 Zeiten, Überlauf, tan β, Gewicht). `naesseWerte`: seit wann trocken (jüngste Zeit mit η₀ + R ≥ z, linear zwischen zwei Zeiten), Austrittspunkt z_aus = max_k (η₀,k − v_e τ_k) (Turner 1993), Sickerfläche (Glanz), Kapillarsaum, Trocknen exp(−t/T), Schlick gesättigt, Gras, Pfütze in Senken; unter dem Ruhewasser nur nass. `naAlbedo`: Lekner und Dorf (1988). Mit `UFER_BINDUNG` der Auflauf R₂ des Uferbands (`naAuflauf`). Formeln gleich in `core.szene.Naesse`; Prüfung `lauf.demo.NaesseCheck` (Teil 3 über `naesseprobe.comp`).
+
+## Seit S10d (Seegang Werkbuch 122)
+
+`naesse.glsl`: je Zelle fünf vec4 (`NA_JE`); das fünfte trägt den Höchststand der letzten 25 h (geflutet wie η₀). `NaOrt.hoch`; `naTeek` (Teek-Linie bei hT + R, Band 0,7 m waagerecht, ± 0,6 m Unruhe, dünne Streu seewärts) und `naSchlickfilm` (Gras bis zum Höchststand überflutet) wie `core.szene.Naesse`.
+
+`uferband.glsl`: hinter den Zellen des Felds je Zelle der Windschatten U/U₀ (vier je vec4): `ufSchutz`, `ufSchutzKr` (Faktor der Varianz der Kräusel, Cox und Munk beim Wind s·U, unter 1,5 m/s keine); `ufTruebSaum` (Trübungssaum: u_b = H/2 √(g/h) mit H = min(Hs, 0,78 h), Aufwirbelung 0,15 … 0,6 m/s, bis 120 g/m³ in der Brandungszone, D unter 0,6 … 1,6 Hs [G]).
+
+## Seit A48, A55, A62 (Seegang Werkbuch 123)
+
+`naesse.glsl`: je Zelle drei uvec4 mit 24 halben Zahlen (`packHalf2x16`; vorher fünf vec4): η₀ der 13 Zeiten, Überlauf, tan β, Gewicht, Höchststand, Höchststand der letzten Tide, Auflauf R₂ (aus dem Uferband je Zelle vorgerechnet) und seit L8e3 die Obergrenze der Masche (`Naesse.oben`); ohne Wert −60000. `naDrueber(q, z)`: ein Blick in eine Zelle, ob der Ort über allem liegt, was das Feld nass machen oder mit Teek und Schlickfilm belegen kann. `NaOrt.hoch2`, `NaOrt.r`; das Gelände liest den Auflauf aus dem Feld statt aus dem Uferband. `NA_TEEK_STAFFEL`: zweite Linie der letzten Tide.
+
+## Seit L8g (Seegang Werkbuch 124)
+
+`uferband.glsl` `ufTruebSaum`: der Trübungssaum entfällt an steilem Ufer (`UF_SAUM_STEIL`: tan β 0,06 … 0,15 weich aus – Deckwerk, Steinkante, Deich: kein loses Sediment, die Welle wird zurückgeworfen) und blendet an der Wasserlinie ein (`UF_SAUM_LINIE`: 0,02 … 0,2 m Tiefe) [G]. Befund: an der Kante der Westspitze wurde das Band einen Strich breit und zeichnete die Wasserlinie orange nach.
+
+## Seit L8h (Seegang Werkbuch 124)
+
+`uferband.glsl` `ufLoch(q)`: der Spiegel im Loch (Tail hinter dem Windschatten, vier je vec4), bilinear über die Zellen mit Spiegel, wenn sie mindestens die Hälfte tragen; sonst `UF_KEIN_LOCH`.
+
+## Seit K3 und K6 der Kosten (Seegang Werkbuch 129, SF213 A)
+
+`uferband.glsl`: `ufFeld` merkt sich je Bildpunkt den letzten Ort und seine Werte (Schalter `ufN.w` Bit 0, `core.szene.Uferband.K3`); Wasser und Gelände fragen denselben Ort bis zu dreimal (Walzen, Trübungssaum; Zunge, Flocken). Mit `OHNE_S10` (nur in den Shadern zum Messen, `*_ohne10.frag`) liefern `ufFeld`, `ufSchutz`, `ufLoch` und `naesse.glsl` `naAn` ihre Werte ohne Feld – der Code dahinter fällt beim Übersetzen weg.
+
+## Seit L8p (Seegang Werkbuch 131, SF216 A)
+
+Reichweite von S10 im Bild: `uferband.glsl` `ufReich` (ufMehr.w), `naesse.glsl` `naReich` (naMehr.z), m vom Auge, 0 = das ganze Feld (wie bisher). Jenseits liefern `ufFeld`, `ufSchutz` und `naInnen` nichts (auch nichts gelesen), zwischen 0,8 R und R blenden sie aus (Uferband: Hs am Ort, Windschatten). `ufLoch` gilt weiter überall. K7 (Shader außerhalb der Felder, L8o) ist zurückgebaut: er brachte nichts Messbares (Werkbuch 130, B44).

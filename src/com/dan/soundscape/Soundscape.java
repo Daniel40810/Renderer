@@ -54,7 +54,12 @@ public final class Soundscape {
         /** Seit HalligHooge K4: Hufschlag eines Pferds mit Eisen, tone = Belag ({@link Hufe}). */
         HUF,
         /** Seit HalligHooge FG3: der Tritt eines Menschen, tone = Boden ({@link Tritte}). */
-        TRITT;
+        TRITT,
+        /**
+         * Seit Seegang S10d (HalligHooge): kleine Wellen an einer steilen Böschung (Klatschen, tone = Höhe m) und Wasser, das
+         * zwischen Steinen abläuft (Glucksen, tone = Zahl der Blasen) ({@link Coast}).
+         */
+        KLATSCHEN, GLUCKSEN;
         /** Ein Ruf eines Tiers (aus {@link Calls})? */
         public boolean animal() { return ordinal() >= KRAEHE.ordinal() && ordinal() <= HUND.ordinal(); }
         /** Ein Klang eines Gewerks oder Schiffs (aus {@link Crafts})? */
@@ -66,7 +71,7 @@ public final class Soundscape {
         /** Seit Brocken Phase 15: ein Klang des Gebirges, der Bahn oder der Walpurgisnacht (aus {@link Highland})? */
         public boolean highland() { return ordinal() >= PFEIFE.ordinal() && ordinal() <= TROMMEL.ordinal(); }
         /** Seit Sylt Phase 14: ein Klang der Küste (aus {@link Coast})? */
-        public boolean coast() { return ordinal() >= SCHWALLBRECHER.ordinal() && ordinal() <= RIESELN.ordinal(); }
+        public boolean coast() { return ordinal() >= SCHWALLBRECHER.ordinal() && ordinal() <= RIESELN.ordinal() || this == KLATSCHEN || this == GLUCKSEN; }
         /** Seit Timmendorf Phase 15: ein Klang der Bucht (aus {@link Bay}; das Fährhorn rechnet {@link #horn})? */
         public boolean bay() { return ordinal() >= FALL.ordinal() && ordinal() <= FAEHRHORN.ordinal(); }
         /** Seit HalligHooge K4: Hufschlag ({@link Hufe})? */
@@ -324,6 +329,8 @@ public final class Soundscape {
             case ABBRUCH -> event(k, x, y, z, strength, 100);
             case ERDBROCKEN -> event(k, x, y, z, strength, 0.1);
             case RIESELN -> event(k, x, y, z, strength, 3);
+            case KLATSCHEN -> event(k, x, y, z, strength, 0.15 + 0.5 * Math.max(0, Math.min(1, strength)));   // seit S10d
+            case GLUCKSEN -> event(k, x, y, z, strength, 3 + 6 * Math.max(0, Math.min(1, strength)));
             case FAEHRHORN -> horn(k, x, y, z, strength, 6.0);
             case FALL, STARTSCHUSS -> event(k, x, y, z, strength, 0);
             case SEGEL -> event(k, x, y, z, strength, 15);

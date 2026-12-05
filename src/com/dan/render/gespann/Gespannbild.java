@@ -38,6 +38,12 @@ import static org.lwjgl.vulkan.VK13.*;
  * ihn; ohne Häuser kein Schatten.</li>
  * </ul>
  * In der Folge des Rahmens nach den Schwimmern und vor dem Gelände.
+ * <p>
+ * Seit K1 der Kosten (Seegang Werkbuch 129, SF213 A; Befund B34): je Figur eine Kugel um den Körper ({@link #radius} je
+ * Teil aus den Scheiteln in Ruhe, × {@link #RADIUS_FAKTOR} + {@link #RADIUS_RAND} m für Haltung und Wehen). Ins Bild nur
+ * Figuren, deren Kugel den Kegel des Blicks schneidet; in jede Schattenkarte nur die, deren Kugel ihr Quadrat trifft
+ * (Abbildungen von render.bau unter {@code Bau/Kaskaden}); das Himmelslicht nur, wenn eine Figur ins Bild kommt. Das Bild
+ * bleibt bitgleich (die Figuren außerhalb erzeugten keinen Bildpunkt). Aus: {@code -Dgespann.schnitt=aus}.
  */
 public final class Gespannbild implements Bildteil {
     public static final String VERSION = "0.1";
@@ -49,6 +55,12 @@ public final class Gespannbild implements Bildteil {
     public record Teil(String name, float[] scheitel, float[] material, int knochen) { }
 
     public volatile boolean an = true;
+    /** Seit K1 (Kosten): Figuren außerhalb von Blick und Schattenkarte nicht zeichnen. */
+    public static volatile boolean SCHNITT = !"aus".equalsIgnoreCase(System.getProperty("gespann.schnitt", "an"));
+    /** Seit K1: Kugel um den Körper = größter Abstand eines Scheitels in Ruhe × Faktor + Rand (m) [G]. */
+    public static final double RADIUS_FAKTOR = 1.3, RADIUS_RAND = 0.75;
+    /** Seit K1: zuletzt ins Bild und in die Schattenkarten (Summe über die Karten) gezeichnete Figuren. */
+    public volatile int imBild, imSchatten;
     /** Erdkrümmung mit Refraktion wie das Gelände; 0: ohne. */
     public volatile double kruemmung = 6_371_000 / (1 - 0.13);
     /** Wind in 10 m (Ost, Nord; m/s) und Zeit (s) für das Wehen von Mähne und Schweif. */
@@ -64,6 +76,8 @@ public final class Gespannbild implements Bildteil {
     private final Abtaster punkt;
     private final ByteBuffer kopfB;
     private final int[] erster, zahl, knochenJeTeil;
+    /** Seit K1: Radius der Kugel je Teil (m). */
+    private final double[] radius;
     public final int scheitel;
     private volatile Stand stand;
     /** Zuletzt gezeichnete Figuren (für Prüfungen). */
@@ -81,6 +95,7 @@ public final class Gespannbild implements Bildteil {
         erster = new int[teile.size()];
         zahl = new int[teile.size()];
         knochenJeTeil = new int[teile.size()];
+        radius = new double[teile.size()];
         int o = 0, om = 0;
         for (int i = 0; i < teile.size(); i++) {
             Teil t = teile.get(i);
@@ -88,6 +103,9 @@ public final class Gespannbild implements Bildteil {
             erster[i] = o / FLOATS;
             zahl[i] = s.length / FLOATS;
             knochenJeTeil[i] = t.knochen();
+            double rr = 0;
+            for (int k = 0; k + 2 < s.length; k += FLOATS) rr = Math.max(rr, Math.sqrt(s[k] * s[k] + s[k + 1] * s[k + 1] + s[k + 2] * s[k + 2]));
+            radius[i] = rr * RADIUS_FAKTOR + RADIUS_RAND;
             int matVersatz = om / MAT;
             for (int k = 0; k < s.length; k++) alle[o + k] = s[k];
             for (int k = 0; k < zahl[i]; k++) alle[o + FLOATS * k + 3] += matVersatz;
@@ -127,6 +145,41 @@ public final class Gespannbild implements Bildteil {
 
     public int knochen(int teil) { return knochenJeTeil[teil]; }
 
+    /** Seit K1: Radius der Kugel um den Körper von Teil t (m). */
+    public double radius(int teil) { return radius[teil]; }
+
+    /**
+     * Seit K1: die Mitte der Kugel von Figur f relativ zum Auge im Raum des Bilds (x Ost, y oben, z Süd), gesenkt um die
+     * Erdkrümmung wie {@code gespannKruemmung}; null ohne Lage.
+     */
+    static double[] mitte(double[] lagen, int f, double ost, double nord, double hoehe, double kr) {
+        int o = 16 * f;
+        if (Double.isNaN(lagen[o + 12])) return null;
+        double x = lagen[o + 12] - ost, y = lagen[o + 14] - hoehe, z = -(lagen[o + 13] - nord);
+        if (kr > 0) y -= (x * x + z * z) / (2 * kr);
+        return new double[] {x, y, z};
+    }
+
+    /** Seit K1: schneidet die Kugel (Mitte relativ zum Auge, Radius r) den Kegel des Blicks? (Seiten, oben, unten, vorn) */
+    public static boolean imBlick(Blick b, double[] m, double r) {
+        double[][] bs = b.basis();
+        double x = bs[0][0] * m[0] + bs[0][1] * m[1] + bs[0][2] * m[2];
+        double y = bs[1][0] * m[0] + bs[1][1] * m[1] + bs[1][2] * m[2];
+        double d = bs[2][0] * m[0] + bs[2][1] * m[1] + bs[2][2] * m[2];
+        if (d < -r) return false;
+        double t = 1 / Math.tan(Math.toRadians(b.bildwinkel) / 2), ax = 1.02 * b.breite / (double) b.hoehe_px / t, ay = 1.02 / t;
+        return Math.abs(x) <= d * ax + r * Math.sqrt(1 + ax * ax) && Math.abs(y) <= d * ay + r * Math.sqrt(1 + ay * ay);
+    }
+
+    /** Seit K1: trifft die Kugel das Quadrat der Schattenkarte (Abbildung m, Spalten, Raum relativ zum Auge)? */
+    public static boolean inKarte(double[] k, int o, double[] m, double r) {
+        double x = k[o] * m[0] + k[o + 4] * m[1] + k[o + 8] * m[2] + k[o + 12];
+        double y = k[o + 1] * m[0] + k[o + 5] * m[1] + k[o + 9] * m[2] + k[o + 13];
+        double rx = r * Math.sqrt(k[o] * k[o] + k[o + 4] * k[o + 4] + k[o + 8] * k[o + 8]);
+        double ry = r * Math.sqrt(k[o + 1] * k[o + 1] + k[o + 5] * k[o + 5] + k[o + 9] * k[o + 9]);
+        return Math.abs(x) <= 1.02 + rx && Math.abs(y) <= 1.02 + ry;
+    }
+
     /**
      * Die Figuren dieses Bilds: je Figur der Teil, die Lage (16 double je Figur), die Haltung (je Knochen des Teils 12
      * double, die Figuren nacheinander) und die Farben (je Figur 12 float: Fell R G B und Schimmel, Haar R G B und Behang,
@@ -147,7 +200,30 @@ public final class Gespannbild implements Bildteil {
         boolean[] da = new boolean[nf];
         for (int f = 0; f < nf; f++) { da[f] = !Double.isNaN(st.lagen[16 * f + 12]); if (da[f]) n++; }
         gezeichnet = n;
-        if (n == 0) return;
+        if (n == 0) { imBild = imSchatten = 0; return; }
+        // seit K1 (Kosten): ins Bild und je Schattenkarte nur, was dort liegen kann
+        Bild atlas = z.geteilt.get("Bau/Schatten");
+        Puffer bauW = z.puffer.get("Bau/Schattenwerte");
+        int karten = atlas != null && bauW != null ? Math.min(3, atlas.breite / Math.max(1, atlas.hoehe)) : 0;
+        double[] kas = z.werte.get("Bau/Kaskaden");
+        boolean schnitt = SCHNITT;
+        boolean[] bild = new boolean[nf];
+        boolean[][] karte = new boolean[karten][nf];
+        int nb = 0, ns = 0;
+        for (int f = 0; f < nf; f++) {
+            if (!da[f]) continue;
+            double[] m = schnitt ? mitte(st.lagen, f, b.ost, b.nord, b.hoehe, kruemmung) : null;
+            double r = radius[st.teil[f]];
+            bild[f] = m == null || imBlick(b, m, r);
+            if (bild[f]) nb++;
+            for (int k = 0; k < karten; k++) {
+                karte[k][f] = m == null || kas == null || kas.length < 16 * (k + 1) || inKarte(kas, 16 * k, m, r);
+                if (karte[k][f]) ns++;
+            }
+        }
+        imBild = nb;
+        imSchatten = ns;
+        if (nb == 0 && ns == 0) return;
         // ---- Kopf
         kopfB.clear();
         for (float v : b.ansichtProjektion()) kopfB.putFloat(v);
@@ -159,13 +235,12 @@ public final class Gespannbild implements Bildteil {
         hochladen(a, kn, fi);
         Bild ansicht = z.geteilt("Himmel/Ansicht"), durch = z.geteilt("Himmel/Durchlaessigkeit");
         Puffer hw = z.puffer("Himmel/Werte");
-        a.rechne("Gespann, Himmelslicht", kLicht, kLicht.satz(hw, punkt.an(ansicht), licht), null, 1, 1, 1,
-                Ablauf.und(Ablauf.liest(Ablauf.RECHNEN, hw), Ablauf.textur(Ablauf.RECHNEN, ansicht), Ablauf.schreibt(licht)));
+        if (nb > 0)                                                            // seit K1: nur, wenn eine Figur ins Bild kommt
+            a.rechne("Gespann, Himmelslicht", kLicht, kLicht.satz(hw, punkt.an(ansicht), licht), null, 1, 1, 1,
+                    Ablauf.und(Ablauf.liest(Ablauf.RECHNEN, hw), Ablauf.textur(Ablauf.RECHNEN, ansicht), Ablauf.schreibt(licht)));
         // ---- Schatten in die Karte von render.bau
-        Bild atlas = z.geteilt.get("Bau/Schatten");
-        Puffer bauW = z.puffer.get("Bau/Schattenwerte");
-        if (atlas != null && bauW != null) {
-            int N = atlas.hoehe, karten = Math.min(3, atlas.breite / Math.max(1, N));
+        if (ns > 0) {
+            int N = atlas.hoehe;
             long satzS = zSchatten.satz(pScheitel, pMaterial, kopf, pKnochen, pFiguren, bauW);
             ByteBuffer push = ByteBuffer.allocateDirect(8).order(ByteOrder.nativeOrder());
             a.zeichne("Gespann, Schatten", new Bild[0], null, atlas, null, Ablauf.liest(Ablauf.ZEICHNEN, pScheitel, pMaterial, kopf, pKnochen, pFiguren, bauW), c -> {
@@ -177,7 +252,7 @@ public final class Gespannbild implements Bildteil {
                         sc.get(0).extent().set(N, N);
                         vkCmdSetScissor(c, 0, sc);
                         for (int f = 0; f < nf; f++) {
-                            if (!da[f]) continue;
+                            if (!karte[k][f]) continue;                      // seit K1: nur Figuren im Quadrat dieser Karte
                             push.putInt(0, k).putInt(4, f);
                             int t = st.teil[f];
                             zSchatten.zeichne(c, satzS, push, 3 * (zahl[t] / 3), 1, erster[t]);
@@ -187,6 +262,7 @@ public final class Gespannbild implements Bildteil {
             });
         }
         // ---- Figuren
+        if (nb == 0) return;                                                   // seit K1: keine im Blick
         Bild bauB = atlas != null && bauW != null ? atlas : leer;
         Puffer bw = atlas != null && bauW != null ? bauW : ohneBau;
         long satz = zBild.satz(pScheitel, pMaterial, kopf, pKnochen, pFiguren, bw, hw, punkt.an(durch), licht, punkt.an(ansicht), punkt.an(bauB));
@@ -195,7 +271,7 @@ public final class Gespannbild implements Bildteil {
                 c -> {
                     ByteBuffer push = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder());
                     for (int f = 0; f < nf; f++) {
-                        if (!da[f]) continue;
+                        if (!bild[f]) continue;                              // seit K1: nur Figuren im Blick
                         push.putInt(0, f);
                         int t = st.teil[f];
                         zBild.zeichne(c, satz, push, 3 * (zahl[t] / 3), 1, erster[t]);

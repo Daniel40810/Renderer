@@ -558,7 +558,10 @@ public final class WaterCheck {
         int c0 = 5 + 10 * 5;
         float[][] orte = {{40, 0}, {-40, 0}, {0, -40}, {0, 40}, {0, 0}, {45, -45}};
         String[] fall = {"offen", "Kanten über dem Spiegel", "Bauwerke", "Saum aus"};
-        boolean alt = Spiegelbild.SAUM;
+        boolean alt = Spiegelbild.SAUM, altF = Spiegelbild.FRONT;
+        // seit L8f: der Saum allein (die Front unter der Zelle prüft lauf.demo.FrontCheck; hier läge die Mitte der trockenen
+        // Zelle hinter der Front)
+        Spiegelbild.FRONT = false;
         try {
             for (int f = 0; f < fall.length; f++) {
                 Spiegel sp = new Spiegel(gp);
@@ -595,6 +598,7 @@ public final class WaterCheck {
             }
         } finally {
             Spiegelbild.SAUM = alt;
+            Spiegelbild.FRONT = altF;
         }
     }
 

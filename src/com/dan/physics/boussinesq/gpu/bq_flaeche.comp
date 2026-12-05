@@ -1,0 +1,32 @@
+#version 460
+// bq_flaeche.comp – physics.boussinesq (WS2): Flüsse über die Flächen. modus 0: Flächen in x ((nx + 1) · ny Fäden),
+// modus 1: in y (nx · (ny + 1)). Wände im Westen und Osten, in y Wand oder periodisch (wie Referenz).
+#include "/com/dan/physics/boussinesq/gpu/bq_gemein.glsl"
+layout(local_size_x = 64) in;
+void main() {
+    int f = int(gl_GlobalInvocationID.x);
+    if (K.modus == 0) {
+        int nf = K.nx + 1;
+        if (f >= nf * K.ny) return;
+        int i = f % nf, j = f / nf;
+        vec4 L, R;
+        if (i == 0) { R = rek(0, j, 0, -1.0); L = vec4(R.x, R.y, -R.z, R.w); }
+        else if (i == K.nx) { L = rek(K.nx - 1, j, 0, 1.0); R = vec4(L.x, L.y, -L.z, L.w); }
+        else { L = rek(i - 1, j, 0, 1.0); R = rek(i, j, 0, -1.0); }
+        vec4 r = flaeche(L, R);
+        int st = nf * K.ny;
+        FX[f] = r.x; FX[st + f] = r.y; FX[2 * st + f] = r.z; FX[3 * st + f] = r.w;
+    } else {
+        int nf = K.ny + 1;
+        if (f >= K.nx * nf) return;
+        int i = f % K.nx, j = f / K.nx;
+        vec4 L, R;
+        if (periodisch()) { L = rek(i, j - 1, 1, 1.0); R = rek(i, j, 1, -1.0); }
+        else if (j == 0) { R = rek(i, 0, 1, -1.0); L = vec4(R.x, R.y, -R.z, R.w); }
+        else if (j == K.ny) { L = rek(i, K.ny - 1, 1, 1.0); R = vec4(L.x, L.y, -L.z, L.w); }
+        else { L = rek(i, j - 1, 1, 1.0); R = rek(i, j, 1, -1.0); }
+        vec4 r = flaeche(L, R);
+        int st = K.nx * nf;
+        FY[f] = r.x; FY[st + f] = r.y; FY[2 * st + f] = r.z; FY[3 * st + f] = r.w;
+    }
+}

@@ -16,6 +16,11 @@
 // Saum (seit C1b, Werkbuch HalligHooge 137, A52; Netz.z.y = 1): Eine trockene Zelle zeigt den Spiegel ihres nächsten
 // Seitennachbarn nach Ost/West und nach Nord/Süd (von zweien den höheren), wenn er nass ist und die Kante weder ein
 // Bauwerk trägt noch über seinem Spiegel liegt; das Gelände schneidet dann die Wasserlinie wie in einer nassen Zelle.
+// Front (seit L8f, Seegang Werkbuch 124; Netz.z.z = 1): wo im Block der vier Zellmitten nasse und trockene Zellen liegen,
+// entscheidet der Anteil nass bilinear plus ein Rauschen am Ort gegen FRONT_SCHWELLE (darunter kein Wasser, auch in einer
+// nassen Zelle; darüber in einer trockenen der Saum) – wie core.szene.Spiegelbild.front, bitgleich.
+// Loch (seit L8h; Netz.z.w = 1, nur mit UFER_BINDUNG): eine trockene Zelle neben einer nassen zeigt den Spiegel, wo die
+// Flut des Uferbands sie unter dem Spiegel erreicht (Uferband.loch); Java (Spiegelbild) kennt das Uferband nicht.
 #include "/com/dan/core/gpu/luft.glsl"
 
 const int NETZE = 8, WELLEN = 48;
@@ -27,7 +32,7 @@ struct Netz {
     ivec4 n;        // Zelle des Auges i, j (kann außerhalb liegen), nx, ny
     ivec4 lage;     // erste Zelle in Art (Stände ab 2 · lage.x), Platz von A (0 oder 1), 1 = gesetzt, Bauwerke
     vec4 f;         // Lage des Auges in seiner Zelle (0 … 1) nach Ost und Nord, Zelle (m), 1 / Zelle
-    vec4 z;         // Gewicht s von B, Saum (1/0; seit C1b), 0, 0
+    vec4 z;         // Gewicht s von B, Saum (1/0; seit C1b), Front (1/0; seit L8f), Loch (1/0; seit L8h)
 };
 
 layout(set = 0, binding = 0, std430) readonly buffer Kopf {
@@ -74,8 +79,16 @@ layout(set = 0, binding = 0, std430) readonly buffer Kopf {
 const int MESS_CLIPMAP = 1, MESS_WEISS = 2, MESS_KOEPFE = 4, MESS_FELD = 8, MESS_MUSTER = 16, MESS_AUFLAUF = 32,
           MESS_SEEWERTE = 64, MESS_B47 = 128, MESS_SAEULE = 256, MESS_SCHATTEN = 512,
           // seit S9b (Seegang Werkbuch 107, SF171/SF172 A): die alten Wege zum Vergleich
-          MESS_SPIEGEL_ALT = 1024, MESS_KRAEUSEL_ALT = 2048;
+          MESS_SPIEGEL_ALT = 1024, MESS_KRAEUSEL_ALT = 2048,
+          // seit S10c-0 (Seegang Werkbuch 120): der Film im Tal (netz_fuss.glsl, wasser.frag); gesetzt wie vor S10c
+          MESS_FILM = 4096,
+          // seit S10d (Seegang Werkbuch 122): die Höhe der Wellen im Netz nach der Tiefe (netz.comp, A46), Windschatten,
+          // Trübungssaum, Schaumstreifen; gesetzt wie vor S10d
+          MESS_TIEFE = 8192, MESS_SCHUTZ = 16384, MESS_SAUM = 32768, MESS_STREIFEN = 65536;
 bool messAus(int bit) { return (int(boeMehr.w + 0.5) & bit) != 0; }
+// Seit S10c-0 (Seegang Werkbuch 120): Film im Tal (netz_fuss.glsl, wasser.frag) zwischen FILM_MIN und FILM_MAX unter dem
+// Spiegel (m) [G]; im Film zählt die Neigung der Welle zu FILM_NEIGUNG [G].
+const float FILM_MIN = 0.002, FILM_MAX = 1.5, FILM_NEIGUNG = 0.3;
 layout(set = 0, binding = 1, std430) readonly buffer Staende { float st[]; };
 layout(set = 0, binding = 2, std430) readonly buffer Arten { uint art[]; };
 layout(set = 0, binding = 3, std430) readonly buffer Werte { Himmelswerte hw; };
@@ -279,6 +292,84 @@ float swNetz(vec2 p, out bool zeigen) {
 
 // η_Bild am Ort p = (x Ost, z Süd) relativ zum Auge; KEIN, wo kein Wasser ist. Gitter g (Ausgabe): das genutzte.
 float etaBildSpiegel(vec2 p, out int gitter);
+
+// ------------------------------------------------------------------ Front unter der Zelle (seit L8f)
+const float FRONT_SCHWELLE = 0.35, FRONT_RAUSCH = 0.3;   // wie Spiegelbild [G]
+
+// Hash einer ganzen Stelle auf [0, 1) mit 24 Bit (Spiegelbild.hash; uint statt int, gleiche Bits)
+float frontHash(int i, int j, uint salz) {
+    uint x = uint(i) * 73856093u ^ uint(j) * 19349663u ^ salz;
+    x ^= x >> 13;
+    x *= 0x5bd1e995u;
+    x ^= x >> 15;
+    return float(x >> 8) * (1.0 / 16777216.0);
+}
+
+float frontWert(int ib, int jb, precise float x, precise float y, uint salz) {
+    float x0 = floor(x), y0 = floor(y);
+    int i = ib + int(x0), j = jb + int(y0);
+    precise float f = x - x0;
+    precise float g = y - y0;
+    precise float s = f * f * (3.0 - 2.0 * f);
+    precise float t = g * g * (3.0 - 2.0 * g);
+    float a = frontHash(i, j, salz), b = frontHash(i + 1, j, salz), c = frontHash(i, j + 1, salz), d = frontHash(i + 1, j + 1, salz);
+    precise float e0 = a + (b - a) * s;
+    precise float e1 = c + (d - c) * s;
+    precise float e = e0 + (e1 - e0) * t;
+    return e;
+}
+
+// Rauschen der Front (± FRONT_RAUSCH) am Ort ux, uy in Zellen ab der Zelle (ia, ja) des Auges (Spiegelbild.rausch)
+float frontRausch(int ia, int ja, precise float ux, precise float uy) {
+    precise float x2 = 2.0 * ux;
+    precise float y2 = 2.0 * uy;
+    precise float x5 = 5.0 * ux;
+    precise float y5 = 5.0 * uy;
+    precise float v = 0.65 * frontWert(2 * ia, 2 * ja, x2, y2, 0x2f6bu) + 0.35 * frontWert(5 * ia, 5 * ja, x5, y5, 0x51c3u);
+    precise float r = (v - 0.5) * (2.0 * FRONT_RAUSCH);
+    return r;
+}
+
+// seit L8h: eine trockene Seitenzelle hinter einer Bauwerkskante zählt für eine nasse Zelle wie nass (dort entscheiden
+// das Gelände und das Loch, nicht die Front; sonst bliebe an der Kante ein trockener Streifen) – wie Spiegelbild.nassBlock
+float frontNass(int g, bool eigen, int ci, int cj, int i, int j) {
+    if (i < 0 || j < 0 || i >= netz[g].n.z || j >= netz[g].n.w) return eigen ? 1.0 : 0.0;
+    if (nassJetzt(g, artBei(g, i, j))) return 1.0;
+    if (eigen) {
+        if (j == cj && i == ci + 1 && (artBei(g, i, j) & 4u) != 0u) return 1.0;
+        if (j == cj && i == ci - 1 && (artBei(g, ci, cj) & 4u) != 0u) return 1.0;
+        if (i == ci && j == cj + 1 && (artBei(g, i, j) & 8u) != 0u) return 1.0;
+        if (i == ci && j == cj - 1 && (artBei(g, ci, cj) & 8u) != 0u) return 1.0;
+    }
+    return 0.0;
+}
+
+// Die Front am Ort (Spiegelbild.front): 0 der Block ist einheitlich (die Zelle entscheidet), −1 kein Wasser, 1 Wasser
+int frontAm(int g, bool nass, int ci, int cj, int i0, int j0, precise float fx, precise float fy, precise float ux, precise float uy) {
+    float w00 = frontNass(g, nass, ci, cj, i0, j0), w10 = frontNass(g, nass, ci, cj, i0 + 1, j0);
+    float w01 = frontNass(g, nass, ci, cj, i0, j0 + 1), w11 = frontNass(g, nass, ci, cj, i0 + 1, j0 + 1);
+    if (w00 == w10 && w00 == w01 && w00 == w11) return 0;
+    precise float e0 = w00 + (w10 - w00) * fx;
+    precise float e1 = w01 + (w11 - w01) * fx;
+    precise float a = e0 + (e1 - e0) * fy;
+    precise float r = frontRausch(netz[g].n.x, netz[g].n.y, ux, uy);
+    precise float m = a + r;
+    return m >= FRONT_SCHWELLE ? 1 : -1;
+}
+
+// seit L8h: hat die Zelle eine nasse Seitenzelle?
+bool nassSeite(int g, int ci, int cj) {
+    for (int k = 0; k < 4; k++) {
+        int i = ci + (k == 0 ? 1 : k == 1 ? -1 : 0), j = cj + (k == 2 ? 1 : k == 3 ? -1 : 0);
+        if (i < 0 || j < 0 || i >= netz[g].n.z || j >= netz[g].n.w) continue;
+        if (nassJetzt(g, artBei(g, i, j))) return true;
+    }
+    return false;
+}
+#ifdef UFER_BINDUNG
+float ufLoch(vec2 q);   // seit L8h: core/gpu/uferband.glsl
+#endif
+
 float etaBild(vec2 p, out int gitter) {
     float e = etaBildSpiegel(p, gitter);
 #ifdef SWASH_BINDUNG
@@ -314,10 +405,24 @@ float etaBildSpiegel(vec2 p, out int gitter) {
         precise float by = uy - 0.5;
         float gx = floor(bx), gy = floor(by);
         int i0 = q.n.x + int(gx), j0 = q.n.y + int(gy);
-        if (!nassJetzt(g, artBei(g, ci, cj))) return q.z.y > 0.5 ? saum(g, ci, cj, i0 == ci ? ci + 1 : i0, j0 == cj ? cj + 1 : j0) : KEIN;
-        float eo = etaZelle(g, ci, cj);
+        bool nass = nassJetzt(g, artBei(g, ci, cj));
         precise float fx = bx - gx;
         precise float fy = by - gy;
+#if defined(UFER_BINDUNG) && !defined(OHNE_S10)
+        // seit L8h: eine trockene Zelle neben einer nassen zeigt den Spiegel, wo die Flut des Uferbands (2 m, echtes Gelände)
+        // sie unter dem Spiegel erreicht – Löcher hinter Bauwerkskanten des Rasters (Netz.z.w = 1)
+        if (!nass && q.z.w > 0.5 && nassSeite(g, ci, cj)) {
+            float el = ufLoch(vec2(p.x, -p.y));
+            if (el > 0.5 * KEIN) return el;
+        }
+#endif
+        // seit L8f: die Front unter der Zelle (nur, wo im Block nasse und trockene Zellen liegen): davor kein Wasser, dahinter
+        // in einer trockenen Zelle der Saum
+#ifndef OHNE_S10
+        if (q.z.z > 0.5 && frontAm(g, nass, ci, cj, i0, j0, fx, fy, ux, uy) < 0) return KEIN;
+#endif
+        if (!nass) return q.z.y > 0.5 ? saum(g, ci, cj, i0 == ci ? ci + 1 : i0, j0 == cj ? cj + 1 : j0) : KEIN;
+        float eo = etaZelle(g, ci, cj);
         float v00 = nachbar(g, ci, cj, i0, j0, eo), v10 = nachbar(g, ci, cj, i0 + 1, j0, eo);
         float v01 = nachbar(g, ci, cj, i0, j0 + 1, eo), v11 = nachbar(g, ci, cj, i0 + 1, j0 + 1, eo);
         precise float e0 = v00 + (v10 - v00) * fx;
@@ -411,6 +516,41 @@ vec3 regenRinge(vec2 q, float fuss) {
     return vec3(s * g, restR);
 }
 
+// Seit S10d (Seegang Werkbuch 122, SF204 A): Schaumstreifen ab Bft 7 – der Sturm zieht den Schaum der Brecher in Streifen
+// längs des Winds (Beaufort: „Schaum in Streifen“ ab 7, „dichte Streifen“ ab 9). Am Ort p (x Ost, z Süd relativ zum
+// Auge): Streifen 0,3 bis 1,2 m breit, im Abstand von rund 6 m, 20 bis 80 m lang, ziehen mit 3,5 % U₁₀ [G]; Bedeckung
+// über U₁₀ 13,9 bis 24,5 m/s bis 0,6 [G]. Größer als ein Streifen wird der Bildpunkt ihr Mittel.
+float stHash(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+float stRausch(vec2 v) {
+    vec2 i = floor(v), f = v - i;
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(stHash(i), stHash(i + vec2(1.0, 0.0)), f.x), mix(stHash(i + vec2(0.0, 1.0)), stHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float schaumStreifen(vec2 p, float fuss) {
+    float u = length(seeMehr.xy), w = smoothstep(13.9, 24.5, u);
+    if (w <= 0.0 || messAus(MESS_STREIFEN)) return 0.0;
+    vec2 e = seeMehr.xy / u;                                           // wohin (Ost, Nord)
+    vec2 g = seeAuge.xy + vec2(p.x, -p.y);                             // Ost, Nord (modulo 4096 m)
+    float a = dot(g, e) - 0.035 * u * seeAuge.z, c = dot(g, vec2(-e.y, e.x));
+    float lam = 6.0, ph = c / lam + 0.8 * stRausch(vec2(a / 40.0, c / 25.0));
+    float breite = mix(0.05, 0.2, w) * (0.6 + 0.8 * stRausch(vec2(a / 15.0, c / 9.0 + 3.7)));
+    float lauf = smoothstep(0.35, 0.65, stRausch(vec2(a / 60.0 + 7.1, c / 11.0)));
+    float mittel = 0.6 * w * mix(0.15, 0.3, w);
+    float k = clamp(2.0 - fuss / (breite * lam), 0.0, 1.0);
+    if (k <= 0.0) return mittel;
+    float d = abs(fract(ph) - 0.5);
+    float s = (1.0 - smoothstep(0.5 * breite, breite, d)) * lauf * 0.6 * w;
+    return mix(mittel, s, k);
+}
+
+// Seit S10a (Seegang Werkbuch 118): Faktor der Kräusel am Ort aus der Windsee (seegang.glsl, seeWerte; sonst 1): Varianz
+// mal seeKr, die Wellen mal √seeKr. Am Lee-Ufer, auf den ersten Metern Fetch, bleibt das Wasser so glatt.
+float seeKr = 1.0;
+
 vec3 kraeuselungMit(vec2 p, vec3 oben, float fuss, vec3 lang, out float rest, out float aufgK) {
     float gx = 0.0, gn = 0.0, aufg = 0.0;
     float restRegen = 0.0;
@@ -426,6 +566,10 @@ vec3 kraeuselungMit(vec2 p, vec3 oben, float fuss, vec3 lang, out float rest, ou
         float uOrt;
         s2 = katzenSigma2(p, uOrt);
         amp = sqrt(s2 / max(bild.z, 1e-6));
+    }
+    if (seeKr < 1.0) {
+        s2 *= seeKr;
+        amp *= sqrt(seeKr);
     }
     int nw = int(bb.w);
     for (int k = 0; k < nw; k++) {

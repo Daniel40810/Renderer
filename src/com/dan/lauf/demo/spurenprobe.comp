@@ -1,0 +1,16 @@
+#version 460
+// spurenprobe.comp – lauf.demo (S10d, Seegang Werkbuch 122): rechnet den Windschatten und den Trübungssaum
+// (core/gpu/uferband.glsl) an gegebenen Orten, für SpurenCheck (Teil 2: Karte gegen Java). Je Ort ein vec4 hinein: (q Ost,
+// q Nord relativ zum Auge, Tiefe D, 0); eins hinaus: (ufSchutz, ufTruebSaum, 0, 0). Push: x Zahl der Orte.
+#define UFER_BINDUNG 0
+#include "/com/dan/core/gpu/uferband.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 1, std430) readonly buffer Orte { vec4 ort[]; };
+layout(set = 0, binding = 2, std430) writeonly buffer Aus { vec4 aus[]; };
+layout(push_constant) uniform Push { ivec4 p; };
+void main() {
+    int i = int(gl_GlobalInvocationID.x);
+    if (i >= p.x) return;
+    vec4 a = ort[i];
+    aus[i] = vec4(ufSchutz(a.xy), ufTruebSaum(a.xy, a.z), 0.0, 0.0);
+}
