@@ -48,7 +48,7 @@ void main() {
             vec2 vh = d * cw * (0.4 + 0.7 * r2) + vec2(r4 - 0.5, r5 - 0.5) * 1.2;
             float vy = (1.5 + 3.5 * r3 * r3) * (0.6 + 0.6 * min(1.0, H));
             bool nebel = r1 > 0.95;                                     // seit WS1e: 5 % Nebel statt 15 %
-            float groesse = nebel ? 0.25 + 0.5 * r4 : 0.004 + 0.012 * r5;   // Tropfen seit WS1f 4–16 mm (vorher bis 6,5 cm: im Tele runde Scheiben) [G]
+            float groesse = nebel ? 0.25 + 0.5 * r4 : 0.002 + 0.006 * r5;   // Tropfen seit WS4c2 2–8 mm (WS1f 4–16 mm: im Tele von Wellen 4 noch Scheiben, B31) [G]
             T[2 * slot] = vec4(p, y, 0.0);
             T[2 * slot + 1] = vec4(vh, vy * (nebel ? 0.5 : 1.0), nebel ? -groesse : groesse);
         }
