@@ -814,7 +814,9 @@ public final class Wasserbild implements Bildteil {
         if (sw != null) {
             kopf.putFloat((float) (sw[0] - b.ost)).putFloat((float) (sw[1] - b.nord)).putFloat((float) sw[2]).putFloat((float) sw[3]);
             kopf.putFloat((float) sw[4]).putFloat((float) sw[5]).putFloat((float) sw[6]).putFloat((float) sw[9]);
-            kopf.putInt((int) sw[7]).putInt((int) sw[8]).putInt(1).putInt(Float.floatToRawIntBits((float) sw[10]));   // w seit S6c-2b: Zeit der Karte (Bits)
+            // z: Bit 0 gesetzt; seit WH4 aus sw[12] die Bits 1–3 für das Fenster des Wellenstudios (wasser.glsl, swGewicht)
+            int art = 1 | (sw.length > 12 ? ((int) sw[12]) & 14 : 0);
+            kopf.putInt((int) sw[7]).putInt((int) sw[8]).putInt(art).putInt(Float.floatToRawIntBits((float) sw[10]));   // w seit S6c-2b: Zeit der Karte (Bits)
         } else {
             kopf.putFloat(0).putFloat(0).putFloat(1).putFloat(0).putFloat(0).putFloat(1).putFloat(1).putFloat(0);
             kopf.putInt(0).putInt(0).putInt(0).putInt(0);

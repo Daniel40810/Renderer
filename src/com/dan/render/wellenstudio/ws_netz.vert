@@ -40,6 +40,10 @@ void main() {
     if (Z.art == 0) {
         y = boden(lok);
         vTiefe = 0.0;
+    } else if (fenster.x > 0.5 && max(max(-lok.x, lok.x - rand.x), rand.z > 0.5 ? -1.0 : max(-lok.y, lok.y - rand.y)) > 2.0 * hL) {
+        // seit WH1: eingebettet weit außerhalb des Gitters nichts rechnen (das Wasser der Anwendung zeichnet dort)
+        y = achse.z;
+        vTiefe = -1.0;
     } else {
         vec4 wa = wasser(lok, hL, L <= 3);
         float zb = boden(lok);
@@ -68,5 +72,11 @@ void main() {
     }
     vLok = lok;
     vRel = weltRel(lok + ver, y);
+    // seit WH4: eingebettet ist das Wasser nur Auflage über der Fläche, die die Anwendung aus demselben Löser zeichnet (render.water);
+    // ein Stück zum Auge hin (3 cm + 1,5 ‰ des Abstands), damit es nicht mit ihr um die Tiefe ringt [G]
+    if (fenster.x > 0.5 && Z.art == 1) {
+        float ab = length(vRel);
+        vRel *= 1.0 - min(0.5, (0.03 + 0.0015 * ab) / max(ab, 1e-3));
+    }
     gl_Position = vp * vec4(vRel, 1.0);
 }

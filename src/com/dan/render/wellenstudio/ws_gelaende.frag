@@ -26,7 +26,7 @@ void main() {
     vec3 n = normalize(richtungWelt(nL));
     vec3 v = normalize(-vRel);
     // Nässe
-    float nass = lok.x < 0.0 ? 1.0 : bilinear(1, vec2(min(lok.x, rand.x), lok.y)).z;
+    float nass = lok.x < 0.0 ? 1.0 : min(1.0, bilinear(1, vec2(min(lok.x, rand.x), lok.y)).z);   // seit WH4 ≤ 1 (z trägt im Wasser mehr)
     float zb = boden(lok);
     if (zb < achse.z) nass = 1.0;
     // Farbe: Sand mit Flecken, nass dunkler und satter

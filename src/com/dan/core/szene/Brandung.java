@@ -64,6 +64,21 @@ public final class Brandung {
     public double[] netzBereich;
     /** Zuletzt: aktive Abschnitte ohne Brecher und Film, weil dort das Netz zeichnet. */
     public int imNetz;
+    /**
+     * Seit WH1 (Werkbuch Wellenstudio 12): ein gedrehtes Rechteck, in dem das Fenster des Wellenstudios Brandung, Gischt und
+     * Auflauf selbst rechnet; dort weder Abschnitte noch Bündel. {Ost, Nord der Ecke, Richtung x (Ost, Nord), Richtung y (Ost,
+     * Nord), L_x, L_y} oder null.
+     */
+    public volatile double[] aussparung;
+
+    /** Liegt der Ort (UTM) in der {@link #aussparung}? (seit WH1) */
+    public boolean ausgespart(double ost, double nord) {
+        double[] r = aussparung;
+        if (r == null) return false;
+        double dx = ost - r[0], dy = nord - r[1];
+        double x = dx * r[2] + dy * r[3], y = dx * r[4] + dy * r[5];
+        return x >= 0 && y >= 0 && x <= r[6] && y <= r[7];
+    }
 
     // Ergebnis des letzten Bilds
     public float[] netz = new float[0];
@@ -298,6 +313,7 @@ public final class Brandung {
                 double d = Math.hypot(k.ost() - augeOst, k.nord() - augeNord);
                 if (d > weite) continue;
                 if (d > 40 && ((k.ost() - augeOst) * blickOst + (k.nord() - augeNord) * blickNord) / d < blickCos) continue;
+                if (ausgespart(k.ost(), k.nord())) continue;                  // seit WH1: dort rechnet das Wellenstudio
                 ab[i] = d;
                 ix[m++] = i;
             }
@@ -1033,6 +1049,14 @@ public final class Brandung {
     /** Seit S5b-2: hängt fertige Bündel ({@link #BUENDEL} Werte je Bündel, z. B. {@link Kammgischt}) an die des letzten {@link #rechne} an. */
     public void anhaengen(float[] f) {
         if (f == null || f.length == 0) return;
+        if (aussparung != null) {                                          // seit WH1: Bündel im Fenster des Wellenstudios fallen weg
+            float[] g = new float[f.length];
+            int m = 0;
+            for (int o = 0; o + BUENDEL <= f.length; o += BUENDEL)
+                if (!ausgespart(e0 + f[o], n0 - f[o + 2])) { System.arraycopy(f, o, g, m, BUENDEL); m += BUENDEL; }
+            if (m == 0) return;
+            f = java.util.Arrays.copyOf(g, m);
+        }
         if (bn + f.length > bz.length) bz = java.util.Arrays.copyOf(bz, Math.max(2 * bz.length, bn + f.length));
         System.arraycopy(f, 0, bz, bn, f.length);
         bn += f.length;

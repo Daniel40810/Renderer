@@ -18,7 +18,39 @@ layout(push_constant) uniform P {
     float dt, dx, dy, periodisch;
     float tauFrisch, tauAlt, tauNass, quelle;
     float anfang, weissFaktor, walzeAb, walzeVoll;   // weissFaktor seit WS5h: Walze aus H/d (1 flacher Strand, 0 steiler); walzeAb/Voll seit WS4d
+    float kappe, hsK, s, zeit;      // seit WH1b: Anteil der Schaumkronen aus dem Wind (0 aus), Hs (m), Ruhewasser (m NHN), Zeit (s, mod 3600)
+    vec2 richt;                     // seit WH1b: Laufrichtung des Seegangs (ξ, ζ)
+    float cPhase, zoneRand;         // seit WH1b: Phasengeschwindigkeit (m/s); seit WH1c Breite der Erzeugungszone (m, 0: ohne)
+    float schwelleK, tauK, frei0, frei1;   // seit WH1d: Schwelle der Flecken der Schaumkronen (aus kappe), ihre Lebensdauer (s)
 } K;
+// seit WH1b: Wertrauschen für die Flecken der Schaumkronen
+float hashK(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+float wertK(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hashK(i), hashK(i + vec2(1, 0)), f.x), mix(hashK(i + vec2(0, 1)), hashK(i + vec2(1, 1)), f.x), f.y);
+}
+// seit WH1d: Wert der Flecken der Schaumkronen am Ort pk (m, mit dem Seegang mitgeführt) zur Zeit tt (in Lebensdauern).
+// Längs der Kämme gestreckt (seit WH1f rund 9 m, WH1d/e 15 m: in WH1e lagen sie wie Eisschollen) und quer kurz (3,5 m, WH1d/e 6 m),
+// das Gitter des Rauschens zur Laufrichtung gedreht (WH1c: die
+// Flecken standen als Rechtecke längs des Gitters); in der Zeit überblendet zwischen zwei unabhängigen Feldern, je Lebensdauer
+// ein neues, und auf gleiche Streuung gebracht, damit der Anteil über der Schwelle nicht schwankt (Verteilung in
+// Studiofeld.KAPPE_UEBER) [G]
+float kappeWert(vec2 pk, float tt) {
+    vec2 r = K.richt;
+    vec2 q = vec2(dot(pk, r), dot(pk, vec2(-r.y, r.x))) * vec2(0.28, 0.11);
+    q = mat2(0.8, 0.6, -0.6, 0.8) * q;
+    float e = floor(tt), f = tt - e, w = f * f * (3.0 - 2.0 * f);
+    vec2 o0 = vec2(hashK(vec2(e, 1.7)), hashK(vec2(e, 5.3))) * 517.0;
+    vec2 o1 = vec2(hashK(vec2(e + 1.0, 1.7)), hashK(vec2(e + 1.0, 5.3))) * 517.0;
+    float a = 0.6 * wertK(q + o0) + 0.4 * wertK(q * 2.7 + o0.yx + 7.3);
+    float b = 0.6 * wertK(q + o1) + 0.4 * wertK(q * 2.7 + o1.yx + 7.3);
+    return 0.5 + (mix(a, b, w) - 0.5) / sqrt(w * w + (1.0 - w) * (1.0 - w));
+}
 const int F_Z = 0, F_D = 1, F_W = 4, F_P = 5, F_Q = 6, F_ET = 9, F_BRA = 10, F_ST = 11;
 float sf(int f, int c) { return S[f * K.n + c]; }
 int id(int i, int j) {
@@ -79,6 +111,11 @@ void main() {
         }
     }
     stW = st * smoothstep(K.walzeAb, K.walzeVoll, lageF);             // seit WS4d je Ort (flach 0,45–0,7, steil 0,8–0,95)
+    // seit WH1c: in der Erzeugungszone bricht nichts – die Relaxation zieht die Fläche dort zum Ziel, das Brechen nach Kennedy
+    // ist dort ein Kunstprodukt (WH1b: weiße Rechtecke aus Lippe und Walze am seeseitigen Rand des Fensters in der App)
+    float zoneG = K.zoneRand > 0.0 ? smoothstep(K.zoneRand, K.zoneRand + 10.0, float(i) * K.dx) : 1.0;
+    stW *= zoneG;
+    weissV *= zoneG;
     // ---- Gedächtnis: zurückverfolgen, mischen
     vec4 g;
     if (K.anfang > 0.5) g = vec4(0.0, 0.0, h > 2e-3 ? 1.0 : 0.0, 0.0);
@@ -88,11 +125,36 @@ void main() {
         float ef = exp(-K.dt / K.tauFrisch), ea = exp(-K.dt / K.tauAlt);
         float zerfall = g.x * (1.0 - ef);
         g.x *= ef;
-        g.y = min(1.0, g.y * ea + 0.55 * zerfall);                       // seit WS3b 0,55 (Schaumteppich)
+        // seit WS3b 0,55 (Schaumteppich). Seit WH1g: g.w = Anteil des frischen Schaums aus Schaumkronen; aus ihm wird alter Schaum
+        // nur bis rund 0,2 (Fäden und Flecken, kein Teppich): Auf offenem Wasser legt der Wind den Schaum in Streifen, der Teppich
+        // gehört in die Brandung (WH1f: an der Westspitze bei 22 m/s und 26 s Haltezeit lag das ganze Fenster weiß wie Schnee) [G]
+        float ausKappe = clamp(g.w, 0.0, 1.0);
+        g.y = min(1.0, g.y * ea + 0.55 * zerfall * (1.0 - ausKappe * smoothstep(0.08, 0.22, g.y)));
         // Quelle: brechende Welle; Front des Auflaufs (das Wasser steigt auf flachem Grund schnell)
         float sq = sqrt(9.81 * max(h, 0.02));
         float front = h > 2e-3 && h < 0.25 ? smoothstep(0.08, 0.5, et / sq) : 0.0;
-        g.x = max(g.x, clamp(K.quelle * max(stW, 0.7 * front), 0.0, 1.0));
+        // seit WH1b: Schaumkronen aus dem Wind. Der Löser bricht nur nach der Tiefe; bei Wind brechen auch im tiefen Wasser die
+        // steilen Kämme (whitecapping), auf Wellen, die das Gitter nicht trägt. Anteil der Fläche nach Monahan und
+        // O'Muircheartaigh (1980), W = 3,84e-6 U^3,41 (lauf.Studiofenster setzt ihn; 15 m/s 3 %, 22 m/s 14 %). Hier: auf dem Kamm
+        // (η über 0,15 … 0,6 Hs) in Flecken, die mit der Phasengeschwindigkeit des Seegangs laufen. Frischer Schaum zerfällt wie
+        // der der Brandung zu Streifen und Teppich.
+        // seit WH1d: Flecken längs der Kämme und gedreht, jede Schaumkrone lebt rund eine Periode (kappeWert); die Schwelle kommt
+        // aus Studiofeld nach der Verteilung der Werte (WH1c: bei 4,6 % fielen nur 0,3 % der Fläche über die alte Schwelle, am
+        // Japsand gab es keine Schaumkronen); in der Erzeugungszone keine (WH1c: weiße Balken am seeseitigen Rand) [G]
+        // seit WH1e: Schaumkronen brechen auf der Windsee, die das Gitter kaum trägt, nicht nur auf den Kämmen des Lösers. Die
+        // Kämme ziehen sie nur vor (Lage auf der Welle, 0,3 im Tal, 1 am Kamm), nicht mehr die Höhe über dem Ruhewasser
+        // gegen Hs: WH1d lagen sie an der Westspitze als Decke in den ersten 100 m hinter der Zone, wo die Wellen noch ihre
+        // volle Höhe haben, und am Japsand (Dünung 9,6 s, Hs 0,33 m) gab es keine [G]
+        float kappe = 0.0;
+        if (K.kappe > 1e-4 && h > 0.3) {
+            float kammK = mix(0.3, 1.0, smoothstep(0.35, 0.85, lageF));
+            vec2 pk = vec2(float(i) * K.dx, float(j) * K.dy) - K.richt * K.cPhase * K.zeit;
+            float m = kappeWert(pk, K.zeit / max(K.tauK, 0.5));
+            kappe = kammK * smoothstep(K.schwelleK, K.schwelleK + 0.06, m) * zoneG;
+        }
+        float qB = max(stW, 0.7 * front), neu = clamp(K.quelle * max(qB, kappe), 0.0, 1.0);
+        if (neu > g.x) g.w = kappe > qB ? 1.0 : 0.0;                    // seit WH1g: woher der frische Schaum kommt
+        g.x = max(g.x, neu);
         // trockengefallen: der Schaum bleibt als Rand liegen und trocknet weg
         if (h <= 2e-3) { g.x *= exp(-K.dt / 1.5); g.y *= exp(-K.dt / 20.0); }
         g.z = h > 2e-3 ? 1.0 : g.z * exp(-K.dt / K.tauNass);
@@ -101,7 +163,7 @@ void main() {
     // ---- Lippe: Kamm und Tal längs −∇w (rückwärts zum Kamm, vorwärts ins Tal), über rund 6 m
     vec4 lip = vec4(0.0, 0.0, w, w);
     float al = sf(F_BRA, c), gl = length(vec2(gx, gy));
-    if (al < 1.5 && h > 0.05 && gl > 0.05) {
+    if (al < 1.5 && h > 0.05 && gl > 0.05 && zoneG > 0.5) {
         vec2 d = -vec2(gx, gy) / gl;                                   // bergab: nach vorn ins Tal
         float kamm = w, tal = w;
         int nk = int(clamp(6.0 / K.dx, 3.0, 12.0));
@@ -122,7 +184,11 @@ void main() {
     FE[4 * c] = vec4(w, z, gx, gy);
     // seit WS5e: im Schwall (unter rund 0,5 m) keine dicke Walze mehr, der Schaum dort ist dünn (WS5d: auf dem steilen Strand
     // lagen Walzen wie Schneewehen im Schwall; im Foto Spitze auf nassem Sand) [G]
-    FE[4 * c + 1] = vec4(g.x, g.y, g.z, max(stW, weissV) * smoothstep(0.15, 0.5, h));
+    // seit WH4: wo Wasser steht, ist die Nässe 1; dort trägt z dazu den Anteil des frischen Schaums aus Schaumkronen (1 … 2),
+    // damit sie keine Walze heben (walze in ws_gemein.glsl). Das Gedächtnis (g.z) bleibt die Nässe
+    float nOut = g.z;
+    if (K.anfang <= 0.5 && h > 2e-3) nOut = 1.0 + clamp(g.w, 0.0, 1.0);
+    FE[4 * c + 1] = vec4(g.x, g.y, nOut, max(stW, weissV) * smoothstep(0.15, 0.5, h) * zoneG);
     FE[4 * c + 2] = vec4(u, v, h, et);
     FE[4 * c + 3] = lip;
 }

@@ -67,7 +67,7 @@ layout(set = 0, binding = 0, std430) readonly buffer Kopf {
     // seit S6c-2 (Seegang Werkbuch 82, SF93 A): das Rechteck des Auflaufs (physics.swash über lauf.Auflauf); swN.z = 0: keins
     vec4 swLage;          // Ecke der Zelle (0, 0) relativ zum Auge (Ost, Nord), Richtung x (quer, landwärts) Ost, Nord
     vec4 swAchse;         // Richtung y (längs) Ost, Nord, Zelle (m), Ruhewasser (m NHN)
-    ivec4 swN;            // nx, ny, 1 = gesetzt, Zeit der Karte (s, Bits von float; seit S6c-2b)
+    ivec4 swN;            // nx, ny, Bit 0 = gesetzt (seit WH4 weitere Bits, swGewicht), Zeit der Karte (s, Bits von float; seit S6c-2b)
     // seit S8b (Seegang Werkbuch 104, SF156 A): Katzenpfoten (katzen.glsl); boe.w = 0: aus
     vec4 boe;             // Gitterkoordinaten des Böenfelds am Auge qx, qy, τ (mod 256), Streuung σ (ln)
     vec4 boeMehr;         // Wind der Szene U (m/s), 1 / Fleckgröße (1/m), Gewicht des Felds; w seit S9a: Messschalter (Bits, 0 = alles an)
@@ -183,18 +183,26 @@ const float SW_NETZ = 0.03, SW_BAND = 8.0;   // m [G]; SW_NETZ wie gelaende.frag
 // Lage im Rechteck (x quer, y längs, m) zum Ort p (x Ost, z Süd relativ zum Auge); false außerhalb
 bool swLokal(vec2 p, out vec2 q) {
     q = vec2(0.0);
-    if (swN.z != 1) return false;
+    if ((swN.z & 1) == 0) return false;
     vec2 d = vec2(p.x, -p.y) - swLage.xy;
     q = vec2(dot(d, swLage.zw), dot(d, swAchse.xy));
     return q.x >= 0.0 && q.y >= 0.0 && q.x < float(swN.x) * swAchse.z && q.y < float(swN.y) * swAchse.z;
 }
 
-// Gewicht des Lösers am Ort: 1 innen, über SW_BAND an W, S und N auf 0; außerhalb 0
+// Gewicht des Lösers am Ort: 1 innen, über SW_BAND an W, S und N auf 0; außerhalb 0.
+// Seit WH4 (Werkbuch Wellenstudio 13, WSF35 A) für das Fenster des Wellenstudios (lauf.Studiofenster) Bits in swN.z: Bit 3 (8)
+// Bänder so breit wie seine Schwämme (S und N SW_BAND_SEITE, dort laufen seine Wellen aus); Bit 1 (2) auch landwärts (E) über
+// SW_BAND_OST (offenes Wasser, kein Ufer im Rechteck); Bit 2 (4): kein Weißwasser an der Front (netz_rumpf.glsl; das Studio
+// legt seinen Schaum selbst darüber).
+const float SW_BAND_SEITE = 30.0, SW_BAND_OST = 40.0;   // m, wie Loeser.schwammY und Studiofenster (schwammOst) [G]
 float swGewicht(vec2 p) {
     vec2 q;
     if (!swLokal(p, q)) return 0.0;
-    float r = min(q.x, min(q.y, float(swN.y) * swAchse.z - q.y));
-    return clamp(r / SW_BAND, 0.0, 1.0);
+    float ly = float(swN.y) * swAchse.z;
+    if ((swN.z & 8) == 0) return clamp(min(q.x, min(q.y, ly - q.y)) / SW_BAND, 0.0, 1.0);
+    float w = min(q.x / SW_BAND, min(q.y, ly - q.y) / SW_BAND_SEITE);
+    if ((swN.z & 2) != 0) w = min(w, (float(swN.x) * swAchse.z - q.x) / SW_BAND_OST);
+    return clamp(w, 0.0, 1.0);
 }
 
 vec4 swZelleW(int i, int j) { return swW[clamp(j, 0, swN.y - 1) * swN.x + clamp(i, 0, swN.x - 1)]; }

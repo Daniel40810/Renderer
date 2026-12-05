@@ -60,10 +60,26 @@ public final class Wellenstudio implements AutoCloseable {
     /** Samen der Phasen. */
     public volatile long samen = 7;
 
-    public Wellenstudio(Geraet g, Ort ort, int breite, int hoehe) {
+    public Wellenstudio(Geraet g, Ort ort, int breite, int hoehe) { this(g, g.konto("Wellenstudio", 2L << 30), ort, breite, hoehe, false); }
+
+    /**
+     * Seit WH1 (Werkbuch Wellenstudio 12): eingebettet in eine Anwendung ({@link Studiofenster}) – ohne eigenen Himmel, Rahmen
+     * und Vergleich; das Bild zeichnet nur im Gitter, ohne Gelände ({@link Studiobild#eingebettet}). {@link #bild} und
+     * {@link #standbild} gibt es dann nicht; die Anwendung nimmt {@link #bild} (den Bildteil) in ihren Rahmen und ruft je
+     * Bild {@link #bildLage}.
+     */
+    public Wellenstudio(Geraet g, Konto konto, Ort ort) { this(g, konto, ort, 0, 0, true); }
+
+    /** Eingebettet (seit WH1)? */
+    public final boolean eingebettet;
+    /** Größte Tiefe im Gitter für den Zeitschritt (m; seit WH1, NaN: die Tiefe am seeseitigen Rand wie bisher). */
+    public volatile double tiefeMax = Double.NaN;
+
+    private Wellenstudio(Geraet g, Konto konto, Ort ort, int breite, int hoehe, boolean eingebettet) {
         this.g = g;
         this.ort = ort;
-        konto = g.konto("Wellenstudio", 2L << 30);
+        this.konto = konto;
+        this.eingebettet = eingebettet;
         wasserstand = ort.wasserstand;
         loeser = new Loeser(g, konto, ort.nx, ort.ny, ort.dx, ort.dy, ort.periodischY, ort.z, wasserstand);
         loeser.schwammY = ort.periodischY ? 0 : 30;
@@ -76,11 +92,22 @@ public final class Wellenstudio implements AutoCloseable {
         feld = new Studiofeld(g, konto, loeser.zustand, loeser.nx, loeser.ny, loeser.dx, loeser.dy, loeser.periodischY);
         bild = new Studiobild(g, konto, feld.feld);
         bild.ort = ort;
-        himmel = new Himmel(g, konto);
-        rahmen = new Rahmen(g, konto, breite, hoehe);
-        rahmen.belichtung.spitzlicht = true;                           // seit WS5a (WSF17 A): wie ein Fotograf
-        vergleich = new Vergleich(g, konto);
-        teile = List.of(bild, himmel);
+        if (eingebettet) {
+            bild.eingebettet = true;
+            bild.gelaendeAn = false;
+            bild.stufen = 7;
+            loeser.schwammY = 30;
+            himmel = null;
+            rahmen = null;
+            vergleich = null;
+            teile = List.of();
+        } else {
+            himmel = new Himmel(g, konto);
+            rahmen = new Rahmen(g, konto, breite, hoehe);
+            rahmen.belichtung.spitzlicht = true;                           // seit WS5a (WSF17 A): wie ein Fotograf
+            vergleich = new Vergleich(g, konto);
+            teile = List.of(bild, himmel);
+        }
         seegang();
     }
 
@@ -96,10 +123,12 @@ public final class Wellenstudio implements AutoCloseable {
         wind = an.wind();
         stunde = an.stunde();
         bild.schwebstoff = an.schwebstoff();
-        himmel.sichtKm = an.sichtKm();
-        rahmen.belichtung.blenden = an.blenden();
-        rahmen.saettigung = an.saettigung();
-        rahmen.weiss = new double[] {an.wbRot(), 1, an.wbBlau()};          // seit WS4d (WSF24 A)
+        if (!eingebettet) {
+            himmel.sichtKm = an.sichtKm();
+            rahmen.belichtung.blenden = an.blenden();
+            rahmen.saettigung = an.saettigung();
+            rahmen.weiss = new double[] {an.wbRot(), 1, an.wbBlau()};          // seit WS4d (WSF24 A)
+        }
         if (wasserstand != an.wasserstand()) {                          // seit WS5a je Ansicht (Sturmflut)
             wasserstand = an.wasserstand();
             loeser.wasserstand(wasserstand);
@@ -138,7 +167,10 @@ public final class Wellenstudio implements AutoCloseable {
     }
 
     /** Schritt des Lösers (s), der für die tiefste Stelle stabil ist. */
-    public double dt() { return loeser.dtFuer(0.15, Math.max(1, ort.tiefeRand(wasserstand)) + 1.5 * hs, 3); }
+    public double dt() {
+        double tm = tiefeMax;
+        return loeser.dtFuer(0.15, Math.max(1, Double.isNaN(tm) ? ort.tiefeRand(wasserstand) : tm) + 1.5 * hs, 3);
+    }
 
     /** Nimmt den Lauf um so viel Modellzeit auf (Löser in Schritten, dann die Felder des Bilds); gibt die Schritte zurück. */
     public int laufe(Ablauf a, double sekunden) {
@@ -175,19 +207,28 @@ public final class Wellenstudio implements AutoCloseable {
     /** Modellzeit seit dem vorigen Bild (für die Gischt). */
     private double letzteZeit = Double.NaN;
 
-    /** Nimmt ein Bild in den Ablauf auf (Ziel in der Größe des Rahmens). */
-    public void bild(Ablauf a, Blick blick, Bild ziel, double dtBild) {
+    /**
+     * Seit WH1: Lage und Zeit ins Bild, wie vor jedem Bild nötig (eingebettet ruft die Anwendung das; sonst {@link #bild}).
+     */
+    public void bildLage() {
         double dz = Double.isNaN(letzteZeit) ? 0 : loeser.zeit - letzteZeit;
         bild.dtGischt = dz > 0 && dz < 0.5 ? dz : 0;
         letzteZeit = loeser.zeit;
         lageInsBild();
         bild.modellzeit = loeser.zeit;
         bild.anlauf = loeser.anlauf > 0 ? Math.tanh(loeser.zeit / loeser.anlauf) : 1;
+    }
+
+    /** Nimmt ein Bild in den Ablauf auf (Ziel in der Größe des Rahmens). */
+    public void bild(Ablauf a, Blick blick, Bild ziel, double dtBild) {
+        if (eingebettet) throw new IllegalStateException("Wellenstudio eingebettet: die Anwendung zeichnet");
+        bildLage();
         rahmen.bild(a, teile, ziel == ausgabe ? List.of() : List.of(vergleich), blick, zeitpunkt(), ziel, dtBild);
     }
 
     /** Ein Standbild ohne Fenster (der Löser steht), mit angepasster Belichtung. */
     public BufferedImage standbild(Blick blick, int breite, int hoehe) {
+        if (eingebettet) throw new IllegalStateException("Wellenstudio eingebettet: die Anwendung zeichnet");
         if (ausgabe == null || ausgabe.breite != breite || ausgabe.hoehe != hoehe) {
             g.ruhe();
             if (ausgabe != null) ausgabe.close();
@@ -234,9 +275,9 @@ public final class Wellenstudio implements AutoCloseable {
     @Override public void close() {
         g.ruhe();
         if (ausgabe != null) ausgabe.close();
-        vergleich.close();
-        rahmen.close();
-        himmel.close();
+        if (vergleich != null) vergleich.close();
+        if (rahmen != null) rahmen.close();
+        if (himmel != null) himmel.close();
         bild.close();
         feld.close();
         loeser.close();

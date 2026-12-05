@@ -657,6 +657,7 @@ public final class Buehne implements AutoCloseable {
                 if (brandung != null) brandung.kammgischt = wart().kammgischt();   // seit S5b-2: Gischt aus den Walzen
                 if (brandung != null) brandung.fuesse = wart().fusswellen();       // seit S5b-4: Kämme am Fuß der Kanten
                 wart().vorBild(bk, ts, n);                                      // seit S3d: Bau, Anlass, Überblenden
+                studioVorBild(bk, ts, dt);                                      // seit WH1: das Fenster des Wellenstudios
                 uferTon(bk, ts, lauf != null ? gewollt : uhr.zeitraffer);        // seit S10d: der Ton am Ufer
                 long nKarte = System.nanoTime();
                 flaeche.bild(null, 0, (c, ziel) -> {
@@ -668,6 +669,8 @@ public final class Buehne implements AutoCloseable {
                     }
                     stoppuhr.runde(c);
                     Ablauf a = new Ablauf(g, g.grafik);
+                    Studiofenster sfl = studiofenster;
+                    if (sfl != null) sfl.laufe(a);                                // seit WH1: die Schritte des Lösers
                     rahmen.bild(a, bildteile(jetzt, bk), auf, bk, jetzt, ziel, dtf);
                     a.aufnehmen(c, stoppuhr);
                 });
@@ -1055,10 +1058,17 @@ public final class Buehne implements AutoCloseable {
         // seit P13c: die Brandung nach dem Wasser (dessen Tiefe verdeckt die Brecher unter der Fläche), vor dem Himmel
         if (uferbild != null) l.add(uferbild);                              // seit S10b: legt das Uferband für Gelände und Wasser ab
         if (naessebild != null) l.add(naessebild);                          // seit S10c: legt die Nässe für das Gelände ab
+        // seit WH1: das Fenster des Wellenstudios legt sein Bild für Gelände, Wasser und Brandung ab (nimmt es auch wieder weg)
+        Studiofenster sf = studiofenster;
+        if (sf != null) l.add(sf.ablage);
         l.add(gelaendebild);
         if (seegangTeil != null) l.add(seegangTeil);                        // seit S3c: die Clipmap des Seegangs vor dem Wasser
         l.add(wasser);
         if (brandung != null) l.add(brandung);
+        // seit WH4 (WSF34 A): das Wasser im Fenster zeichnet das Wasser der Bühne aus dem Bild des Studios; das Studio legt
+        // danach Lippe, Durchscheinen, Schaum und Walze darüber (WH1–WH1g: sein eigenes Wasser nach dem Gelände), dann die Gischt
+        if (sf != null && sf.aktiv()) l.add(sf.wasser);
+        if (sf != null && sf.aktiv()) l.add(sf.gischt);                     // seit WH1: die Gischt des Studios nach dem Wasser
         l.addAll(List.of(himmel, kimmung));
         // seit Wetter W2: Wolken, Nebel und ferne Vorhänge über das fertige Bild (vor den Lichtern), dann die Bahn des Blitzes
         if (wetterbild != null) l.add(wetterbild);
@@ -2428,6 +2438,93 @@ public final class Buehne implements AutoCloseable {
         return flaechenwart;
     }
 
+    // ------------------------------------------------------------------ Wellenstudio (seit WH1, Werkbuch Wellenstudio 12)
+
+    private volatile Studiofenster studiofenster;
+    private com.dan.core.gitter.Gelaende.Abfrage studioBoden;
+    /** Szenenzeit des Bilds, für das das Studio seine Lage nimmt (s). */
+    private double studioZeit;
+
+    /**
+     * Seit WH1 (Werkbuch Wellenstudio 12, WSF29–WSF33 A): das Fenster des Wellenstudios in der Anwendung; beim ersten Aufruf
+     * angelegt (aus, bis {@link Studiofenster#an}). Das Steuerhaus stellt es über seine Felder.
+     */
+    public synchronized Studiofenster studio() {
+        if (studiofenster == null) studiofenster = new Studiofenster(g);
+        return studiofenster;
+    }
+
+    /** Seit WH1: ist ein Fenster des Wellenstudios angelegt und steht sein Rechteck? */
+    public boolean studioAktiv() {
+        Studiofenster sf = studiofenster;
+        return sf != null && sf.aktiv();
+    }
+
+    /** Seit WH1: die Lage für das Fenster aus Gelände, Wasser, Seegang, Wind und Schwebstoff der Bühne (Faden der Bilder). */
+    private final Studiofenster.Quellen studioQuellen = new Studiofenster.Quellen() {
+        @Override public double boden(double ost, double nord) {
+            if (studioBoden == null && gelaende != null) studioBoden = gelaende.abfrage();
+            com.dan.core.gitter.Gelaende.Abfrage ga = studioBoden;
+            if (ga == null) return Double.NaN;
+            float h = ga.hoehe(ost, nord, 0.5);
+            return Float.isNaN(h) ? Double.NaN : h;
+        }
+
+        @Override public double spiegel(double ost, double nord) { return Buehne.this.spiegel(ost, nord); }
+
+        @Override public double[] seegang(double ost, double nord) {
+            java.util.List<com.dan.core.szene.Seegangsnetz> l = seegangsnetze();
+            double t = studioZeit;
+            for (int i = l.size() - 1; i >= 0; i--) {                         // das feinste zuerst
+                double[] w = l.get(i).wert(ost, nord, t);
+                if (w != null) {
+                    double d = Math.hypot(w[2], w[3]);
+                    return new double[] {w[0], w[1], d > 0 ? w[2] / d : 0, d > 0 ? w[3] / d : 0};
+                }
+            }
+            return null;
+        }
+
+        @Override public double[] wind() { return new double[] {wasser.u10, wasser.v10}; }
+
+        // seit WH1d: wie truebungOrt im Wasser der Anwendung (Netz des Sediments, zum Rand hin und außerhalb die Szene); der
+        // Trübungssaum des Uferbands (S10d) fehlt noch
+        @Override public double schwebstoff(double ost, double nord) {
+            double szene = wasser.optik.schwebstoff;
+            Bild bi = bild;
+            com.dan.core.szene.Bodennetz bn = bi != null ? bi.boden() : null;
+            return bn != null ? bn.truebungAm(ost, nord, studioZeit, szene, com.dan.core.szene.Bodennetz.RAND_ZELLEN) : szene;
+        }
+    };
+
+    /** Seit WH1: vor dem Bild (Faden der Bilder) – das Fenster des Wellenstudios setzen, Lage, Zeit; der Auflauf ruht solange. */
+    private void studioVorBild(Blick bk, double ts, double dtUhr) {
+        Studiofenster sf = studiofenster;
+        if (sf == null) return;
+        studioZeit = ts;
+        sf.vorBild(bk, dtUhr, studioQuellen, rahmen.ziel());
+        Flaechenwart fw = flaechenwart;
+        Auflauf au = fw != null ? fw.auflauf : null;
+        if (au != null) au.pause = sf.aktiv();
+    }
+
+    /**
+     * Seit WH1, ohne Fenster (Prüfungen): ein Schritt des Studios wie in der Bildschleife – setzen, Lage, dann die Schritte
+     * des Lösers für {@code dtUhr} in einem eigenen Ablauf (abgeschickt und abgewartet). Gibt die Zeit auf der Uhr des
+     * Prozessors für die Schritte (ms).
+     */
+    public double studioSchritt(Blick blick, double t, double dtUhr) {
+        Studiofenster sf = studio();
+        Blick b = blick.kopie().groesse(breite, hoehe);
+        if (bild != null) bild.zu(t, b.ost, b.nord);
+        studioVorBild(b, t, dtUhr);
+        long n0 = System.nanoTime();
+        Ablauf a = new Ablauf(g, g.grafik);
+        sf.laufe(a);
+        g.grafik.einmal(c -> a.aufnehmen(c, null));
+        return (System.nanoTime() - n0) / 1e6;
+    }
+
     /**
      * Seit S3d (SF37 A): die neue Fläche des Seegangs in der Anwendung an oder aus (Qualität „Seegang“ und Schalter im
      * Steuerhaus); aus zeichnet das Wasser wie vor S3c. Gilt nur in der Bildschleife ({@link #laufen}); Standbilder setzen
@@ -2508,8 +2605,11 @@ public final class Buehne implements AutoCloseable {
         com.dan.render.overlay.Einblendung eb = einblendung;
         boolean mitE = mitEinblendung && eb != null && !eb.leer();
         boolean mitM = (messblickAn || schnittAn) && messblick != null && mq != null && mq.zu(t, messblick);
-        if (!mitM && !mitE) return List.of();
-        List<com.dan.core.gpu.Auflage> l = new ArrayList<>(2);
+        Studiofenster sf = studiofenster;
+        com.dan.render.wellenstudio.Vergleich vg = sf != null ? sf.vergleich() : null;   // seit WH1: das Referenzfoto
+        if (!mitM && !mitE && vg == null) return List.of();
+        List<com.dan.core.gpu.Auflage> l = new ArrayList<>(3);
+        if (vg != null) l.add(vg);
         if (mitM) l.add(messblick);
         if (mitE) l.add(eb);
         return l;
@@ -3058,6 +3158,8 @@ public final class Buehne implements AutoCloseable {
         if (f != null) f.abbrechen();
         Flaechenwart fw = flaechenwart;
         if (fw != null) fw.close();
+        Studiofenster sf = studiofenster;                                   // seit WH1
+        if (sf != null) sf.close();
         if (g != null) {
             quelleWeg();
             g.ruhe();

@@ -1,5 +1,6 @@
 #version 460
-// ws_wasser.frag – render.wellenstudio (WS1, WS3): die Wasserfläche aus dem Löser. Spiegelung (Fresnel, n = 1,34) des
+// ws_wasser.frag – render.wellenstudio (WS1, WS3): die Wasserfläche aus dem Löser (eingebettet seit WH4 nur die Auflage darüber,
+// siehe randGewicht in ws_gemein.glsl). Spiegelung (Fresnel, n = 1,34) des
 // Himmels, Glanz der Sonne (GGX mit der Rauheit der kurzen Wellen), Licht aus dem trüben Wasser und vom Grund (Beer, K aus
 // dem Schwebstoff), Durchscheinen dünner Kämme, Schaum (frisch dicht, alt als Netz) und Weißwasser, wo eine Welle bricht.
 #include "/com/dan/render/wellenstudio/ws_gemein.glsl"
@@ -12,6 +13,14 @@ layout(location = 0) out vec4 farbe;
 
 void main() {
     if (vTiefe < 2e-3) discard;
+    // seit WH1: eingebettet nur im Gitter; seit WH4 dort nur als Auflage über der Fläche der Anwendung, am Rand ausgeblendet
+    bool auflage = fenster.x > 0.5;
+    float wRand = 1.0;
+    if (auflage) {
+        if (!imGebiet(vLok)) discard;
+        wRand = randGewicht(vLok);
+        if (wRand <= 0.0) discard;
+    }
     vec2 lok = vLok;
     float abst = length(vRel), fuss = max(abst * bildV.z, 0.01);
     bool innen = lok.x >= 0.0 && lok.x <= rand.x;
@@ -97,6 +106,7 @@ void main() {
     float sb = optik.w;
     float K = optik.x;
     vec3 rinf = mix(vec3(0.010, 0.022, 0.024), vec3(0.040, 0.050, 0.030), sb) * optik.y;   // R∞ je Kanal [G]
+    if (rinfV.w > 0.5) rinf = rinfV.rgb;                                // seit WH1b: wie das Wasser der Anwendung
     float cw = sqrt(max(0.0, 1.0 - (1.0 - dot(n, v) * dot(n, v)) / (1.34 * 1.34)));
     float T = exp(-K * h * (1.0 + 1.0 / max(cw, 0.2)));
     vec3 grund = sandV.rgb * vec3(0.5, 0.48, 0.45);
@@ -116,6 +126,12 @@ void main() {
     float vorwaerts = pow(clamp(dot(-v, l) * 0.5 + 0.5, 0.0, 1.0), 3.0);
     vec3 Lsss = schaumV.w * kamm * zuMir * tint * (0.08 * Es * (0.25 + 2.0 * vorwaerts) * max(0.05, l.y) + 0.12 * himmelE(normalize(vec3(-n.x, 0.6, -n.z))));
     vec3 Lw = FLr + glanz + (1.0 - F) * (Lk + Lsss);
+    // seit WH4 (WSF34 A): die Auflage, vormultipliziert (Farbe auflC, Deckung auflA). Die Fläche selbst zeichnet die Anwendung
+    // mit ihrer Optik; das Studio legt darüber die überhängende Lippe als Wasser (die kennt die Fläche der Anwendung nicht),
+    // dann Schaum und Walze. Das Durchscheinen dünner Kämme nicht: Als Licht dazu lag es auf der Fläche der Anwendung als
+    // Gitter heller Linien längs der Kämme (Lauf WH4, von oben)
+    vec3 auflC = Lw * lippe;
+    float auflA = lippe;
     // ---- Schaum: frisch als dichte, blasige Decke, alt als Netz und Schlieren längs der Strömung (Zellrauschen in einem Raum,
     // der mit der Strömung gestreckt ist), weich nach der Größe eines Bildpunkts (seit WS2b)
     vec2 fl = C.xy;
@@ -165,6 +181,8 @@ void main() {
     float alb = mix(0.75, 1.0, smoothstep(0.1, 0.6, frisch));
     vec3 Lf = alb * optik.z / L_PI * Ef * (0.9 + 0.2 * fbmF(pw * 3.0, 2, fpw * 3.0));
     vec3 L = mix(Lw, Lf, deck);
+    auflC = mix(auflC, Lf, deck);
+    auflA = mix(auflA, 1.0, deck);
     // seit WS1d: die Walze, ein Körper aus Blasen: Normale aus dem gehobenen Netz (Klumpen), fein aufgeraut; Schatten in
     // den Mulden zwischen den Klumpen; am ausgefransten Rand scheint sie grünlich wie dünnes Wasser [G]
     if (roll > 0.0) {
@@ -201,6 +219,15 @@ void main() {
         float duenn = 1.0 - smoothstep(0.25, 0.75, deckW);
         Lwalze = mix(Lwalze, Lwalze * vec3(0.72, 0.92, 0.84), 0.6 * duenn);
         L = mix(L, Lwalze, deckW);
+        auflC = mix(auflC, Lwalze, deckW);
+        auflA = mix(auflA, 1.0, deckW);
+    }
+    if (auflage) {
+        auflC *= wRand * hw.sonneE.w;
+        auflA *= wRand;
+        if (auflA < 2e-3 && max(auflC.r, max(auflC.g, auflC.b)) < 1e-3) discard;
+        farbe = vec4(min(auflC, vec3(60000.0)), auflA);
+        return;
     }
     // dünner Film am Rand: der Grund scheint durch, Wasser blendet weich aus
     float film = smoothstep(2e-3, 0.03, h);

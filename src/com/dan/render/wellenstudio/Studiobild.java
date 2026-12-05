@@ -23,11 +23,11 @@ import static org.lwjgl.vulkan.VK13.*;
  * was leer bleibt, und legt die Luftperspektive darüber).
  */
 public final class Studiobild implements Bildteil {
-    public static final int KOPF = 64 + 14 * 16, STUFEN = 10, ZELLEN = 128, RING = 3, KOMP = 256;
+    public static final int KOPF = 64 + 16 * 16, STUFEN = 10, ZELLEN = 128, RING = 3, KOMP = 256;
     private static final String P = "/com/dan/render/wellenstudio/";
 
     private final Geraet g;
-    private final Zeichner zGelaende, zWasser, zGischt, zLippe;
+    private final Zeichner zGelaende, zWasser, zAuflage, zGischt, zLippe;
     private final Kernel kLicht, kGischt, kKamm;
     /** Lippe (WS3c): Kammpunkte junger Brecher, je Zeile bis zu KAEMME, je zwei vec4 (ws_kamm.comp); Zeilen höchstens ZEILEN_MAX. */
     public static final int KAEMME = 4, ZEILEN_MAX = 2048;
@@ -54,6 +54,30 @@ public final class Studiobild implements Bildteil {
     public volatile double[] sand = {0.66, 0.58, 0.44};
     public volatile double rippel = 1.0, schaumKorn = 0.45, schaumDeckung = 1.0, schaumGlanz = 0.0, durchscheinen = 1.0;
     public volatile boolean gelaendeAn = true, wasserAn = true, gischtAn = true, lippeAn = true;
+    /**
+     * Seit WH1 (Werkbuch Wellenstudio 12): eingebettet in das Bild einer Anwendung. Dann zeichnet das Studio nur im Gitter
+     * des Lösers (kein Meer draußen, kein Gelände: das zeichnet die Anwendung), am Rand bei W, S und N über {@link #band}
+     * gestreut in das Wasser der Anwendung hinein, und die Clipmap hat {@link #stufen} statt {@link #STUFEN} Stufen.
+     */
+    public volatile boolean eingebettet;
+    /** Breite des Übergangs am Rand des Gitters (m), wie {@code SW_BAND} des Wassers der Anwendung (seit WH1). */
+    public volatile double band = 8;
+    /**
+     * Seit WH4 (Werkbuch Wellenstudio 13, WSF34 A, WSF35 A): eingebettet zeichnet die Anwendung die Fläche des Lösers mit ihrer
+     * Optik; das Wasser des Studios ist dann eine Auflage (Lippe, Durchscheinen, Schaum, Walze; vormultipliziert gemischt, ohne
+     * Tiefe zu schreiben), am Rand wie die Fläche der Anwendung über {@link #band} (seeseitig), {@link #bandSeite} (Seiten) und
+     * {@link #bandOst} (landwärts, 0: kein Übergang) ausgeblendet.
+     */
+    public volatile double bandSeite = 8, bandOst = 0;
+    /**
+     * Seit WH1b: Reflexion der Säule je Kanal (R, G, B; Fluss aus dem Wasser je Fluss auf die Fläche), wie das Wasser der
+     * Anwendung sie aus dem Schwebstoff rechnet ({@code core.szene.Wasseralbedo.saeule}); null: R∞ aus {@link #schwebstoff}
+     * wie für die Fotos gestellt. Eingebettet gibt sie die Anwendung, damit das Wasser im Fenster dieselbe Farbe hat wie
+     * draußen (WH1: im Studio dreimal dunkler, der Rand sprang).
+     */
+    public volatile double[] rinf;
+    /** Zahl der Stufen der Clipmap (seit WH1; eingebettet reichen 7, rund 4 km um das Auge). */
+    public volatile int stufen = STUFEN;
     /** Modellzeit seit dem vorigen Bild (für die Gischt; 0: sie steht). Rate (Tropfen je m² und s bei voller Stärke). */
     public volatile double dtGischt, gischtRate = 45;
 
@@ -67,6 +91,11 @@ public final class Studiobild implements Bildteil {
         Zeichner.Art b = new Zeichner.Art();
         b.farben = new int[] {Bild.RGBA16F};
         zWasser = Zeichner.lade(g, P + "ws_netz.vert", P + "ws_wasser.frag", 16, null, b, Pu, Pu, Pu, Pu, X, Pu, X);
+        Zeichner.Art au = new Zeichner.Art();                                // seit WH4: eingebettet als Auflage
+        au.farben = new int[] {Bild.RGBA16F};
+        au.mischen = true;
+        au.tiefeSchreiben = false;
+        zAuflage = Zeichner.lade(g, P + "ws_netz.vert", P + "ws_wasser.frag", 16, null, au, Pu, Pu, Pu, Pu, X, Pu, X);
         kLicht = Kernel.lade(g, P + "ws_licht.comp", 0, null, Pu, Pu, X);
         Zeichner.Art gi = new Zeichner.Art();
         gi.farben = new int[] {Bild.RGBA16F};
@@ -100,14 +129,25 @@ public final class Studiobild implements Bildteil {
         return new double[] {de * Math.sin(a) + dn * Math.cos(a), -de * Math.cos(a) + dn * Math.sin(a)};
     }
 
-    @Override public void zeichnen(Ablauf a, Bildziel z) {
+    @Override public void zeichnen(Ablauf a, Bildziel z) { zeichnenTeil(a, z, true, true); }
+
+    /**
+     * Seit WH1: nur ein Teil (eine Anwendung zeichnet die Gischt erst nach ihrem Wasser, weil sie keine Tiefe schreibt).
+     * {@code wasserTeil}: Kopf, Himmelslicht, Gelände, Wasser, Lippe; {@code gischtTeil}: die Gischt (liest Kopf und Licht
+     * dieses Bilds, also nach dem Wasserteil im selben Ablauf).
+     */
+    public void zeichnenTeil(Ablauf a, Bildziel z, boolean wasserTeil, boolean gischtTeil) {
         Ort o = ort;
         if (o == null) return;
+        if (!wasserTeil) {
+            if (gischtTeil) gischtZeichnen(a, z);
+            return;
+        }
         Blick b = z.blick;
         // ---- Einzelwellen draußen (lokal, zur Modellzeit)
         int r = ring++ % RING;
         Einzelwellen wf = wellen;
-        int nc = wf == null ? 0 : Math.min(wf.a().length, KOMP);
+        int nc = wf == null || eingebettet ? 0 : Math.min(wf.a().length, KOMP);
         if (nc > 0) {
             ByteBuffer wb = org.lwjgl.system.MemoryUtil.memAlloc(32 * nc).order(ByteOrder.nativeOrder());
             try {
@@ -134,7 +174,7 @@ public final class Studiobild implements Bildteil {
         kb.putFloat((float) (o.nx * o.dx)).putFloat((float) (o.ny * o.dy)).putFloat(o.periodischY ? 1 : 0).putFloat(nc);
         kb.putFloat((float) windXi).putFloat((float) windZeta).putFloat((float) Math.hypot(windXi, windZeta)).putFloat((float) faktorKurz);
         kb.putFloat((float) kWasser).putFloat((float) rrsFaktor).putFloat((float) albedoSchaum).putFloat((float) schwebstoff);
-        kb.putFloat(z.breite).putFloat(z.hoehe).putFloat((float) (Math.toRadians(b.bildwinkel) / z.hoehe)).putFloat(STUFEN);
+        kb.putFloat(z.breite).putFloat(z.hoehe).putFloat((float) (Math.toRadians(b.bildwinkel) / z.hoehe)).putFloat(stufen);
         kb.putFloat((float) bas[0][0]).putFloat((float) bas[0][1]).putFloat((float) bas[0][2]).putFloat((float) ((double) z.breite / z.hoehe / t));
         kb.putFloat((float) bas[1][0]).putFloat((float) bas[1][1]).putFloat((float) bas[1][2]).putFloat((float) (1 / t));
         kb.putFloat((float) bas[2][0]).putFloat((float) bas[2][1]).putFloat((float) bas[2][2]).putFloat((float) b.nah);
@@ -142,6 +182,10 @@ public final class Studiobild implements Bildteil {
         double[] sd = sand;
         kb.putFloat((float) sd[0]).putFloat((float) sd[1]).putFloat((float) sd[2]).putFloat((float) rippel);
         kb.putFloat((float) schaumKorn).putFloat((float) schaumDeckung).putFloat((float) schaumGlanz).putFloat((float) durchscheinen);
+        kb.putFloat(eingebettet ? 1f : 0f).putFloat((float) Math.max(0.5, band)).putFloat((float) Math.max(0.5, bandSeite)).putFloat((float) Math.max(0, bandOst));   // seit WH1, WH4
+        double[] ri = rinf;                                                  // seit WH1b
+        if (ri != null) kb.putFloat((float) ri[0]).putFloat((float) ri[1]).putFloat((float) ri[2]).putFloat(1f);
+        else kb.putFloat(0f).putFloat(0f).putFloat(0f).putFloat(0f);
         kb.flip();
         a.durchgang("Studio, Kopf", new Ablauf.Zugriff[] {new Ablauf.Zugriff(kopf, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, 0)},
                 c -> vkCmdUpdateBuffer(c, kopf.handle, 0, kb));
@@ -155,13 +199,14 @@ public final class Studiobild implements Bildteil {
             long s = zGelaende.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht));
             a.zeichne("Studio, Gelände", new Bild[] {z.hdr}, null, z.tiefe, null,
                     Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
-                    c -> zGelaende.zeichne(c, s, push(0), scheitel, STUFEN));
+                    c -> zGelaende.zeichne(c, s, push(0), scheitel, stufen));
         }
         if (wasserAn) {
-            long s = zWasser.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht));
-            a.zeichne("Studio, Wasser", new Bild[] {z.hdr}, null, z.tiefe, null,
+            Zeichner zw = eingebettet ? zAuflage : zWasser;                  // seit WH4
+            long s = zw.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht));
+            a.zeichne(eingebettet ? "Studio, Auflage" : "Studio, Wasser", new Bild[] {z.hdr}, null, z.tiefe, null,
                     Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
-                    c -> zWasser.zeichne(c, s, push(1), scheitel, STUFEN));
+                    c -> zw.zeichne(c, s, push(1), scheitel, stufen));
         }
         if (lippeAn && wasserAn && ort != null && ort.ny <= ZEILEN_MAX) {
             Ort ol = ort;
@@ -176,13 +221,23 @@ public final class Studiobild implements Bildteil {
                     Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht, kamm), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
                     c -> zLippe.zeichne(c, s, null, 60, (ol.ny - 1) * KAEMME));
         }
-        if (gischtAn) {
-            if (dtGischt > 0) gischtSchritt(a, dtGischt);
-            long s = zGischt.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht), teilchen);
-            a.zeichne("Studio, Gischt", new Bild[] {z.hdr}, null, z.tiefe, null,
-                    Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht, teilchen), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
-                    c -> zGischt.zeichne(c, s, null, 6 * TEILCHEN, 1));
-        }
+        letzterRing = r;
+        if (gischtTeil) gischtZeichnen(a, z);
+    }
+
+    /** Ring der Einzelwellen des letzten Wasserteils (die Gischt bindet denselben Puffer). */
+    private int letzterRing;
+
+    private void gischtZeichnen(Ablauf a, Bildziel z) {
+        if (!gischtAn) return;
+        if (dtGischt > 0) gischtSchritt(a, dtGischt);
+        Bild ansicht = z.geteilt("Himmel/Ansicht"), durch = z.geteilt("Himmel/Durchlaessigkeit");
+        Puffer hw = z.puffer("Himmel/Werte");
+        Puffer wl = wellenP[letzterRing];
+        long s = zGischt.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht), teilchen);
+        a.zeichne("Studio, Gischt", new Bild[] {z.hdr}, null, z.tiefe, null,
+                Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht, teilchen), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
+                c -> zGischt.zeichne(c, s, null, 6 * TEILCHEN, 1));
     }
 
     private final ByteBuffer pushG = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder()).putInt(0, 0);
@@ -219,6 +274,7 @@ public final class Studiobild implements Bildteil {
     @Override public void close() {
         zGelaende.close();
         zWasser.close();
+        zAuflage.close();
         zGischt.close();
         zLippe.close();
         kKamm.close();

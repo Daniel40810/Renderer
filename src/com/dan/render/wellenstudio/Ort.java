@@ -91,20 +91,51 @@ public final class Ort {
      */
     public static Ort ausGelaende(String name, java.io.File gelaende, double ost, double nord, double azimut, int nx, int ny, double dx,
                                   double wasserstand) throws java.io.IOException {
-        com.dan.core.gitter.Gelaende gl = com.dan.core.gitter.Gelaende.ordner(gelaende);
-        double a = Math.toRadians(azimut), lx = nx * dx, ly = ny * dx, ufer = 0.7 * lx;
+        com.dan.core.gitter.Gelaende.Abfrage q = com.dan.core.gitter.Gelaende.ordner(gelaende).abfrage();
+        return ausHoehe(name, (e, n) -> q.hoehe(e, n, dx), ost, nord, azimut, nx, ny, dx, wasserstand, 0.7);
+    }
+
+    /** Höhe des Bodens (m NHN) an einem Ort in UTM 32; NaN ohne Wert (seit WH1). */
+    @FunctionalInterface
+    public interface Hoehe {
+        double hoehe(double ost, double nord);
+    }
+
+    /** Boden, wo die Höhe keinen Wert hat (m NHN): tiefes Wasser [G]. */
+    public static final float OHNE_WERT = -6f;
+
+    /**
+     * Seit WH1 (Werkbuch Wellenstudio 12): ein Ausschnitt aus einer beliebigen Höhe, etwa dem Gelände einer Anwendung. Gitter
+     * nx × ny zu dx, +ξ zum Azimut (zum Ufer), der Punkt (ost, nord) bei ξ = {@code uferAnteil} · L_x und ζ = L_y / 2. In y
+     * nicht periodisch (dort ein Schwamm).
+     */
+    public static Ort ausHoehe(String name, Hoehe h, double ost, double nord, double azimut, int nx, int ny, double dx, double wasserstand,
+                               double uferAnteil) {
+        double a = Math.toRadians(azimut), lx = nx * dx, ly = ny * dx, ufer = uferAnteil * lx;
         // Ecke (ξ = 0, ζ = 0): vom Punkt um −ufer längs ex und −L_y/2 längs ey
         double ost0 = ost - ufer * Math.sin(a) + 0.5 * ly * Math.cos(a), nord0 = nord - ufer * Math.cos(a) - 0.5 * ly * Math.sin(a);
         float[] z = new float[nx * ny];
-        com.dan.core.gitter.Gelaende.Abfrage q = gl.abfrage();
         for (int j = 0; j < ny; j++)
             for (int i = 0; i < nx; i++) {
                 double xi = (i + 0.5) * dx, zeta = (j + 0.5) * dx;
                 double e = ost0 + xi * Math.sin(a) - zeta * Math.cos(a), n = nord0 + xi * Math.cos(a) + zeta * Math.sin(a);
-                float h = q.hoehe(e, n, dx);
-                z[j * nx + i] = Float.isNaN(h) ? -6f : h;
+                double v = h.hoehe(e, n);
+                z[j * nx + i] = Double.isNaN(v) ? OHNE_WERT : (float) v;
             }
         return new Ort(name, nx, ny, dx, dx, false, z, ost0, nord0, azimut, wasserstand, ufer);
+    }
+
+    /** Ost und Nord (UTM) zum Ort (ξ, ζ) im Gitter (seit WH1). */
+    public double[] welt(double xi, double zeta) {
+        double a = Math.toRadians(azimut);
+        return new double[] {ost0 + xi * Math.sin(a) - zeta * Math.cos(a), nord0 + xi * Math.cos(a) + zeta * Math.sin(a)};
+    }
+
+    /** Größte Wassertiefe im Gitter bei Wasserstand s (m; seit WH1, für den Zeitschritt des Lösers). */
+    public double tiefeMax(double s) {
+        double m = 0;
+        for (float v : z) m = Math.max(m, s - v);
+        return m;
     }
 
     /**

@@ -40,6 +40,11 @@ import static org.lwjgl.vulkan.VK13.*;
 public final class Brandungsbild implements Bildteil {
     public static final String VERSION = "0.2";
     static final int KOPF = 64 + 5 * 16, RING = 3;
+    /**
+     * Seit WH1 (Werkbuch Wellenstudio 12): Schlüssel in {@code z.werte}, unter dem eine Anwendung das Fenster des Wellenstudios
+     * ablegt (gedrehtes Rechteck wie {@code core.szene.Brandung#aussparung}); dort keine Brecher und keine Gischt von hier.
+     */
+    public static final String FENSTER = "Studio/Fenster";
 
     /** Was die Brandung je Bild braucht; lauf setzt sie aus dem Wasser (render.water kennt dieser Teil nicht). */
     public interface Quelle {
@@ -151,6 +156,7 @@ public final class Brandungsbild implements Bildteil {
         letzteErwartet = netzHalb > 0;
         if (netzHalb > 0) nb = new double[] {b.ost - netzHalb, b.ost + netzHalb, b.nord - netzHalb, b.nord + netzHalb};
         brandung.netzBereich = nb;
+        brandung.aussparung = z.werte.get(FENSTER);                       // seit WH1: das Fenster des Wellenstudios
         brandung.fuesse = fuesse;                                          // seit S5b-4 (SF51 A): im Netz die Kämme der Fläche
         brandung.rechne(kanten, q.wasser(), q.zeit(), b.ost, b.nord, w[0], w[1]);
         // seit S5b-2 (SF50 A): die Gischt aus den Walzen der Fläche dazu

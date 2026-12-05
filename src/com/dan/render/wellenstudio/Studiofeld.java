@@ -32,6 +32,48 @@ public final class Studiofeld implements AutoCloseable {
     public double weissFaktor = 1;
     /** Lage auf der Front, ab der die Walze einer brechenden Welle beginnt und wo sie voll ist (seit WS4d; der Ort setzt sie). */
     public double walzeAb = 0.45, walzeVoll = 0.7;
+    /**
+     * Seit WH1b: Schaumkronen aus dem Wind – Anteil der Fläche (0 aus; lauf.Studiofenster nach Monahan und O'Muircheartaigh),
+     * Hs (m), Ruhewasser (m NHN), Laufrichtung des Seegangs im Gitter (Grad gegen +ξ), Phasengeschwindigkeit (m/s).
+     */
+    public double kappe = 0, hsKappe = 1, wasserstand = 0, kappenRichtung = 0, kappenTempo = 5;
+    /** Seit WH1c: Breite der Erzeugungszone am seeseitigen Rand (m); dort bricht nichts (0: wie bisher). */
+    public double zoneRand = 0;
+    /** Seit WH1d: Lebensdauer einer Schaumkrone (s; lauf.Studiofenster: rund eine Periode) [G]. */
+    public double tauKappe = 5;
+
+    /**
+     * Seit WH1d: Anteil der Werte von {@code kappeWert} (ws_feld.comp) über t = 0,4, 0,425, … 1,0, ausgezählt über
+     * 3 Millionen Orte und Zeiten. Daraus die Schwelle der Flecken für einen gewünschten Anteil.
+     */
+    static final double[] KAPPE_UEBER = {0.72968, 0.67602, 0.61892, 0.55963, 0.49924, 0.43863, 0.37952, 0.3229, 0.26923, 0.21975,
+            0.17539, 0.13669, 0.10351, 0.07588, 0.05376, 0.03657, 0.02369, 0.01454, 0.00833, 0.00439, 0.00209, 0.00085, 0.00034,
+            0.00012, 0.00004};
+
+    /**
+     * Anteil der Flecken für den Anteil W der Schaumkronen an der Fläche [G]. Seit WH1g 0,3 W, 0,3 … 15 %: frischer Schaum
+     * deckt rund 3- bis 4-mal die Fläche der Flecken (er bleibt hinter dem wandernden Fleck liegen; WH1f mit 0,55 W: Japsand
+     * 7,5 % frisch bei W = 4,6 %, Westspitze 30 % bei 14,3 %). WH1f 0,55 W; WH1e 1,5 W; WH1d 5 W (nur auf hohen Kämmen).
+     */
+    public static double fleckAnteil(double w) { return Math.max(0.003, Math.min(0.15, 0.3 * w)); }
+
+    /**
+     * Seit WH1d: die Schwelle, über der der Anteil p der Werte liegt (die Flanke des Übergangs, 0,06 breit, zur Hälfte
+     * mitgerechnet); 2 (nie) ohne Schaumkronen.
+     */
+    public static double schwelle(double p) {
+        if (p <= 0) return 2;
+        double[] u = KAPPE_UEBER;
+        double t = 1.0;
+        if (p >= u[0]) t = 0.4;
+        else for (int i = 0; i + 1 < u.length; i++)
+            if (p <= u[i] && p >= u[i + 1]) {
+                t = 0.4 + 0.025 * (i + (u[i] - p) / Math.max(1e-9, u[i] - u[i + 1]));
+                break;
+            }
+        return t - 0.03;
+    }
+    private double zeitK;
 
     /** Aus dem Zustand eines Lösers (Felder wie physics.boussinesq: z an 0, w an 4, P an 5, Q an 6, η_t an 9, Alter des Brechens an 10, Stärke an 11). */
     public Studiofeld(Geraet g, Konto konto, Puffer zustand, int nx, int ny, double dx, double dy, boolean periodisch) {
@@ -44,7 +86,7 @@ public final class Studiofeld implements AutoCloseable {
         this.periodisch = periodisch;
         feld = Puffer.speicher(g, konto, "Studio, Feld", 64L * n);
         gedaechtnis = Puffer.speicher(g, konto, "Studio, Gedächtnis", 32L * n);
-        k = Kernel.lade(g, "/com/dan/render/wellenstudio/ws_feld.comp", 64, null, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
+        k = Kernel.lade(g, "/com/dan/render/wellenstudio/ws_feld.comp", 112, null, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
         satz = k.satz(zustand, feld, gedaechtnis);
     }
 
@@ -53,8 +95,13 @@ public final class Studiofeld implements AutoCloseable {
 
     /** Ein Schritt um dt (Modellzeit seit dem letzten). */
     public void schritt(Ablauf a, double dt) {
-        ByteBuffer p = memAlloc(64).order(ByteOrder.nativeOrder());
+        ByteBuffer p = memAlloc(112).order(ByteOrder.nativeOrder());
+        zeitK = (zeitK + dt) % 3600;
         try {
+            double rk = Math.toRadians(kappenRichtung);
+            p.putFloat(64, (float) kappe).putFloat(68, (float) hsKappe).putFloat(72, (float) wasserstand).putFloat(76, (float) zeitK);
+            p.putFloat(80, (float) Math.cos(rk)).putFloat(84, (float) Math.sin(rk)).putFloat(88, (float) kappenTempo).putFloat(92, (float) zoneRand);
+            p.putFloat(96, (float) (kappe > 1e-4 ? schwelle(fleckAnteil(kappe)) : 2)).putFloat(100, (float) tauKappe).putFloat(104, 0f).putFloat(108, 0f);   // seit WH1d
             p.putInt(0, nx).putInt(4, ny).putInt(8, n).putInt(12, fach);
             p.putFloat(16, (float) dt).putFloat(20, (float) dx).putFloat(24, (float) dy).putFloat(28, periodisch ? 1f : 0f);
             p.putFloat(32, (float) tauFrisch).putFloat(36, (float) tauAlt).putFloat(40, (float) tauNass).putFloat(44, (float) quelle);
@@ -85,9 +132,47 @@ public final class Studiofeld implements AutoCloseable {
         }
     }
 
+    // ------------------------------------------------------------------ seit WH1: Bild für eine Anwendung
+
+    private Kernel kSwash;
+    private long satzSwash;
+    private Puffer swash;
+    /** Nässe, ab der eine Zelle zum Spülsaum zählt (seit WH1; mit τ 240 s rund 5 min seit nass) [G]. */
+    public double nassSaum = 0.3;
+
+    /**
+     * Seit WH1 (Werkbuch Wellenstudio 12): rechnet das Bild des Fensters im Aufbau des Auflaufs ({@code ws_swash.comp}; je
+     * Zelle h = 0, Stand relativ zu s, Zeit zuletzt nass, 0; dann je Zeile der Spülsaum) aus dem Feld des letzten Schritts
+     * und gibt seinen Puffer (nx · ny + ny vec4).
+     *
+     * @param s    Ruhewasser (m NHN), Bezug des Stands
+     * @param zeit Zeit des Lösers (s), Bezug der Nässe
+     */
+    public Puffer swashBild(Geraet g, Konto konto, Ablauf a, double s, double zeit) {
+        if (kSwash == null) {
+            kSwash = Kernel.lade(g, "/com/dan/render/wellenstudio/ws_swash.comp", 32, null, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
+            swash = Puffer.speicher(g, konto, "Studio, Bild für die Anwendung", 16L * (n + ny));
+            swash.nullen();
+            satzSwash = kSwash.satz(feld, swash);
+        }
+        ByteBuffer p = memAlloc(32).order(ByteOrder.nativeOrder());
+        try {
+            p.putInt(0, nx).putInt(4, ny).putInt(8, n).putInt(12, 0);
+            p.putFloat(16, (float) s).putFloat(20, (float) zeit).putFloat(24, (float) tauNass).putFloat(28, (float) nassSaum);
+            a.rechne("Studio, Bild für die Anwendung", kSwash, satzSwash, p, Kernel.gruppen(n, 64), 1, 1, new Mittel[] {feld}, new Mittel[] {swash});
+            p.putInt(12, 1);
+            a.rechne("Studio, Spülsaum", kSwash, satzSwash, p, Kernel.gruppen(ny, 64), 1, 1, new Mittel[] {feld}, new Mittel[] {swash});
+        } finally {
+            memFree(p);
+        }
+        return swash;
+    }
+
     @Override public void close() {
         k.close();
         feld.close();
         gedaechtnis.close();
+        if (kSwash != null) kSwash.close();
+        if (swash != null) swash.close();
     }
 }
