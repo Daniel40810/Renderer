@@ -46,8 +46,17 @@ public final class Belichtung {
     public double anteilBoden = 0.10;
     /** Korrektur in Blenden obenauf (von der App), 0 ohne. */
     public double blenden = 0;
+    /**
+     * Messen wie ein Fotograf (seit Wellenstudio WS5a, WSF17 A): Das Perzentil {@link #spitzePerzentil} über das ganze Bild
+     * (Schaum, heller Himmel) kommt nach der Kurve auf {@link #spitzeImBild}, knapp unter Weiß. Höchstens
+     * {@link #spitzeSpanne} Blenden weg von der Messung nach dem Mittel, damit Glitzer oder Sonne das Bild nicht ganz
+     * abdunkeln [G]. Aus (Vorgabe): wie bisher nach dem Mittel.
+     */
+    public boolean spitzlicht = false;
+    public double spitzePerzentil = 97, spitzeImBild = 0.65, spitzeSpanne = 2;
 
-    private double ev = 0, ziel = 0, mittel = Double.NaN, letzterAnteil = Double.NaN;
+    private double ev = 0, ziel = 0, mittel = Double.NaN, letzterAnteil = Double.NaN, spitze = Double.NaN;
+    private long[] letzteAlle;
     private boolean sofort = true, amBoden;
 
     /** Die Belichtung E (linear); zugleich die Vorbelichtung des nächsten Bilds. */
@@ -132,8 +141,36 @@ public final class Belichtung {
         amBoden = nurBoden && nBoden > 0 && nBoden >= anteilBoden * nAlle;
         long[] f = new long[FAECHER];
         System.arraycopy(puffer, amBoden ? 0 : FAECHER, f, 0, FAECHER);
+        letzteAlle = new long[FAECHER];
+        System.arraycopy(puffer, FAECHER, letzteAlle, 0, FAECHER);
         return f;
     }
+
+    /** Ein Perzentil (0..100, linear, vorbelichtet) aus einem Histogramm, im Fach linear in log₂; NaN ohne Zählung (seit WS5a). */
+    public static double perzentil(long[] faecher, double prozent) {
+        long n = 0;
+        for (long c : faecher) n += c;
+        if (n <= 0) return Double.NaN;
+        double soll = n * prozent / 100.0, d = (LOG_MAX - LOG_MIN) / faecher.length, lauf = 0;
+        for (int i = 0; i < faecher.length; i++) {
+            if (faecher[i] > 0 && lauf + faecher[i] >= soll) return Math.pow(2, LOG_MIN + (i + (soll - lauf) / faecher[i]) * d);
+            lauf += faecher[i];
+        }
+        return Math.pow(2, LOG_MAX);
+    }
+
+    /** Der Wert vor der Kurve, den sie auf {@link #spitzeImBild} bringt (seit WS5a). */
+    private double weissVor() {
+        double lo = 1e-6, hi = 1e6;
+        for (int i = 0; i < 80; i++) {
+            double m = Math.sqrt(lo * hi);
+            if (bild.applyAsDouble(m) < spitzeImBild) lo = m; else hi = m;
+        }
+        return Math.sqrt(lo * hi);
+    }
+
+    /** Helles Perzentil der Szene (cd/m²) der letzten Messung (nur mit {@link #spitzlicht}). */
+    public double spitze() { return spitze; }
 
     /** Mittel (linear, vorbelichtet) aus einem Histogramm zwischen den Perzentilen; NaN ohne Zählung. */
     public double mittelAus(long[] faecher) {
@@ -162,6 +199,13 @@ public final class Belichtung {
             if (!Double.isNaN(m)) {
                 mittel = m / vorbelichtung;
                 ziel = Math.max(evMin, Math.min(evMax, Math.log(bezug(mittel) / mittel) / Math.log(2)));
+                // seit WS5a: wie ein Fotograf, das helle Perzentil knapp unter Weiß, in der Spanne um die Messung nach dem Mittel
+                double p = spitzlicht && letzteAlle != null ? perzentil(letzteAlle, spitzePerzentil) : Double.NaN;
+                if (!Double.isNaN(p)) {
+                    spitze = p / vorbelichtung;
+                    double zs = Math.log(weissVor() / spitze) / Math.log(2);
+                    ziel = Math.max(evMin, Math.min(evMax, Math.max(ziel - spitzeSpanne, Math.min(ziel + spitzeSpanne, zs))));
+                }
                 if (sofort) {
                     ev = ziel;
                     sofort = false;

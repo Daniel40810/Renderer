@@ -120,8 +120,19 @@ void main() {
     float dicht = smoothstep(0.35, 0.8, frisch + 0.6 * (loch - 0.5)) * (0.8 + 0.2 * fbmF(pw * 3.0, 3, fpw * 3.0));
     float spitze = max(faden * smoothstep(0.05, 0.5, alt), 0.8 * flecken * smoothstep(0.3, 0.8, alt));   // Flecken seit WS3b früher
     spitze = mix(0.25 * alt, spitze, mu);
-    float deck = clamp(max(dicht, 0.6 * spitze * schaumV.y), 0.0, 1.0);
-    deck = mix(deck, max(0.8 * frisch, 0.2 * alt) * schaumV.y, 1.0 - mu);   // weit weg: im Mittel
+    // seit WS5b: Schaumteppich. Wo viel alter Schaum liegt, deckt er die Fläche als löchrige Decke, nicht nur als Spitze.
+    // Das Gedächtnis gibt es her (Profil WS5a): Wellen 2 als Sturmflut alt 0,35–0,58 über 170 m, Wellen 1 auf den Bänken
+    // 0,32–0,38, in den Rinnen 0,12–0,18. So wird die Brandung im Sturm weiß, bei Wellen 1 entstehen Bänder über den Bänken [G]
+    // WS5d–f: nie ganz zu (WS5b: Wellen 2 alt 0,8–0,94, die Brandung wurde ein Schneefeld) und nicht im Schwall: Auf dem
+    // Strand und im Schwall (unter rund 0,3 m) liegt der Schaum als dünne Spitze, nicht als Decke (WS5b: steiler Strand, die
+    // letzten 15 m ganz weiß; im Foto nasser Sand mit Spitze). In der inneren Brandung (0,5–1 m, Wellen 2) bleibt die Decke
+    // (WS5e mit 0,3–1,2 m: dort dunkel, im Foto ganz weiß). Schwellen zwischen WS5b (0,2–0,55: Schneefeld) und WS5d
+    // (0,3–0,85: kaum Decke) [G]
+    float tepD = smoothstep(0.25, 0.7, alt) * smoothstep(0.1, 0.4, h);
+    float tl = fbmF(pw * 0.22 + vec2(4.7, 1.3), 4, fpw * 0.22);              // Löcher rund 4,5 Körner groß
+    float tep = smoothstep(0.4, 0.7, tl + 0.8 * (tepD - 0.5)) * tepD * 0.85;
+    float deck = clamp(max(max(dicht, 0.6 * spitze * schaumV.y), 0.9 * tep * schaumV.y), 0.0, 1.0);
+    deck = mix(deck, max(max(0.8 * frisch, 0.2 * alt), 0.6 * tepD * tepD) * schaumV.y, 1.0 - mu);   // weit weg: im Mittel
     vec3 nS = normalize(n + 0.5 * vec3(fbmF(pw * 2.0, 3, fpw * 2.0) - 0.5, 0.0, fbmF(pw * 2.0 + 3.0, 3, fpw * 2.0) - 0.5));
     vec3 Ef = Es * (max(0.0, dot(nS, l)) + 0.25 * max(0.0, dot(-nS, l))) + himmelE(nS);   // durchscheinend seit WS4a3
     float alb = mix(0.75, 1.0, smoothstep(0.1, 0.6, frisch));

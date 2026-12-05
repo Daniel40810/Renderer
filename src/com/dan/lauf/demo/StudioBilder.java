@@ -28,11 +28,19 @@ public final class StudioBilder {
         int breite = Integer.getInteger("studio.breite", 1280);
         aus.mkdirs();
         try (Geraet g = new Geraet()) {
-            Ort ort = Ort.gerade(nx, ny, dx, 0.0, 7.0, 465_400, 6_048_800, 90);
-            try (Wellenstudio st = new Wellenstudio(g, ort, breite, breite * 9 / 16)) {
+            Wellenstudio st = null;
+            String stOrt = null;
+            try {
                 for (int k = 0; k < Ansicht.ALLE.size(); k++) {
                     if (!wahl.isEmpty() && !(("," + wahl + ",").contains("," + k + ","))) continue;
                     Ansicht an = Ansicht.ALLE.get(k);
+                    // seit WS5c je Ansicht ihr Ort (gerader oder steiler Strand); ein neues Studio, wenn er wechselt
+                    if (st == null || !an.ort().equals(stOrt)) {
+                        if (st != null) st.close();
+                        st = new Wellenstudio(g, an.ortBauen(nx, ny, dx), breite, breite * 9 / 16);
+                        stOrt = an.ort();
+                    }
+                    Ort ort = st.ort;
                     long t0 = System.nanoTime();
                     st.lage(an);
                     st.loeser.anfang();
@@ -45,7 +53,7 @@ public final class StudioBilder {
                         int schlecht = 0;
                         for (int c = 0; c < w.length; c++) {
                             if (!Float.isFinite(w[c])) schlecht++;
-                            else if (w[c] - zb[c] > 1e-3 && Math.abs(w[c] - ort.wasserstand) > 4 * an.hs()) schlecht++;   // nur nasse Zellen (WS3g)
+                            else if (w[c] - zb[c] > 1e-3 && Math.abs(w[c] - st.wasserstand) > 4 * an.hs()) schlecht++;   // nur nasse Zellen (WS3g)
                         }
                         if (schlecht > 0) System.out.printf("INSTABIL %s: %d Zellen (NaN oder |η| > 4 Hs)%n", an.name(), schlecht);
                         else System.out.printf("stabil %s nach %.0f s%n", an.name(), vor);
@@ -55,6 +63,7 @@ public final class StudioBilder {
                     int h = refBild != null ? (int) Math.round((double) breite * refBild.getHeight() / refBild.getWidth()) : breite * 9 / 16;
                     Blick b = an.blick(ort);
                     BufferedImage bild = st.standbild(b, breite, h);
+                    System.out.printf("  %s, helles Perzentil %.0f cd/m²%n", st.rahmen.belichtung, st.rahmen.belichtung.spitze());   // seit WS5a
                     double tBild = (System.nanoTime() - t0) * 1e-9 - tLauf;
                     BufferedImage tafel = tafel(refBild, bild, an, st);
                     if (refBild != null) farbe(tafel, refBild, bild, k, an.name(), new File(aus, System.getProperty("studio.praefix", "WS_") + "farbe_" + k + ".csv"));
@@ -74,6 +83,7 @@ public final class StudioBilder {
                         boolean gi = st.bild.gischtAn, ge = st.bild.gelaendeAn, ku = st.rahmen.kurve;
                         double fk = st.bild.faktorKurz, as = st.bild.albedoSchaum, sk = st.himmel.sichtKm, bl = st.rahmen.belichtung.blenden,
                                 sa = st.rahmen.saettigung;
+                        boolean sl = st.rahmen.belichtung.spitzlicht;
                         switch (sch.trim()) {
                             case "gischt" -> st.bild.gischtAn = false;
                             case "gelaende" -> st.bild.gelaendeAn = false;
@@ -81,6 +91,7 @@ public final class StudioBilder {
                             case "schaum" -> st.bild.albedoSchaum = 0;
                             case "kurve" -> st.rahmen.kurve = false;                      // seit WS4a2: linear, nur Belichtung
                             case "dunst" -> st.himmel.sichtKm = 80;                       // seit WS4a2: klare Luft (Sicht 80 statt 30 km)
+                            case "fotograf" -> st.rahmen.belichtung.spitzlicht = false;   // seit WS5a: Messung nach dem Mittel wie bisher
                             case "abzug" -> {                                             // seit WS4a3: ohne Korrektur und Sättigung
                                 st.rahmen.belichtung.blenden = 0;
                                 st.rahmen.saettigung = 1;
@@ -105,8 +116,11 @@ public final class StudioBilder {
                         st.himmel.sichtKm = sk;
                         st.rahmen.belichtung.blenden = bl;
                         st.rahmen.saettigung = sa;
+                        st.rahmen.belichtung.spitzlicht = sl;
                     }
                 }
+            } finally {
+                if (st != null) st.close();
             }
         }
     }
@@ -192,37 +206,44 @@ public final class StudioBilder {
     static void profil(Wellenstudio st, Ort ort, double sekunden, File datei, String name) throws java.io.IOException {
         int nx = ort.nx, ny = ort.ny;
         double[] s1 = new double[nx], s2 = new double[nx], br = new double[nx], sst = new double[nx], nass = new double[nx];
+        double[] fr = new double[nx], al = new double[nx], wa = new double[nx], ws = new double[nx];   // Schaum (seit WS5a)
         float[] d = st.loeser.feld(1), z = st.loeser.feld(0);
         int proben = 0;
         long t0 = System.nanoTime();
         for (double t = 0; t < sekunden - 1e-9; t += 0.25) {
             st.vorlauf(0.25);
-            float[] w = st.loeser.feld(4), s = st.loeser.feld(11);
+            float[] w = st.loeser.feld(4), s = st.loeser.feld(11), sb = st.feld.schaum();
             for (int j = 0; j < ny; j++) {
                 for (int i = 0; i < nx; i++) {
                     int c = j * nx + i;
                     if (w[c] - z[c] < 1e-3) continue;
-                    double e = w[c] - ort.wasserstand;
+                    double e = w[c] - st.wasserstand;
                     s1[i] += e;
                     s2[i] += e * e;
                     nass[i]++;
                     if (s[c] > 0.1) br[i]++;
                     sst[i] += s[c];
+                    fr[i] += sb[4 * c];
+                    al[i] += sb[4 * c + 1];
+                    wa[i] += sb[4 * c + 3];
+                    // weiß wie im Bild grob: Walze (Brechen), dichter frischer Schaum (seit WS5a) oder Teppich aus altem (WS5b)
+                    if (Math.max(sb[4 * c + 3], 0.6 * sb[4 * c]) > 0.3 || sb[4 * c] > 0.5 || (sb[4 * c + 1] > 0.5 && w[c] - z[c] > 0.25)) ws[i]++;   // Teppich seit WS5b/f (Mitte der Schwellen im Shader)
                 }
             }
             proben++;
         }
-        StringBuilder csv = new StringBuilder("x_m;zum_Ufer_m;d_m;Hrms_m;Hrms_d;Anteil_brechend;Staerke_mittel;Anteil_nass\n");
-        System.out.printf("Profil %s über %.0f s (%d Proben, %.1f s Rechnung): x, zum Ufer, d, Hrms, Hrms/d, brechend, Stärke, nass%n",
+        StringBuilder csv = new StringBuilder("x_m;zum_Ufer_m;d_m;Hrms_m;Hrms_d;Anteil_brechend;Staerke_mittel;Anteil_nass;Schaum_frisch;Schaum_alt;Walze;Anteil_weiss\n");
+        System.out.printf("Profil %s über %.0f s (%d Proben, %.1f s Rechnung): x, zum Ufer, d, Hrms, Hrms/d, brechend, Stärke, nass, frisch, alt, Walze, weiß%n",
                 name, sekunden, proben, (System.nanoTime() - t0) * 1e-9);
+        double uferJetzt = ort.uferBei(st.wasserstand, 0.5 * ny * ort.dy);
         for (int i = 0; i < nx; i++) {
             double m = Math.max(1, nass[i]), mu = s1[i] / m, var = Math.max(0, s2[i] / m - mu * mu), hr = Math.sqrt(8 * var);
             double dd = 0;
             for (int j = 0; j < ny; j++) dd += d[j * nx + i];
             dd /= ny;
-            double x = (i + 0.5) * ort.dx, zu = ort.ufer - x;
-            String z1 = String.format(java.util.Locale.ROOT, "%.2f;%.2f;%.3f;%.3f;%.3f;%.4f;%.4f;%.3f", x, zu, dd, hr, dd > 0.05 ? hr / dd : 0,
-                    br[i] / m, sst[i] / m, nass[i] / ((double) proben * ny));
+            double x = (i + 0.5) * ort.dx, zu = uferJetzt - x;
+            String z1 = String.format(java.util.Locale.ROOT, "%.2f;%.2f;%.3f;%.3f;%.3f;%.4f;%.4f;%.3f;%.3f;%.3f;%.3f;%.3f", x, zu, dd, hr, dd > 0.05 ? hr / dd : 0,
+                    br[i] / m, sst[i] / m, nass[i] / ((double) proben * ny), fr[i] / m, al[i] / m, wa[i] / m, ws[i] / m);
             csv.append(z1).append('\n');
             if (i % (int) Math.round(5 / ort.dx) == 0 && nass[i] > 0) System.out.println("  " + z1.replace(';', ' '));
         }

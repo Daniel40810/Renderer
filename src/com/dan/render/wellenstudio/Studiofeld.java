@@ -63,6 +63,24 @@ public final class Studiofeld implements AutoCloseable {
         anfang = false;
     }
 
+    /**
+     * Schaum und Brechen je Zelle für Prüfungen (seit WS5a): B = (frisch, alt, Nässe, Brechen) als 4 floats je Zelle, aus
+     * dem Feld des letzten Schritts. Liest den ganzen Puffer (64 Byte je Zelle).
+     */
+    public float[] schaum() {
+        ByteBuffer b = memAlloc((int) (64L * n)).order(ByteOrder.nativeOrder());
+        try {
+            feld.lies(b, 0);
+            java.nio.FloatBuffer f = b.asFloatBuffer();
+            float[] r = new float[4 * n];
+            for (int c = 0; c < n; c++)
+                for (int k = 0; k < 4; k++) r[4 * c + k] = f.get(16 * c + 4 + k);
+            return r;
+        } finally {
+            memFree(b);
+        }
+    }
+
     @Override public void close() {
         k.close();
         feld.close();

@@ -76,6 +76,7 @@ public final class WellenstudioApp {
     /** Orte: Name, Ost, Nord (Punkt am Ufer), Azimut zum Ufer, Wasserstand (m NHN); der erste ist der gerade Strand. */
     static final Object[][] ORTE = {
             {"Gerader Strand (zwei Sandbänke)", 0.0, 0.0, 90.0, 0.0},
+            {"Steiler Strand (Shorebreak)", -1.0, 0.0, 90.0, 0.0},          // seit WS5c
             {"Japsand West (TrilaWatt)", 466_300.0, 6_047_300.0, 85.0, 1.5},
             {"Westspitze Hooge (TrilaWatt, DGM1)", 468_290.0, 6_047_690.0, 79.0, 3.0}};
 
@@ -97,6 +98,7 @@ public final class WellenstudioApp {
 
     private static Ort ortBauen(Object[] o, File gelaende, int nx, int ny, double dx) throws java.io.IOException {
         if ((Double) o[1] == 0.0) return Ort.gerade(nx, ny, dx, 0.0, 7.0, 465_400, 6_048_800, 90);
+        if ((Double) o[1] == -1.0) return Ort.steil(nx, ny, dx, 0.0, 7.0, 465_400, 6_048_800, 90);
         return Ort.ausGelaende((String) o[0], gelaende, (Double) o[1], (Double) o[2], (Double) o[3], nx, ny, dx, (Double) o[4]);
     }
 
@@ -228,8 +230,17 @@ public final class WellenstudioApp {
     private void waehle(Ansicht an, boolean mitLage) {
         Wellenstudio st = studio;
         ansicht = an;
-        xi = ort.ufer + an.vorUfer();
+        // seit WS5c: die Ansicht bringt ihren Ort mit (gerader oder steiler Strand); ein Gelände aus TrilaWatt bleibt
+        if (mitLage && (ort.name.equals("Gerader Strand") || ort.name.equals("Steiler Strand"))) {
+            Object[] soll = Ansicht.STEIL.equals(an.ort()) ? ORTE[1] : ORTE[0];
+            boolean steil = ort.name.equals("Steiler Strand");
+            if (steil != (soll == ORTE[1])) {
+                ortWunsch = soll;                                            // die Schleife baut neu und wählt dann wieder
+                return;
+            }
+        }
         zeta = an.laengs() * ort.ny * ort.dy;
+        xi = ort.uferBei(mitLage ? an.wasserstand() : st.wasserstand, zeta) + an.vorUfer();   // seit WS5a am Ufer beim Wasserstand
         hoeheUeber = an.augenhoehe();
         richtung = ort.azimut + 180 + an.seitlich();
         neigung = an.neigung();
@@ -341,6 +352,7 @@ public final class WellenstudioApp {
         setze("wind", st.wind);
         setze("stunde", st.stunde);
         setze("schwebstoff", st.bild.schwebstoff);
+        setze("wasserstand", st.wasserstand);                           // seit WS5a je Ansicht
     }
 
     private boolean stillSetzen;

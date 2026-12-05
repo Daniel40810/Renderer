@@ -112,7 +112,9 @@ void main() {
         }
     }
     FE[4 * c] = vec4(w, z, gx, gy);
-    FE[4 * c + 1] = vec4(g.x, g.y, g.z, max(st, weissV));
+    // seit WS5e: im Schwall (unter rund 0,5 m) keine dicke Walze mehr, der Schaum dort ist dünn (WS5d: auf dem steilen Strand
+    // lagen Walzen wie Schneewehen im Schwall; im Foto Spitze auf nassem Sand) [G]
+    FE[4 * c + 1] = vec4(g.x, g.y, g.z, max(st, weissV) * smoothstep(0.15, 0.5, h));
     FE[4 * c + 2] = vec4(u, v, h, et);
     FE[4 * c + 3] = lip;
 }
