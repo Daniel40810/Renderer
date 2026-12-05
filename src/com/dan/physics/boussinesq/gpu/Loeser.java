@@ -25,7 +25,7 @@ import static org.lwjgl.system.MemoryUtil.memFree;
 public final class Loeser implements AutoCloseable {
     public static final String VERSION = "0.1";
     public static final int F_Z = 0, F_D = 1, F_DX = 2, F_DY = 3, F_W = 4, F_P = 5, F_Q = 6, F_U = 7, F_V = 8, F_ET = 9, F_BRA = 10,
-            F_ST = 11, F_DISP = 12, NF = 28;
+            F_ST = 11, F_DISP = 12, F_MW = 28, F_MU = 29, F_MV = 30, NF = 31;
     /** Höchstens so viele Schritte je Aufnahme (Fächer der Einzelwellen). */
     public static final int SCHRITTE_MAX = 16;
     public static final int KOMP_MAX = 256;
@@ -38,9 +38,9 @@ public final class Loeser implements AutoCloseable {
     public final Puffer zustand, flaechenX, flaechenY;
     /** Einzelwellen je Aufnahme im Ring (mit Fenster laufen zwei Bilder zugleich; jedes liest seine). */
     private final Puffer[] wellen = new Puffer[RING];
-    private final Kernel kDisp, kFlaeche, kRechts, kZeit, kTri, kTriX, kNach;
+    private final Kernel kDisp, kFlaeche, kRechts, kZeit, kTri, kTriX, kNach, kFilter;
     private final long[] sDisp = new long[RING], sFlaeche = new long[RING], sRechts = new long[RING], sZeit = new long[RING], sTri = new long[RING],
-            sTriX = new long[RING], sNach = new long[RING];
+            sTriX = new long[RING], sNach = new long[RING], sFilter = new long[RING];
     private int ring;
     public static final int RING = 3;
     private final ByteBuffer wb;
@@ -49,6 +49,17 @@ public final class Loeser implements AutoCloseable {
     /** Ruhewasserspiegel (m NHN), Manning n, Erzeugungszone (m), Anlauf (s), Schwamm (m). */
     public double s, manning = 0.02, zone = 0, anlauf = 20, schwammY = 30, schwammOst = 0;
     public volatile boolean dispersion = true;
+    /** Suche B22 (seit WS3k): Art der Relaxation in der Erzeugungszone. 0 w, U, V (Vorgabe, wie Referenz); 1 nur w; 2 Stärke je
+     *  Zeit wie bei dt 0,012 s (unabhängig vom Schritt); 3 w, U, V, aber U, V nur halb so stark. */
+    public volatile int relaxArt = 0;
+    /** Nur den schwingenden Teil relaxieren (seit WS3m, wie Referenz; gleitendes Mittel 30 s). */
+    public volatile boolean mittelfrei = true;
+    /** Suche B22 (seit WS3n): Kreuzglieder der Dispersion. 0 wie bisher; 1 Tiefe darin höchstens 5 dx; 2 aus. */
+    public volatile int kreuz = 0;
+    /** Größte Tiefe in den Dispersionsgliedern (m; 0 ohne Grenze; seit WS3o, Suche B22, wie Referenz). */
+    public volatile double dispTiefe = 0;
+    /** Shapiro-Filter 4. Ordnung auf w, U, V alle so viele Schritte (0 aus; seit WS3p, Suche B22, wie Referenz). */
+    public volatile int filterAlle = 0;
     public volatile Wellenfeld feld;
     /** Modellzeit (s) und Zahl der Schritte. */
     public double zeit;
@@ -78,6 +89,7 @@ public final class Loeser implements AutoCloseable {
         kTriX = Kernel.lade(g, PFAD + "bq_trix.comp", 128, null, P, P, P, P);
         if (nx > 1024) throw new IllegalArgumentException("Loeser: höchstens 1024 Zellen je Zeile (bq_trix.comp)");
         kNach = Kernel.lade(g, PFAD + "bq_nach.comp", 128, null, P, P, P, P);
+        kFilter = Kernel.lade(g, PFAD + "bq_filter.comp", 128, null, P, P, P, P);
         for (int r = 0; r < RING; r++) {
             sDisp[r] = kDisp.satz(zustand, flaechenX, flaechenY, wellen[r]);
             sFlaeche[r] = kFlaeche.satz(zustand, flaechenX, flaechenY, wellen[r]);
@@ -86,6 +98,7 @@ public final class Loeser implements AutoCloseable {
             sTri[r] = kTri.satz(zustand, flaechenX, flaechenY, wellen[r]);
             sTriX[r] = kTriX.satz(zustand, flaechenX, flaechenY, wellen[r]);
             sNach[r] = kNach.satz(zustand, flaechenX, flaechenY, wellen[r]);
+            sFilter[r] = kFilter.satz(zustand, flaechenX, flaechenY, wellen[r]);
         }
         anfang();
     }
@@ -150,17 +163,16 @@ public final class Loeser implements AutoCloseable {
         Wellenfeld f = feld;
         int nc = f == null ? 0 : Math.min(f.n, KOMP_MAX);
         wb.clear();
-        double c1 = (Referenz.B + 1.0 / 3);
         for (int st = 0; st < k; st++) {
             double t = zeit + (st + 1) * dt, ramp = anlauf > 0 ? Math.tanh(t / anlauf) : 1;
             int basis = st * 2 * KOMP_MAX;
             for (int q = 0; q < nc; q++) {
                 double kk = Math.hypot(f.kx[q], f.ky[q]), al = (f.phi[q] - f.omega[q] * t) % (2 * Math.PI);
                 int o = 16 * (basis + 2 * q);                               // zwei vec4 je Einzelwelle
-                double dd = f.tiefe;
                 wb.putFloat(o, (float) (f.a[q] * ramp)).putFloat(o + 4, (float) f.kx[q]).putFloat(o + 8, (float) f.ky[q]).putFloat(o + 12, (float) Math.cos(al));
-                wb.putFloat(o + 16, (float) Math.sin(al)).putFloat(o + 20, (float) (f.omega[q] / kk * f.kx[q] / kk * (1 + c1 * dd * dd * f.kx[q] * f.kx[q])))
-                        .putFloat(o + 24, (float) (f.omega[q] / kk * f.ky[q] / kk * (1 + c1 * dd * dd * f.ky[q] * f.ky[q]))).putFloat(o + 28, 0);
+                // Fluss ohne Dispersionsfaktor; den rechnet bq_zeit.comp mit der Tiefe am Ort (seit WS3j, wie Referenz)
+                wb.putFloat(o + 16, (float) Math.sin(al)).putFloat(o + 20, (float) (f.omega[q] / kk * f.kx[q] / kk))
+                        .putFloat(o + 24, (float) (f.omega[q] / kk * f.ky[q] / kk)).putFloat(o + 28, 0);
             }
         }
         int r = ring++ % RING;
@@ -185,14 +197,14 @@ public final class Loeser implements AutoCloseable {
                 double b0 = nr == 0 ? 0 : 1, b1 = nr == 0 ? 0 : -1;
                 double t1 = zeit + dt;
                 p.clear();
-                p.putInt(0, nx).putInt(4, ny).putInt(8, n).putInt(12, (periodischY ? 1 : 0) | (dispersion ? 2 : 0));
+                p.putInt(0, nx).putInt(4, ny).putInt(8, n).putInt(12, (periodischY ? 1 : 0) | (dispersion ? 2 : 0) | (kreuz == 1 ? 4 : 0) | (kreuz == 2 ? 8 : 0));
                 p.putFloat(16, (float) dx).putFloat(20, (float) dy).putFloat(24, (float) dt).putFloat(28, (float) s);
                 p.putFloat(32, (float) a0).putFloat(36, (float) a1).putFloat(40, (float) a2).putFloat(44, (float) b0);
-                p.putFloat(48, (float) b1).putFloat(52, (float) manning).putFloat(56, (float) zone).putFloat(60, 0f);
+                p.putFloat(48, (float) b1).putFloat(52, (float) manning).putFloat(56, (float) zone).putFloat(60, (float) dispTiefe);
                 p.putInt(64, e0).putInt(68, e1).putInt(72, e2).putInt(76, 0);
                 p.putInt(80, fs0).putInt(84, fs1).putInt(88, nc).putInt(92, st * 2 * KOMP_MAX);
                 p.putFloat(96, (float) schwammY).putFloat(100, (float) schwammOst).putFloat(104, (float) t1).putFloat(108, f == null ? 0f : (float) f.tiefe);
-                p.putFloat(112, 0f).putFloat(116, 0f).putFloat(120, 0f).putFloat(124, 0f);
+                p.putFloat(112, 0f).putFloat(116, 0f).putFloat(120, (float) relaxArt).putFloat(124, mittelfrei ? 1f : 0f);
                 a.rechne("Boussinesq, Dispersion an", kDisp, sDisp[r], p, Kernel.gruppen(n, 64), 1, 1, lesen, alle);
                 p.putInt(76, 0);
                 a.rechne("Boussinesq, Flächen x", kFlaeche, sFlaeche[r], p, Kernel.gruppen((nx + 1) * ny, 64), 1, 1, lesen, alle);
@@ -206,6 +218,12 @@ public final class Loeser implements AutoCloseable {
                 a.rechne("Boussinesq, tridiagonal y", kTri, sTri[r], p, Kernel.gruppen(nx, 64), 1, 1, lesen, alle);
                 a.rechne("Boussinesq, nach dem Schritt", kNach, sNach[r], p, Kernel.gruppen(n, 64), 1, 1, lesen, alle);
                 schritte++;
+                if (filterAlle > 0 && schritte % filterAlle == 0) {          // seit WS3p (Suche B22)
+                    p.putInt(76, 0);
+                    a.rechne("Boussinesq, Filter x", kFilter, sFilter[r], p, Kernel.gruppen(n, 64), 1, 1, lesen, alle);
+                    p.putInt(76, 1);
+                    a.rechne("Boussinesq, Filter y", kFilter, sFilter[r], p, Kernel.gruppen(n, 64), 1, 1, lesen, alle);
+                }
                 zeit = t1;
             }
         } finally {
@@ -234,6 +252,7 @@ public final class Loeser implements AutoCloseable {
         kTri.close();
         kTriX.close();
         kNach.close();
+        kFilter.close();
         zustand.close();
         flaechenX.close();
         flaechenY.close();

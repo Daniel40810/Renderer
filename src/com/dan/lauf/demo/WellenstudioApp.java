@@ -240,12 +240,7 @@ public final class WellenstudioApp {
             st.vergleich.foto(null);
         }
         if (mitLage) {
-            st.hs = an.hs();
-            st.tp = an.tp();
-            st.spreizung = an.spreizung();
-            st.wind = an.wind();
-            st.stunde = an.stunde();
-            st.bild.schwebstoff = an.schwebstoff();
+            st.lage(an);
             st.seegang();
             EventQueue.invokeLater(this::reglerNachLage);
         }

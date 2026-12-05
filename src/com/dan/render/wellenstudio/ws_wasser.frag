@@ -77,9 +77,15 @@ void main() {
     // Durchscheinen: dünne, steile Kämme, die zum Auge stehen; Licht von Sonne und hellem Himmel dahinter [G]
     float ueber = wa.x - achse.z;
     float kamm = max(smoothstep(0.05, 0.6, ueber) * smoothstep(0.08, 0.35, length(wa.yz)), lippe) * (1.0 - 0.7 * wild);
+    // seit WS4a3: die ganze steile Front scheint durch, nicht nur der dünne Kamm (Wellen 4: olivgrüne Front im Gegenlicht, WS4a2
+    // maß grau, b* 0 statt 31). Je steiler, desto dünner das Wasser zwischen Front und Licht dahinter; über dem Ruhewasser mehr,
+    // im Tal nichts; gedämpft mit K über rund 0,8 m [G]
+    float frontS = smoothstep(0.15, 0.5, length(wa.yz)) * smoothstep(-0.3, 0.4, ueber) * exp(-optik.x * 0.8);
+    kamm = max(kamm, 0.7 * frontS * (1.0 - 0.7 * wild));
     vec3 nh2 = normalize(vec3(n.x, 0.0, n.z) + 1e-4);
     float zuMir = clamp(dot(normalize(vec3(v.x, 0.0, v.z) + 1e-4), nh2), 0.0, 1.0);
-    vec3 tint = mix(vec3(0.20, 0.62, 0.46), vec3(0.42, 0.52, 0.22), sb);
+    // seit WS4a3 trüb früher oliv (Nordsee: Wellen 2–4 grünlich bis oliv, nicht türkis) [G]
+    vec3 tint = mix(vec3(0.20, 0.62, 0.46), vec3(0.46, 0.50, 0.20), smoothstep(0.1, 0.6, sb));
     float vorwaerts = pow(clamp(dot(-v, l) * 0.5 + 0.5, 0.0, 1.0), 3.0);
     vec3 Lsss = schaumV.w * kamm * zuMir * tint * (0.08 * Es * (0.25 + 2.0 * vorwaerts) * max(0.05, l.y) + 0.12 * himmelE(normalize(vec3(-n.x, 0.6, -n.z))));
     vec3 Lw = F * Lr + glanz + (1.0 - F) * (Lk + Lsss);
@@ -117,7 +123,7 @@ void main() {
     float deck = clamp(max(dicht, 0.6 * spitze * schaumV.y), 0.0, 1.0);
     deck = mix(deck, max(0.8 * frisch, 0.2 * alt) * schaumV.y, 1.0 - mu);   // weit weg: im Mittel
     vec3 nS = normalize(n + 0.5 * vec3(fbmF(pw * 2.0, 3, fpw * 2.0) - 0.5, 0.0, fbmF(pw * 2.0 + 3.0, 3, fpw * 2.0) - 0.5));
-    vec3 Ef = Es * max(0.0, dot(nS, l)) + himmelE(nS);
+    vec3 Ef = Es * (max(0.0, dot(nS, l)) + 0.25 * max(0.0, dot(-nS, l))) + himmelE(nS);   // durchscheinend seit WS4a3
     float alb = mix(0.75, 1.0, smoothstep(0.1, 0.6, frisch));
     vec3 Lf = alb * optik.z / L_PI * Ef * (0.9 + 0.2 * fbmF(pw * 3.0, 2, fpw * 3.0));
     vec3 L = mix(Lw, Lf, deck);
@@ -148,7 +154,10 @@ void main() {
         vec3 nW = normalize(nK + 0.45 * vec3(fbmF(lok * 6.5, 3, fussW * 6.5) - 0.44, 0.0, fbmF(lok * 6.5 + 7.7, 3, fussW * 6.5) - 0.44));
         float mulde = wz.z;
         float ao = mix(1.0, 0.35, smoothstep(0.3, 0.85, mulde)) * mix(0.7, 1.05, schl);
-        vec3 Ew = Es * max(0.0, dot(nW, l)) * mix(1.0, 0.55, mulde) + himmelE(nW) * ao;
+        // seit WS4a3: Schaum lässt Licht durch (Blasen, Gischt); steht die Sonne hinter der Walze, leuchtet ihre dem Auge
+        // zugewandte Seite (WS4a2: Schaum im Gegenlicht L 45 statt 79). Rund ein Drittel, durch Mulden weniger [G]
+        float durch = 0.35 * max(0.0, dot(-nW, l)) * (1.0 - 0.6 * mulde);
+        vec3 Ew = Es * (max(0.0, dot(nW, l)) * mix(1.0, 0.55, mulde) + durch) + himmelE(nW) * ao;
         vec3 Lwalze = optik.z / L_PI * Ew * mix(0.62, 1.08, schl) * (0.9 + 0.2 * faser);
         float deckW = smoothstep(0.0, 0.85, roll) * smoothstep(0.15, 0.55, roll + 0.5 * (schl - 0.5) + 0.3 * (faser - 0.5));
         float duenn = 1.0 - smoothstep(0.25, 0.75, deckW);

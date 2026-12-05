@@ -53,6 +53,16 @@ public final class Referenz {
     public double s;
     /** Zustand. */
     public final double[] w, P, Q, U, V;
+    /** Gleitende Mittel der Abweichung vom Ziel in der Erzeugungszone (w, U, V; seit WS3m, B22). */
+    private final double[] mw, mu, mv;
+    /** Nur den schwingenden Teil relaxieren (seit WS3m, Vorgabe): Mittelwasser und Rückströmung bleiben in der Zone frei. */
+    public boolean mittelfrei = true;
+    /** Größte Tiefe in den Dispersionsgliedern (m; 0 ohne Grenze; seit WS3o, Suche B22), darüber flach. */
+    public double dispTiefe = 0;
+    /** Shapiro-Filter 4. Ordnung auf w, U, V alle so viele Schritte (0 aus; seit WS3p, Suche B22). */
+    public int filterAlle = 0;
+    /** Zeit des gleitenden Mittels (s). */
+    public double mittelZeit = 30;
     /** Brechen: Alter seit Beginn (s, groß = keins), Stärke 0..1. */
     public final double[] brAlter, staerke;
     /** Zuletzt η_t. */
@@ -85,6 +95,9 @@ public final class Referenz {
         P = new double[n];
         Q = new double[n];
         U = new double[n];
+        mw = new double[n];
+        mu = new double[n];
+        mv = new double[n];
         V = new double[n];
         brAlter = new double[n];
         staerke = new double[n];
@@ -246,7 +259,8 @@ public final class Referenz {
                 fs0[c] = 0;
                 gs0[c] = 0;
                 if (disp[c]) {
-                    double dd = d[c], dX = ddx[c], dY = ddy[c];
+                    boolean flach = dispTiefe > 0 && d[c] > dispTiefe;
+                    double dd = flach ? dispTiefe : d[c], dX = flach ? 0 : ddx[c], dY = flach ? 0 : ddy[c];
                     double[] et = new double[25];
                     for (int b = -2; b <= 2; b++) for (int a = -2; a <= 2; a++) et[(b + 2) * 5 + a + 2] = w[id(i + a, j + b)] - s;
                     double exx = (et[13] - 2 * et[12] + et[11]) / (dx * dx), eyy = (et[17] - 2 * et[12] + et[7]) / (dy * dy);
@@ -320,6 +334,7 @@ public final class Referenz {
                 double st = brAlter[c] < 1e8 ? Math.min(1, Math.max(0, (et - brAus) / (brAn - brAus))) : 0;
                 staerke[c] = Math.max(st, staerke[c] * Math.exp(-dt / 0.5));
             }
+        if (filterAlle > 0 && schritte % filterAlle == 0) filter();      // seit WS3p (Suche B22), wie bq_filter.comp
     }
 
     private final double[] westM = new double[4096], westP = new double[4096], westT = new double[4096];
@@ -350,6 +365,32 @@ public final class Referenz {
     private double rekQy(int i, int j, int sg) { return Q[id(i, j)] + 0.5 * sg * steigung(Q[id(i, j - 1)], Q[id(i, j)], Q[id(i, j + 1)]); }
 
     /** Erzeugungszone (Relaxation auf das Ziel) und Schwamm. */
+    /** Shapiro-Filter 4. Ordnung (f ← f − δ⁴f / 16) in x, dann in y, auf w, U, V, P, Q; nur wo die fünf Zellen nass sind (h > 0,1 m). */
+    private void filter() {
+        double[][] fe = {w, U, V, P, Q};
+        double[][] t = new double[5][nx * ny];
+        for (int j = 0; j < ny; j++)
+            for (int i = 0; i < nx; i++) {
+                int c = j * nx + i;
+                boolean ok = i >= 2 && i < nx - 2;
+                for (int k = -2; k <= 2 && ok; k++) ok = w[id(i + k, j)] - z[id(i + k, j)] > 0.1;
+                for (int q = 0; q < 5; q++) {
+                    double[] f = fe[q];
+                    t[q][c] = ok ? f[c] - (f[id(i - 2, j)] - 4 * f[id(i - 1, j)] + 6 * f[c] - 4 * f[id(i + 1, j)] + f[id(i + 2, j)]) / 16 : f[c];
+                }
+            }
+        for (int j = 0; j < ny; j++)
+            for (int i = 0; i < nx; i++) {
+                int c = j * nx + i;
+                boolean ok = periodischY || (j >= 2 && j < ny - 2);
+                for (int k = -2; k <= 2 && ok; k++) ok = t[0][id(i, j + k)] - z[id(i, j + k)] > 0.1;
+                for (int q = 0; q < 5; q++) {
+                    double[] f = t[q];
+                    fe[q][c] = ok ? f[c] - (f[id(i, j - 2)] - 4 * f[id(i, j - 1)] + 6 * f[c] - 4 * f[id(i, j + 1)] + f[id(i, j + 2)]) / 16 : f[c];
+                }
+            }
+    }
+
     private void rand(double dt) {
         double[] ziel = new double[3];
         for (int j = 0; j < ny; j++)
@@ -358,11 +399,25 @@ public final class Referenz {
                 double x = (i + 0.5) * dx, y = (j + 0.5) * dy;
                 if (feld != null && x < zone) {
                     double gam = 0.5 * (1 + Math.cos(Math.PI * x / zone));
-                    feld.ziel(x, y, zeit, feld.tiefe, anlauf, ziel);
+                    // Dispersionsfaktor des Flussziels mit der Tiefe am Ort (seit WS3j): mit der Tiefe am Rand (5,8 m statt 4,6 m
+                    // am Zonenende) war das Ziel für U, V bis 25 % zu groß; bei 0,5 m und schrägen Wellen lief Wellen 2 (Hs 2,2 m)
+                    // am Ende der Zone nach 25 s aus dem Ruder (Werkbuch Wellenstudio 5, B22)
+                    // Tiefe wie in den Dispersionsgliedern höchstens dispTiefe (seit WS3p)
+                    double dz = Math.max(0.5, s - z[c]);
+                    feld.ziel(x, y, zeit, dispTiefe > 0 ? Math.min(dz, dispTiefe) : dz, anlauf, ziel);
                     double wz = s + ziel[0];
-                    w[c] += gam * (wz - w[c]);
-                    U[c] += gam * (ziel[1] - U[c]);
-                    V[c] += gam * (ziel[2] - V[c]);
+                    // seit WS3m nur der schwingende Teil: gleitendes Mittel (mittelZeit) der Abweichung vom Ziel je Zelle; das Ziel ist
+                    // Ziel + Mittel, so bleiben Mittelwasser und Rückströmung frei. Vorher zog die Zone den Spiegel auf das Mittel 0 und
+                    // schluckte die Rückströmung, am Zonenende fiel ein Streifen trocken (Werkbuch Wellenstudio 6, B22)
+                    if (mittelfrei) {
+                        double al = Math.min(1, dt / mittelZeit);
+                        mw[c] += al * ((w[c] - wz) - mw[c]);
+                        mu[c] += al * ((U[c] - ziel[1]) - mu[c]);
+                        mv[c] += al * ((V[c] - ziel[2]) - mv[c]);
+                    }
+                    w[c] += gam * (wz + mw[c] - w[c]);
+                    U[c] += gam * (ziel[1] + mu[c] - U[c]);
+                    V[c] += gam * (ziel[2] + mv[c] - V[c]);
                 }
                 double sig = 0;
                 if (!periodischY && schwammY > 0) {
@@ -391,7 +446,8 @@ public final class Referenz {
                 int c = j * nx + i;
                 double a = 0, b = 1, cr = 0;
                 if (disp[c]) {
-                    double k1 = k1f * d[c] * d[c] / (dx * dx), k2 = d[c] * ddx[c] / (6 * dx);
+                    double dc = dispTiefe > 0 ? Math.min(d[c], dispTiefe) : d[c], gc = dispTiefe > 0 && d[c] > dispTiefe ? 0 : ddx[c];
+                    double k1 = k1f * dc * dc / (dx * dx), k2 = dc * gc / (6 * dx);
                     a = -k1 + k2;
                     b = 1 + 2 * k1;
                     cr = -k1 - k2;
@@ -414,7 +470,8 @@ public final class Referenz {
                 int c = j * nx + i;
                 double a = 0, b = 1, cr = 0;
                 if (disp[c]) {
-                    double k1 = k1f * d[c] * d[c] / (dy * dy), k2 = d[c] * ddy[c] / (6 * dy);
+                    double dc = dispTiefe > 0 ? Math.min(d[c], dispTiefe) : d[c], gc = dispTiefe > 0 && d[c] > dispTiefe ? 0 : ddy[c];
+                    double k1 = k1f * dc * dc / (dy * dy), k2 = dc * gc / (6 * dy);
                     a = -k1 + k2;
                     b = 1 + 2 * k1;
                     cr = -k1 - k2;

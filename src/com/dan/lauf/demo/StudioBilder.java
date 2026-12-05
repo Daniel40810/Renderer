@@ -34,12 +34,7 @@ public final class StudioBilder {
                     if (!wahl.isEmpty() && !(("," + wahl + ",").contains("," + k + ","))) continue;
                     Ansicht an = Ansicht.ALLE.get(k);
                     long t0 = System.nanoTime();
-                    st.hs = an.hs();
-                    st.tp = an.tp();
-                    st.spreizung = an.spreizung();
-                    st.wind = an.wind();
-                    st.stunde = an.stunde();
-                    st.bild.schwebstoff = an.schwebstoff();
+                    st.lage(an);
                     st.loeser.anfang();
                     st.feld.neu();
                     st.seegang();
@@ -62,6 +57,7 @@ public final class StudioBilder {
                     BufferedImage bild = st.standbild(b, breite, h);
                     double tBild = (System.nanoTime() - t0) * 1e-9 - tLauf;
                     BufferedImage tafel = tafel(refBild, bild, an, st);
+                    if (refBild != null) farbe(tafel, refBild, bild, k, an.name(), new File(aus, System.getProperty("studio.praefix", "WS_") + "farbe_" + k + ".csv"));
                     File f = new File(aus, System.getProperty("studio.praefix", "WS_") + k + ".png");
                     ImageIO.write(tafel, "png", f);
                     System.out.printf("%s: Vorlauf %.0f s Modellzeit in %.1f s, Bild in %.1f s, dt %.4f s -> %s%n", an.name(), vor, tLauf, tBild, st.dt(), f);
@@ -75,28 +71,117 @@ public final class StudioBilder {
                     // Suche nach Fehlern im Bild; „schaum“ macht den Schaum schwarz statt ihn wegzulassen (man sieht, wo er liegt)
                     for (String sch : System.getProperty("studio.ohne", "").split(",")) {
                         if (sch.isBlank()) continue;
-                        boolean gi = st.bild.gischtAn, ge = st.bild.gelaendeAn;
-                        double fk = st.bild.faktorKurz, as = st.bild.albedoSchaum;
+                        boolean gi = st.bild.gischtAn, ge = st.bild.gelaendeAn, ku = st.rahmen.kurve;
+                        double fk = st.bild.faktorKurz, as = st.bild.albedoSchaum, sk = st.himmel.sichtKm, bl = st.rahmen.belichtung.blenden,
+                                sa = st.rahmen.saettigung;
                         switch (sch.trim()) {
                             case "gischt" -> st.bild.gischtAn = false;
                             case "gelaende" -> st.bild.gelaendeAn = false;
                             case "kurz" -> st.bild.faktorKurz = 0;
                             case "schaum" -> st.bild.albedoSchaum = 0;
+                            case "kurve" -> st.rahmen.kurve = false;                      // seit WS4a2: linear, nur Belichtung
+                            case "dunst" -> st.himmel.sichtKm = 80;                       // seit WS4a2: klare Luft (Sicht 80 statt 30 km)
+                            case "abzug" -> {                                             // seit WS4a3: ohne Korrektur und Sättigung
+                                st.rahmen.belichtung.blenden = 0;
+                                st.rahmen.saettigung = 1;
+                            }
                             default -> { continue; }
                         }
+                        long tv = System.nanoTime();
                         BufferedImage b2 = st.standbild(b, breite, h);
-                        File f2 = new File(aus, System.getProperty("studio.praefix", "WS_") + k + "_ohne_" + sch.trim() + ".png");
-                        ImageIO.write(b2, "png", f2);
+                        String nv = System.getProperty("studio.praefix", "WS_") + k + "_ohne_" + sch.trim();
+                        File f2 = new File(aus, nv + ".png");
+                        // seit WS4a2 als Tafel mit Farbvergleich
+                        BufferedImage t2 = tafel(refBild, b2, an, st);
+                        if (refBild != null) farbe(t2, refBild, b2, k, an.name() + " ohne " + sch.trim(), new File(aus, nv + "_farbe.csv"));
+                        ImageIO.write(t2, "png", f2);
+                        System.out.printf("  (%.1f s)%n", (System.nanoTime() - tv) * 1e-9);
                         System.out.println("  ohne " + sch.trim() + " -> " + f2);
                         st.bild.gischtAn = gi;
                         st.bild.gelaendeAn = ge;
                         st.bild.faktorKurz = fk;
                         st.bild.albedoSchaum = as;
+                        st.rahmen.kurve = ku;
+                        st.himmel.sichtKm = sk;
+                        st.rahmen.belichtung.blenden = bl;
+                        st.rahmen.saettigung = sa;
                     }
                 }
             }
         }
     }
+
+    /**
+     * Felder für den Farbvergleich (seit WS4a), je Ansicht (Index wie {@link Ansicht#ALLE}) Name und Rechteck relativ zum Bild
+     * (x0, y0, x1, y1). Erster Wurf nach dem Aufbau der Fotos; die Rahmen stehen in der Tafel, damit man sieht, ob sie passen.
+     */
+    static final String[][] FELD_NAMEN = {
+        {"Himmel", "Wasser vorn", "Sand/Auflauf"},
+        {"Himmel blau", "Brandung", "Auflauf"},
+        {"Himmel", "Wasser"},
+        {"Himmel", "Front (grün)", "Schaum vorn"},
+        {"Himmel", "Wasser"},
+    };
+    static final double[][][] FELDER = {
+        {{0.25, 0.02, 0.75, 0.10}, {0.25, 0.64, 0.75, 0.74}, {0.25, 0.92, 0.75, 0.98}},
+        {{0.25, 0.30, 0.75, 0.42}, {0.25, 0.55, 0.75, 0.62}, {0.25, 0.86, 0.75, 0.94}},
+        {{0.25, 0.03, 0.75, 0.15}, {0.25, 0.60, 0.75, 0.75}},
+        {{0.25, 0.03, 0.75, 0.15}, {0.05, 0.45, 0.35, 0.65}, {0.25, 0.88, 0.75, 0.97}},
+        {{0.25, 0.03, 0.75, 0.15}, {0.25, 0.60, 0.75, 0.75}},
+    };
+
+    /** Farbvergleich (seit WS4a): mittleres sRGB je Feld in Foto und Studio, Lab (D65), ΔE76; Tabelle, CSV, Rahmen in der Tafel. */
+    static void farbe(BufferedImage tafel, BufferedImage ref, BufferedImage bild, int k, String name, File datei) throws java.io.IOException {
+        if (k >= FELDER.length) return;
+        int w = bild.getWidth(), h = bild.getHeight(), kopf = 34;
+        Graphics2D g = tafel.createGraphics();
+        g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 14));
+        StringBuilder csv = new StringBuilder("Feld;Foto_R;Foto_G;Foto_B;Studio_R;Studio_G;Studio_B;Foto_L;Foto_a;Foto_b;Studio_L;Studio_a;Studio_b;dE76\n");
+        System.out.printf("Farbe %s (Foto gegen Studio, sRGB, ΔE76):%n", name);
+        for (int f = 0; f < FELDER[k].length; f++) {
+            double[] r = FELDER[k][f];
+            double[] mf = mittel(ref, r), ms = mittel(bild, r);
+            double[] lf = lab(mf), ls = lab(ms);
+            double de = Math.sqrt(Math.pow(lf[0] - ls[0], 2) + Math.pow(lf[1] - ls[1], 2) + Math.pow(lf[2] - ls[2], 2));
+            System.out.printf(java.util.Locale.GERMANY, "  %-14s Foto %3.0f %3.0f %3.0f  Studio %3.0f %3.0f %3.0f  Lab %.0f/%.0f/%.0f gegen %.0f/%.0f/%.0f  ΔE %.0f%n",
+                    FELD_NAMEN[k][f], mf[0], mf[1], mf[2], ms[0], ms[1], ms[2], lf[0], lf[1], lf[2], ls[0], ls[1], ls[2], de);
+            csv.append(String.format(java.util.Locale.ROOT, "%s;%.0f;%.0f;%.0f;%.0f;%.0f;%.0f;%.1f;%.1f;%.1f;%.1f;%.1f;%.1f;%.1f%n", FELD_NAMEN[k][f],
+                    mf[0], mf[1], mf[2], ms[0], ms[1], ms[2], lf[0], lf[1], lf[2], ls[0], ls[1], ls[2], de));
+            int x0 = (int) (r[0] * w), y0 = (int) (r[1] * h), x1 = (int) (r[2] * w), y1 = (int) (r[3] * h);
+            g.setColor(new Color(255, 210, 0));
+            g.drawRect(x0, kopf + y0, x1 - x0, y1 - y0);
+            g.drawRect(w + 12 + x0, kopf + y0, x1 - x0, y1 - y0);
+            g.drawString(FELD_NAMEN[k][f] + String.format(java.util.Locale.GERMANY, " ΔE %.0f", de), w + 12 + x0 + 4, kopf + y0 + 15);
+        }
+        g.dispose();
+        java.nio.file.Files.writeString(datei.toPath(), csv.toString());
+    }
+
+    /** Mittleres sRGB (0..255) im Rechteck (relativ) eines Bilds, das auf die Größe skaliert gedacht ist. */
+    static double[] mittel(BufferedImage b, double[] r) {
+        int x0 = (int) (r[0] * b.getWidth()), y0 = (int) (r[1] * b.getHeight()), x1 = (int) (r[2] * b.getWidth()), y1 = (int) (r[3] * b.getHeight());
+        double[] s = new double[3];
+        long n = 0;
+        for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+            int p = b.getRGB(x, y);
+            s[0] += (p >> 16) & 255; s[1] += (p >> 8) & 255; s[2] += p & 255;
+            n++;
+        }
+        for (int i = 0; i < 3; i++) s[i] /= Math.max(1, n);
+        return s;
+    }
+
+    /** sRGB (0..255) nach CIE Lab (D65). */
+    static double[] lab(double[] rgb) {
+        double[] l = new double[3];
+        for (int i = 0; i < 3; i++) { double c = rgb[i] / 255.0; l[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+        double X = (0.4124 * l[0] + 0.3576 * l[1] + 0.1805 * l[2]) / 0.95047, Y = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2],
+                Z = (0.0193 * l[0] + 0.1192 * l[1] + 0.9505 * l[2]) / 1.08883;
+        double fx = fl(X), fy = fl(Y), fz = fl(Z);
+        return new double[] {116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)};
+    }
+
+    private static double fl(double t) { return t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16.0 / 116; }
 
     /**
      * Profil quer zum Strand (seit WS3a, Werkbuch Wellenstudio 3): rechnet weitere {@code sekunden} Modellzeit und liest alle

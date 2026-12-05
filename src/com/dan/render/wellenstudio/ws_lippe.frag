@@ -23,7 +23,7 @@ void main() {
     vec3 Lr = ansicht(ansichtT, normalize(r), hw.sonne.w);
     // durch die Haut: Licht von hinten (Sonne vorwärts gestreut, Himmel), grün nach dem Schwebstoff
     float sb = optik.w;
-    vec3 tint = mix(vec3(0.20, 0.62, 0.46), vec3(0.42, 0.52, 0.22), sb);
+    vec3 tint = mix(vec3(0.20, 0.62, 0.46), vec3(0.46, 0.50, 0.20), smoothstep(0.1, 0.6, sb));   // wie ws_wasser.frag (WS4a3)
     float vorwaerts = pow(clamp(dot(-v, l) * 0.5 + 0.5, 0.0, 1.0), 3.0);
     vec3 Lt = tint * (0.10 * Es * (0.25 + 2.0 * vorwaerts) * max(0.05, l.y) + 0.16 * himmelE(normalize(vec3(-n.x, 0.6, -n.z))));
     vec3 L = F * Lr + (1.0 - F) * Lt;
