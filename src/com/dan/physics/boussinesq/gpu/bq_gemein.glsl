@@ -13,7 +13,8 @@ layout(std430, binding = 2) buffer FlaechenY { float FY[]; };
 layout(std430, binding = 3) readonly buffer Wellen { vec4 WK[]; };
 
 layout(push_constant) uniform Kopf {
-    int nx, ny, n, flags;              // flags: 1 periodisch in y, 2 Dispersion an
+    int nx, ny, n, flags;              // flags: 1 periodisch in y, 2 Dispersion an; 4/8 Kreuzglieder (Suche B22); 16/32 Brechen, 64 MC
+                                       // (WSF58, nur Messung); 128 alte Rekonstruktion (WSF60)
     float dx, dy, dt, s;               // Gitter, Schritt, Ruhewasserspiegel (m NHN)
     float a0, a1, a2, b0;              // Adams-Bashforth: E, F, G; b0/b1 für die verzögerten Kreuzglieder
     float b1, manning, zone, dispTiefe; // Reibung, Breite der Erzeugungszone (m), größte Tiefe in der Dispersion (0: ohne; WS3o)
@@ -53,24 +54,43 @@ float minmod3(float a, float b, float c) {
     if (a < 0.0 && b < 0.0 && c < 0.0) return max(a, max(b, c));
     return 0.0;
 }
-float steigung(float l, float m, float r) { return minmod3(THETA * (m - l), 0.5 * (r - l), THETA * (r - m)); }
+// seit WSF58c (nur zur Messung): flags 64 = Begrenzer MC (θ = 2) statt θ = THETA – ist die Dämpfung der Wellen die des Begrenzers?
+float steigung(float l, float m, float r) {
+    float th = (K.flags & 64) != 0 ? 2.0 : THETA;
+    return minmod3(th * (m - l), 0.5 * (r - l), th * (r - m));
+}
 
 float geschw(float h, float q) {
     float h4 = h * h * h * h;
     return h < H_TROCKEN ? 0.0 : 1.41421356 * h * q / sqrt(h4 + max(h4, EPS));
 }
 
-// Rekonstruktion von (w, h, Normalfluss, Tangentialfluss) am Rand der Zelle (i, j); ax = Achse (0 x, 1 y), sg = +1 / −1
+// Wert am Rand der Zelle aus fünf Werten längs der Achse (seit WSF60, Werkbuch Wellenstudio 21, WSF62 A; wie Referenz.rek5): wo die
+// Dispersion gilt (glatt), MUSCL 4. Ordnung nach Yamamoto und Daiguji (κ = 1/3) ohne Begrenzer, sonst θ = 1,3 wie bisher
+float rek5(float m2, float m1, float c0, float p1, float p2, float sg, bool glatt) {
+    if (!glatt) return c0 + 0.5 * sg * steigung(m1, c0, p1);
+    float dmm = m1 - m2, dm = c0 - m1, dp = p1 - c0, dpp = p2 - p1;
+    float sm = dm - (dp - 2.0 * dm + dmm) / 6.0, sp = dp - (dpp - 2.0 * dp + dm) / 6.0;
+    return sg > 0.0 ? c0 + (sm + 2.0 * sp) / 6.0 : c0 - (2.0 * sm + sp) / 6.0;
+}
+
+// Rekonstruktion von (w, h, Normalfluss, Tangentialfluss) am Rand der Zelle (i, j); ax = Achse (0 x, 1 y), sg = +1 / −1.
+// Seit WSF60 aus fünf Zellen; flags 128 = alt (überall θ = 1,3, wie bis WSF59; Loeser.rekAlt)
 vec4 rek(int i, int j, int ax, float sg) {
     int di = ax == 0 ? 1 : 0, dj = ax == 0 ? 0 : 1;
-    int cl = id(i - di, j - dj), cm = id(i, j), cr = id(i + di, j + dj);
-    float wl = sf(F_W, cl), wm = sf(F_W, cm), wr = sf(F_W, cr);
-    float hl = wl - sf(F_Z, cl), hm = wm - sf(F_Z, cm), hr = wr - sf(F_Z, cr);
+    int c[5];
+    for (int k = 0; k < 5; k++) c[k] = id(i + (k - 2) * di, j + (k - 2) * dj);
     int fn = ax == 0 ? F_P : F_Q, ft = ax == 0 ? F_Q : F_P;
-    float nl = sf(fn, cl), nm = sf(fn, cm), nr = sf(fn, cr);
-    float tl = sf(ft, cl), tm = sf(ft, cm), tr = sf(ft, cr);
-    return vec4(wm + 0.5 * sg * steigung(wl, wm, wr), max(0.0, hm + 0.5 * sg * steigung(hl, hm, hr)),
-                nm + 0.5 * sg * steigung(nl, nm, nr), tm + 0.5 * sg * steigung(tl, tm, tr));
+    float wv[5], hv[5], nv[5], tv[5];
+    for (int k = 0; k < 5; k++) {
+        wv[k] = sf(F_W, c[k]);
+        hv[k] = wv[k] - sf(F_Z, c[k]);
+        nv[k] = sf(fn, c[k]);
+        tv[k] = sf(ft, c[k]);
+    }
+    bool glatt = (K.flags & 128) == 0 && sf(F_DISP, c[2]) > 0.5;
+    return vec4(rek5(wv[0], wv[1], wv[2], wv[3], wv[4], sg, glatt), max(0.0, rek5(hv[0], hv[1], hv[2], hv[3], hv[4], sg, glatt)),
+                rek5(nv[0], nv[1], nv[2], nv[3], nv[4], sg, glatt), rek5(tv[0], tv[1], tv[2], tv[3], tv[4], sg, glatt));
 }
 
 // Fluss über eine Fläche (Kurganov-Petrova, hydrostatische Rekonstruktion): Masse, Normalimpuls links, rechts, tangential

@@ -22,8 +22,9 @@ layout(push_constant) uniform P {
     float kappe, hsK, s, zeit;      // seit WH1b: Anteil der Schaumkronen aus dem Wind (0 aus), Hs (m), Ruhewasser (m NHN), Zeit (s, mod 3600)
     vec2 richt;                     // seit WH1b: Laufrichtung des Seegangs (ξ, ζ)
     float cPhase, zoneRand;         // seit WH1b: Phasengeschwindigkeit (m/s); seit WH1c Breite der Erzeugungszone (m, 0: ohne)
-    float schwelleK, tauK, tauAltK, frei1; // seit WH1d: Mitte der Flanke der Flecken der Schaumkronen (aus kappe; bis WH4b ihr Fuß),
-                                           // ihre Lebensdauer (s); seit WH4c: Zeit des alten Schaums aus Schaumkronen (s)
+    float schwelleK, tauK, tauAltK, kammFlach; // seit WH1d: Mitte der Flanke der Flecken der Schaumkronen (aus kappe; bis WH4b ihr
+                                           // Fuß), ihre Lebensdauer (s); seit WH4c: Zeit des alten Schaums aus Schaumkronen (s); seit
+                                           // WSF53: Gewicht der Schaumkronen, wo das Wasser flach ist (Mittel über eine Welle; 1 wie bis WSF26f)
 } K;
 // seit WH1b: Wertrauschen für die Flecken der Schaumkronen
 float hashK(vec2 p) {
@@ -97,6 +98,7 @@ void main() {
     // Kamm). Im gesättigten Flachen bricht jede Welle; der Löser meldet das nur zeitweise (Profil WS3a: 5–15 %). Nur für die
     // Walze im Bild (B.w), nicht für das Gedächtnis – in WS1c machte dasselbe als Schaumquelle die ganze Zone weiß [G]
     float weissV = 0.0, lageF = 1.0;                                  // lageF: Lage auf der Front (0 Tal, 1 Kamm; seit WS5g)
+    bool flach = true;                                                // seit WSF53: keine Lage auf der Welle bestimmt
     {
         float gl0 = length(vec2(gx, gy));
         if (h > 0.03 && gl0 > 0.02) {
@@ -112,6 +114,7 @@ void main() {
             // seit WS3d weicher (H/d 0,35 → 0,6, Gefälle 0,03 → 0,1): die Fronten des Lösers sind bei 0,5 m flacher als echte
             weissV = smoothstep(0.35, 0.6, H0 / dd0) * smoothstep(0.03, 0.1, gl0) * smoothstep(0.2, 0.45, lage0) * (1.0 - smoothstep(0.85, 1.0, lage0));
             lageF = lage0;
+            flach = false;
             weissV *= K.weissFaktor;
         }
     }
@@ -161,7 +164,11 @@ void main() {
         // volle Höhe haben, und am Japsand (Dünung 9,6 s, Hs 0,33 m) gab es keine [G]
         float kappe = 0.0;
         if (K.kappe > 1e-4 && h > 0.3) {
-            float kammK = mix(0.3, 1.0, smoothstep(0.35, 0.85, lageF));
+            // seit WSF53 (Werkbuch Wellenstudio 18): Wo das Wasser flach ist (|∇η| bis 0,02 oder unter 3 cm tief), bleibt lageF 1
+            // (Kamm), und die Schaumkronen lagen dort in voller Stärke – in den Schwämmen an den Seiten (Westspitze: 82 % flach,
+            // Hs 0,28 m gegen 1,11 m in der Mitte, frischer Schaum 31 % gegen 26 %) und an der Hanswarft überall (84–98 % flach).
+            // Dort jetzt das Mittel von kammK über eine Sinuswelle (0,60), weil die Lage auf der Welle nicht bekannt ist [G]
+            float kammK = flach ? K.kammFlach : mix(0.3, 1.0, smoothstep(0.35, 0.85, lageF));
             vec2 pk = vec2(float(i) * K.dx, float(j) * K.dy) - K.richt * K.cPhase * K.zeit;
             float m = kappeWert(pk, K.zeit / max(K.tauK, 0.5));
             // seit WH4c: Flanke 0,06 unter und 0,02 über der Mitte – ein dichter Kern (35–45 % der Fläche), außen ein weicher Saum,

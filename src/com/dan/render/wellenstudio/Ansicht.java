@@ -53,11 +53,28 @@ import java.util.List;
  *                  R ×1,12 / B ×2,34 (Wasser), im Mittel R ×1,43 / B ×2,23; aus dem HDR-Bild nachgerechnet trifft R ×1,45 / B ×1,9
  *                  beide Felder am besten (ΔE 24 und 9 statt 30 und 23). Ein Abgleich für beide geht nicht ganz: Im Foto ist der
  *                  Himmel viel röter als das Wasser, in der Szene fast gleich [G]
+ * @param wolken    Wolken der Ansicht (seit WS4b, Werkbuch Wellenstudio 23, WSF12 A): Wetterlage für das Wetterbild der Anwendung
+ *                  (render.wetter) im Messwerkzeug. Wellen 1, 3, 4 und 5 zeigen heiteren Himmel ohne Wolken ({@link Wolken#KEINE});
+ *                  Wellen 2 Herbststurm: über der Kimm eine dunkle Decke aus Haufen und Schichtwolken mit Lücken [G]. Seit WS4b2
+ *                  Rückseitenwetter: Schauerwolken (Cumulonimbus, Bedeckung 0,55), die Sonne in einer Lücke, klare Luft (Sicht 80
+ *                  statt 30 km): Im Foto steht die Brandung hell in der Sonne vor dunklen Wolken und tiefblauen Lücken (Lauf WS4b1:
+ *                  mit der Sonne gedämpft wie unter der mittleren Decke war die Brandung gegen den Himmel dreimal zu dunkel) [G]
  */
 public record Ansicht(String name, String referenz, double vorUfer, double laengs, double augenhoehe, double seitlich, double neigung,
                       double bildwinkel, double hs, double tp, double wind, double stunde, double schwebstoff, double spreizung,
                       java.time.LocalDate datum, double sichtKm, double blenden, double saettigung, double wasserstand, String ort,
-                      double wbRot, double wbBlau) {
+                      double wbRot, double wbBlau, Wolken wolken) {
+
+    /**
+     * Wolken einer Ansicht (seit WS4b): Bedeckung 0 … 1, Art wie {@code Wetterwerte.art} (0 Cumulus, 1 Stratocumulus, 2 Stratus,
+     * 3 Nimbostratus, 4 Cumulonimbus), hohe Wolken 0 … 1, Basis und Obergrenze (m), Regen (mm/h); seit WS4b2 {@code sonneFrei}: die
+     * Sonne scheint durch eine Lücke auf den Ort (der Himmel schwächt sie nicht um die mittlere Durchlässigkeit der Decke). Alle
+     * Werte gesetzt [G].
+     */
+    public record Wolken(double bedeckung, int art, double hoch, double basis, double obergrenze, double regen, boolean sonneFrei) {
+        public static final Wolken KEINE = new Wolken(0, 0, 0, 1200, 2400, 0, false);
+        public boolean an() { return bedeckung > 0 || hoch > 0; }
+    }
 
     /** Orte der Ansichten (seit WS5c): der gerade Strand mit zwei Sandbänken, der steile Strand mit Shorebreak. */
     public static final String GERADE = "gerade", STEIL = "steil";
@@ -69,12 +86,12 @@ public record Ansicht(String name, String referenz, double vorUfer, double laeng
 
 
     public static final List<Ansicht> ALLE = List.of(
-            new Ansicht("Wellen 1 – Brandung, mehrere Linien", "Wellen1.png", 8, 0.5, 2.0, 0, -3.6, 10, 1.6, 7, 12, 13.5, 0.55, 40, java.time.LocalDate.of(2026, 7, 20), 80, 0, 1.6, -0.5, GERADE, 1, 1),
-            new Ansicht("Wellen 2 – Sturmflut, breite Brandung", "Wellen2.png", 6, 0.35, 1.7, 3, -1.2, 14, 2.2, 8, 18, 15.0, 0.6, 25, java.time.LocalDate.of(2026, 10, 10), 30, 0, 1.2, 1.5, GERADE, 1, 1),
-            new Ansicht("Wellen 3 – grüne Kämme", "Wellen3.png", 6, 0.62, 1.7, 20, -5.6, 36, 1.4, 6.5, 11, 16.0, 0.5, 50, java.time.LocalDate.of(2026, 8, 15), 80, 1.0, 1.0, 0, STEIL, 1, 1),
-            new Ansicht("Wellen 4 – Lippe (Tele)", "Wellen4.png", 0.5, 0.45, 1.3, 0, -2.2, 12, 1.5, 8, 10, 15.5, 0.45, 60, java.time.LocalDate.of(2026, 7, 20), 80, 0, 1.5, 0, STEIL, 1, 1),
-            new Ansicht("Wellen 5 – Abendlicht", "Wellen5.png", 8, 0.55, 1.6, -20, -12.6, 32, 1.0, 7, 6, 18.05, 0.4, 50, java.time.LocalDate.of(2026, 10, 10), 30, 0, 1.3, 0, STEIL, 1.45, 1.9),
-            new Ansicht("Überblick", null, 40, 0.5, 18, 0, -12, 60, 1.6, 7, 12, 14.0, 0.5, 40, java.time.LocalDate.of(2026, 7, 20), 30, 0, 1.0, 0, GERADE, 1, 1));
+            new Ansicht("Wellen 1 – Brandung, mehrere Linien", "Wellen1.png", 8, 0.5, 2.0, 0, -3.6, 10, 1.6, 7, 12, 13.5, 0.55, 40, java.time.LocalDate.of(2026, 7, 20), 80, 0, 1.6, -0.5, GERADE, 1, 1, Wolken.KEINE),
+            new Ansicht("Wellen 2 – Sturmflut, breite Brandung", "Wellen2.png", 6, 0.35, 1.7, 3, -1.2, 14, 2.2, 8, 18, 15.0, 0.6, 25, java.time.LocalDate.of(2026, 10, 10), 80, 0, 1.2, 1.5, GERADE, 1, 1, new Wolken(0.55, 4, 0.2, 800, 6800, 0, true)),
+            new Ansicht("Wellen 3 – grüne Kämme", "Wellen3.png", 6, 0.62, 1.7, 20, -5.6, 36, 1.4, 6.5, 11, 16.0, 0.5, 50, java.time.LocalDate.of(2026, 8, 15), 80, 1.0, 1.0, 0, STEIL, 1, 1, Wolken.KEINE),
+            new Ansicht("Wellen 4 – Lippe (Tele)", "Wellen4.png", 0.5, 0.45, 1.3, 0, -2.2, 12, 1.5, 8, 10, 15.5, 0.45, 60, java.time.LocalDate.of(2026, 7, 20), 80, 0, 1.5, 0, STEIL, 1, 1, Wolken.KEINE),
+            new Ansicht("Wellen 5 – Abendlicht", "Wellen5.png", 8, 0.55, 1.6, -20, -12.6, 32, 1.0, 7, 6, 18.05, 0.4, 50, java.time.LocalDate.of(2026, 10, 10), 30, 0, 1.3, 0, STEIL, 1.45, 1.9, Wolken.KEINE),
+            new Ansicht("Überblick", null, 40, 0.5, 18, 0, -12, 60, 1.6, 7, 12, 14.0, 0.5, 40, java.time.LocalDate.of(2026, 7, 20), 30, 0, 1.0, 0, GERADE, 1, 1, Wolken.KEINE));
 
     /** Der Blick dieser Ansicht über einem Ort (UTM 32), beim Wasserstand der Ansicht. */
     public Blick blick(Ort o) { return blick(o, wasserstand); }

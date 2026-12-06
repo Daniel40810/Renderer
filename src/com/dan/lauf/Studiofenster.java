@@ -224,7 +224,10 @@ public final class Studiofenster implements AutoCloseable {
         if (s == null && (jetzt - versuchNs) * 1e-9 >= WARTEN_S) setzen = true;
         if (s != null && !setzen && !verankert && (jetzt - pruefNs) * 1e-9 >= 1) {
             pruefNs = jetzt;
-            double[] u = uferImBlick(b, q);
+            // seit WSF26j: derselbe Ort wie beim Setzen (ortImBlick). Bis WSF26i prüfte hier das Ufer selbst; lag es weiter als
+            // UFER_WEIT voraus, lag das Rechteck aber um den Ort VORAUS m voraus, das Ufer also nie im inneren Feld – das Fenster
+            // wurde alle NEU_S s neu gesetzt (Japsand: 37-mal in der Prüfung, die Modellzeit kam nie über 8 s)
+            double[] u = ortImBlick(b, q);
             if (u != null && !innen(s.ort, u[0], u[1]) && (jetzt - gesetztNs) * 1e-9 >= NEU_S) setzen = true;
         }
         if (setzen) {
@@ -254,8 +257,125 @@ public final class Studiofenster implements AutoCloseable {
             eigeneVorher = eigeneWerte;
             lage(q, false);
         }
+        kronenNachfuehren(s);                                                 // seit WSF56
         offen += Math.max(0, Math.min(0.1, dtUhr));
         vergleichLaden();
+    }
+
+    // ------------------------------------------------------------------ seit WSF56: Schaumkronen auf W nachführen
+
+    /**
+     * Seit WSF56 A (Werkbuch Wellenstudio 19): Die feste Eichung der Flecken (0,3 W, WH1g) trifft W nicht an jedem Ort (WSF26g:
+     * Japsand 3,3 % gegen W 4,6 %, Westspitze 21 gegen 14 %). Nach dem Setzen misst das Fenster ab {@link #KRONEN_AB_S} s
+     * Modellzeit alle {@link #KRONEN_SCHRITT_S} s in der Mitte (ohne Erzeugungszone + 10 m, ohne Seitenbänder + 40 m, bis 20 m vor
+     * das Ufer, über 0,3 m tief) den Anteil der nassen Zellen mit frischem Schaum über 0,3 aus Schaumkronen und stellt
+     * {@code Studiofeld.kappenFaktor} nach, bis er W auf ± {@link #KRONEN_TOL} trifft; zweimal getroffen heißt eingeschwungen,
+     * dann prüft es alle {@link #KRONEN_HALTEN_S} s. Jede Messung liest das Feld vom Gerät (wartet auf die Grafik). Seit WSF26j
+     * ab 5 s alle 1,5 s (WSF26h: 8 s, 2 s – im feinen Fenster läuft die Modellzeit langsamer, am Rand des Japsands reichten
+     * 30 s nicht) und geglättet (Mittel aus dieser und der vorigen Messung; an der Hanswarft pendelte es fein 8-mal). [G]
+     */
+    public static final double KRONEN_AB_S = 5, KRONEN_SCHRITT_S = 1.5, KRONEN_HALTEN_S = 10, KRONEN_TOL = 0.2;
+    /** Seit WSF56: Nachführen an (aus: die feste Eichung, Faktor 1). */
+    public volatile boolean kronenAn = !"aus".equals(System.getProperty("studio.kronen"));
+    /** Seit WSF56: zuletzt gemessener Anteil, Zahl der Messungen und der Änderungen, eingeschwungen, Zeit für das Lesen (ms). */
+    public volatile double kronenGemessen = Double.NaN, kronenMs;
+    public volatile int kronenMessungen, kronenSchritte;
+    public volatile boolean kronenEingeschwungen;
+    private Wellenstudio kronenFuer;
+    private double kronenNaechste, kronenStand = Double.NaN, kronenGlatt = Double.NaN;
+    private int kronenTreffer;
+    private int[] kronenZellen;
+
+    /** Seit WSF26i: Aufrufe des Nachführens und der Grund, aus dem es zuletzt nicht gemessen hat (zur Prüfung). */
+    public volatile int kronenAufrufe;
+    public volatile String kronenGrund = "–";
+
+    private void kronenNachfuehren(Wellenstudio s) {
+        kronenAufrufe++;
+        if (kronenFuer != s) {                                              // neu gesetzt: von vorn
+            kronenFuer = s;
+            kronenNaechste = KRONEN_AB_S;
+            kronenTreffer = 0;
+            kronenMessungen = 0;
+            kronenSchritte = 0;
+            kronenEingeschwungen = false;
+            kronenGemessen = Double.NaN;
+            kronenGlatt = Double.NaN;
+            kronenMs = 0;
+            kronenZellen = null;
+        }
+        double W = s.feld.kappe;
+        if (!kronenAn) {
+            s.feld.kappenFaktor = 1;
+            kronenGrund = "aus";
+            return;
+        }
+        if (W < 1e-3 || s.loeser.zeit < kronenNaechste) {
+            kronenGrund = String.format(Locale.GERMAN, "W %.4f, Modellzeit %.1f s, nächste Messung %.1f s", W, s.loeser.zeit, kronenNaechste);
+            return;
+        }
+        long t0 = System.nanoTime();
+        if (kronenZellen == null || Math.abs(kronenStand - s.wasserstand) > 0.1) {
+            kronenZellen = kronenMitte(s);
+            kronenStand = s.wasserstand;
+        }
+        g.ruhe();
+        float[] bf = s.feld.schaum();
+        int n = 0, k = 0;
+        for (int c : kronenZellen) {
+            if (bf[4 * c + 2] < 1f) continue;                                 // nass: Nässe 1 … 2 (1 + Anteil aus Schaumkronen)
+            n++;
+            if (bf[4 * c] > 0.3f && bf[4 * c + 2] - 1f >= 0.5f) k++;
+        }
+        kronenMs += (System.nanoTime() - t0) * 1e-6;
+        kronenMessungen++;
+        if (n < 200) {
+            kronenNaechste = s.loeser.zeit + KRONEN_SCHRITT_S;
+            kronenGrund = String.format(Locale.GERMAN, "nur %d nasse Zellen in der Mitte (von %d)", n, kronenZellen.length);
+            return;
+        }
+        double m0 = (double) k / n;
+        double m = kronenGlatt = Double.isNaN(kronenGlatt) ? m0 : 0.5 * (m0 + kronenGlatt);   // seit WSF26j geglättet
+        kronenGemessen = m;
+        if (Math.abs(m / W - 1) <= KRONEN_TOL) kronenTreffer++;
+        else {
+            kronenTreffer = 0;
+            double q = m > 0 ? Math.pow(W / m, 0.7) : 2;
+            s.feld.kappenFaktor = Math.max(0.2, Math.min(5, s.feld.kappenFaktor * Math.max(0.5, Math.min(2, q))));
+            kronenSchritte++;
+            kronenGlatt = Double.NaN;                                         // nach einer Änderung neu mitteln
+        }
+        kronenEingeschwungen = kronenTreffer >= 2;
+        kronenNaechste = s.loeser.zeit + (kronenEingeschwungen ? KRONEN_HALTEN_S : KRONEN_SCHRITT_S);
+    }
+
+    /** Seit WSF56: die Zellen der Mitte, in denen gemessen wird. */
+    private int[] kronenMitte(Wellenstudio s) {
+        Ort o = s.ort;
+        double lx = o.nx * o.dx, ly = o.ny * o.dy, seite = o.periodischY ? -40 : s.loeser.schwammY;
+        double x0 = s.loeser.zone + 10, x1 = offenFenster ? lx - s.loeser.schwammOst - 20 : Math.min(lx, o.ufer) - 20;
+        int[] r = new int[o.nx * o.ny];
+        int n = 0;
+        for (int j = 0; j < o.ny; j++) {
+            double ze = (j + 0.5) * o.dy;
+            if (Math.min(ze, ly - ze) < seite + 40) continue;
+            for (int i = 0; i < o.nx; i++) {
+                double xi = (i + 0.5) * o.dx;
+                if (xi < x0 || xi > x1) continue;
+                if (!(o.boden(xi, ze) < s.wasserstand - 0.3)) continue;
+                r[n++] = j * o.nx + i;
+            }
+        }
+        return java.util.Arrays.copyOf(r, n);
+    }
+
+    /** Seit WSF56: Stand des Nachführens als Text. */
+    public String kronenText() {
+        Wellenstudio s = st;
+        if (s == null) return "kein Fenster";
+        return String.format(Locale.GERMAN, "W %.1f %%, gemessen %.1f %%, Faktor %.2f; %d Messungen, %d Änderungen, %s; Lesen zusammen %.0f ms (%.1f ms je Messung); %d Aufrufe, Modellzeit %.1f s, %d-mal gesetzt; zuletzt ohne Messung: %s",
+                100 * s.feld.kappe, 100 * kronenGemessen, s.feld.kappenFaktor, kronenMessungen, kronenSchritte, kronenEingeschwungen ? "eingeschwungen" : "nicht eingeschwungen",
+                kronenMs, kronenMs / Math.max(1, kronenMessungen), kronenAufrufe, s.loeser.zeit, gesetzt, kronenGrund);
     }
 
     /** In den Ablauf des Bilds, vor dem Rahmen: die Schritte des Lösers für die offene Zeit und die Felder des Bilds. */
@@ -301,8 +421,13 @@ public final class Studiofenster implements AutoCloseable {
         boolean of = offenFenster;
         s.bild.bandSeite = s.loeser.schwammY;
         s.bild.bandOst = of ? s.loeser.schwammOst : 0;
+        // seit WSF26 (L7): die Lippe blendet am Rand aus wie die Auflage (ws_kamm.comp)
+        s.feld.bandSee = Math.max(0.5, s.bild.band);
+        s.feld.bandSeite = Math.max(0.5, s.bild.bandSeite);
+        s.feld.bandOst = Math.max(0, s.bild.bandOst);
+        // seit WSF52 (Werkbuch Wellenstudio 18): Wert 13 die Breite der Erzeugungszone; über ihr bleibt der Schaum der App stehen
         z.werte.put(BILD, new double[] {o.ost0, o.nord0, exO, exN, eyO, eyN, o.dx, o.nx, o.ny, s.wasserstand, s.loeser.zeit, 0.01,
-                ART_SCHAUM | ART_BAENDER | (of ? ART_OST : 0)});
+                ART_SCHAUM | ART_BAENDER | (of ? ART_OST : 0), s.loeser.zone});
         z.werte.put(FENSTER, new double[] {o.ost0, o.nord0, exO, exN, eyO, eyN, o.nx * o.dx, o.ny * o.dy});
         abgelegt = p;
     }
@@ -435,6 +560,27 @@ public final class Studiofenster implements AutoCloseable {
     }
 
     /** Baut das Rechteck am Ufer im Blick (Faden der Bilder; die Karte ruht dabei). */
+    /**
+     * Seit WSF26j: der Ort im Blick, um den das Rechteck liegt – das Ufer im Blick ({@link #uferImBlick}); liegt es weiter als
+     * {@link #UFER_WEIT} voraus oder hinter dem Auge, der Ort {@link #VORAUS} m voraus (Art 3, offenes Wasser). Setzen und
+     * Prüfen nehmen denselben Ort.
+     */
+    static double[] ortImBlick(Blick b, Quellen q) {
+        double[] u = uferImBlick(b, q);
+        return u == null ? null : vorausWennWeit(u, b);
+    }
+
+    /** Das Ufer u, oder der Ort {@link #VORAUS} m voraus, wenn es weiter als {@link #UFER_WEIT} voraus oder hinter dem Auge liegt. */
+    static double[] vorausWennWeit(double[] u, Blick b) {
+        // seit WH1b: ein Ufer weiter als UFER_WEIT voraus oder hinter dem Auge zählt nicht – dann liegt das Rechteck um das, was
+        // man vor sich sieht (WH1: am Japsand lag es 770 m voraus hinter einer Sandbank, das Auge außerhalb)
+        if ((u[3] == 1 || u[3] == 2) && Math.hypot(u[0] - b.ost, u[1] - b.nord) > UFER_WEIT) {
+            double r = Math.toRadians(b.richtung);
+            u = new double[] {b.ost + VORAUS * Math.sin(r), b.nord + VORAUS * Math.cos(r), u[2], 3};
+        }
+        return u;
+    }
+
     private void setze(Blick b, Quellen q) {
         double[] u = uferImBlick(b, q);
         if (u == null) {
@@ -453,12 +599,7 @@ public final class Studiofenster implements AutoCloseable {
             return;
         }
         ws += aufschlag;
-        // seit WH1b: ein Ufer weiter als UFER_WEIT voraus oder hinter dem Auge zählt nicht – dann liegt das Rechteck um das, was
-        // man vor sich sieht (WH1: am Japsand lag es 770 m voraus hinter einer Sandbank, das Auge außerhalb)
-        if ((u[3] == 1 || u[3] == 2) && Math.hypot(u[0] - b.ost, u[1] - b.nord) > UFER_WEIT) {
-            double r = Math.toRadians(b.richtung);
-            u = new double[] {b.ost + VORAUS * Math.sin(r), b.nord + VORAUS * Math.cos(r), u[2], 3};
-        }
+        u = vorausWennWeit(u, b);                                           // seit WSF26j wie ortImBlick (Wasserstand am Ufer wie bisher)
         boolean offenesWasser = u[3] == 3;
         // seit WH1b: +ξ in die Richtung, in die der Seegang am Ort läuft (ohne Seegang: mit dem Wind), so liegt die
         // Erzeugungszone immer auf der Seite, von der die Wellen kommen; erst wenn dort kein Wasser ist, wie bis WH1 nach
@@ -603,6 +744,9 @@ public final class Studiofenster implements AutoCloseable {
         o.walzeVoll = 0.7 + 0.25 * st01;
         o.schaumHalt = 1 - 0.5 * st01;
         o.weissBrandung = 1 - st01;
+        // seit WSF26 (WSF43 A): Brechertyp nach Battjes aus derselben Iribarren-Zahl; nur der Sturzbrecher wirft eine Lippe
+        o.brecher = com.dan.core.szene.Brecherform.typ(ir);
+        s.feld.brecher = o.brecher;
         s.feld.hsKappe = Math.max(0.1, s.hs);
         s.feld.wasserstand = s.wasserstand;
         s.feld.kappenRichtung = s.richtung;

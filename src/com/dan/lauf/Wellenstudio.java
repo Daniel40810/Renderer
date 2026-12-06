@@ -17,6 +17,8 @@ import com.dan.render.wellenstudio.Ort;
 import com.dan.render.wellenstudio.Studiobild;
 import com.dan.render.wellenstudio.Studiofeld;
 import com.dan.render.wellenstudio.Vergleich;
+import com.dan.render.wetter.Wetterbild;
+import com.dan.render.wetter.Wetterwerte;
 import java.awt.image.BufferedImage;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -44,6 +46,13 @@ public final class Wellenstudio implements AutoCloseable {
     public final Rahmen rahmen;
     /** Das Referenzfoto über dem Bild (nur im Fenster). */
     public final Vergleich vergleich;
+    /**
+     * Seit WS4b (Werkbuch Wellenstudio 23, WSF12 A): das Wetterbild der Anwendung (render.wetter: Wolken, Dunst, Vorhänge) und
+     * seine Werte, nur ohne Einbettung (eingebettet bringt die Anwendung ihr Wetter selbst mit). Die Wolken setzt {@link #lage}
+     * aus {@link Ansicht#wolken()}; ohne Wolken ist es aus und der Himmel wie vorher.
+     */
+    public final Wetterbild wetter;
+    public final Wetterwerte wetterwerte;
     private Bild ausgabe;
     private final List<Bildteil> teile;
 
@@ -90,7 +99,7 @@ public final class Wellenstudio implements AutoCloseable {
         // rund 10 %, Tp 5 rund 20 %); in der Brandung genau
         loeser.dispTiefe = 4 * Math.min(ort.dx, ort.dy);
         feld = new Studiofeld(g, konto, loeser.zustand, loeser.nx, loeser.ny, loeser.dx, loeser.dy, loeser.periodischY);
-        bild = new Studiobild(g, konto, feld.feld);
+        bild = new Studiobild(g, konto, feld);                                // seit WSF26 mit Kämmen und Form der Lippe
         bild.ort = ort;
         if (eingebettet) {
             bild.eingebettet = true;
@@ -100,13 +109,17 @@ public final class Wellenstudio implements AutoCloseable {
             himmel = null;
             rahmen = null;
             vergleich = null;
+            wetterwerte = null;
+            wetter = null;
             teile = List.of();
         } else {
             himmel = new Himmel(g, konto);
             rahmen = new Rahmen(g, konto, breite, hoehe);
             rahmen.belichtung.spitzlicht = true;                           // seit WS5a (WSF17 A): wie ein Fotograf
             vergleich = new Vergleich(g, konto);
-            teile = List.of(bild, himmel);
+            wetterwerte = new Wetterwerte();
+            wetter = new Wetterbild(g, konto, wetterwerte);
+            teile = List.of(bild, himmel, wetter);                        // seit WS4b: das Wetter nach dem Himmel
         }
         seegang();
     }
@@ -128,6 +141,7 @@ public final class Wellenstudio implements AutoCloseable {
             rahmen.belichtung.blenden = an.blenden();
             rahmen.saettigung = an.saettigung();
             rahmen.weiss = new double[] {an.wbRot(), 1, an.wbBlau()};          // seit WS4d (WSF24 A)
+            wolken(an.wolken());                                            // seit WS4b
         }
         if (wasserstand != an.wasserstand()) {                          // seit WS5a je Ansicht (Sturmflut)
             wasserstand = an.wasserstand();
@@ -164,6 +178,7 @@ public final class Wellenstudio implements AutoCloseable {
         feld.weissFaktor = ort.weissBrandung;                            // seit WS5h je Ort
         feld.walzeAb = ort.walzeAb;                                       // seit WS4d je Ort (WSF25 A)
         feld.walzeVoll = ort.walzeVoll;
+        feld.brecher = ort.brecher;                                       // seit WSF26 je Ort (WSF43 A)
     }
 
     /** Schritt des Lösers (s), der für die tiefste Stelle stabil ist. */
@@ -204,6 +219,55 @@ public final class Wellenstudio implements AutoCloseable {
         return tag.atTime(LocalTime.ofSecondOfDay(Math.max(0, Math.min(86399, s)))).atZone(ZoneId.of("Europe/Berlin")).toInstant();
     }
 
+    /**
+     * Seit WS4b: die Wolken einer Ansicht in die Werte des Wetterbilds. Wind wie die Ansicht, auflandig (er weht zum Land, in
+     * Richtung {@link Ort#azimut}); Sicht wie der Himmel; die Wolken stehen (Zeit fest je Ansicht, kein Zug im Standbild).
+     */
+    public void wolken(Ansicht.Wolken wo) {
+        Wetterwerte w = wetterwerte;
+        if (w == null) return;
+        w.an = wo != null && wo.an();
+        sonneFrei = w.an && wo.sonneFrei();
+        if (!w.an) return;
+        w.bedeckung = wo.bedeckung();
+        w.art = wo.art();
+        w.hoch = wo.hoch();
+        w.basis = wo.basis();
+        w.obergrenze = wo.obergrenze();
+        w.regen = wo.regen();
+        double a = Math.toRadians(ort.azimut);
+        w.windOst = wind * Math.sin(a);
+        w.windNord = wind * Math.cos(a);
+        w.sichtKm = himmel.sichtKm;
+        w.nebel = 0;
+        w.temperatur = 10;
+        w.zugOst = w.zugNord = w.zugHochOst = w.zugHochNord = 0;
+    }
+
+    /** Seit WS4b: Werte des Wetters vor einem Bild (Zeit, Boden, Sonne) und die Regler des Himmels wie in der Anwendung (Buehne). */
+    private void wetterLage() {
+        Wetterwerte w = wetterwerte;
+        if (w == null) return;
+        if (!w.an || !wetter.an) {
+            himmel.wolken = 0;
+            himmel.wolkenDiffus = himmel.wolkenSonne = himmel.wolkenStreu = 1;
+            return;
+        }
+        w.zeit = 0;                                                         // fest: die Wolken ziehen nicht (Standbild, jede Ansicht gleich)
+        w.uhr = Double.NaN;
+        w.boden = wasserstand;
+        w.sichtHimmelKm = himmel.sichtKm;
+        w.sinSonne = Math.sin(Math.toRadians(himmel.hoeheSonne()));
+        double bed = w.bedeckt(), td = w.diffus();
+        himmel.wolken = bed;
+        himmel.wolkenDiffus = td;
+        himmel.wolkenSonne = sonneFrei ? 1 : w.sonne();                     // seit WS4b2: die Sonne in einer Lücke
+        himmel.wolkenStreu = 1 - bed * (1 - td);
+    }
+
+    /** Seit WS4b2: die Sonne scheint durch eine Lücke auf den Ort ({@link Ansicht.Wolken#sonneFrei}). */
+    private volatile boolean sonneFrei;
+
     /** Modellzeit seit dem vorigen Bild (für die Gischt). */
     private double letzteZeit = Double.NaN;
 
@@ -223,6 +287,7 @@ public final class Wellenstudio implements AutoCloseable {
     public void bild(Ablauf a, Blick blick, Bild ziel, double dtBild) {
         if (eingebettet) throw new IllegalStateException("Wellenstudio eingebettet: die Anwendung zeichnet");
         bildLage();
+        wetterLage();                                                       // seit WS4b
         rahmen.bild(a, teile, ziel == ausgabe ? List.of() : List.of(vergleich), blick, zeitpunkt(), ziel, dtBild);
     }
 
@@ -277,6 +342,7 @@ public final class Wellenstudio implements AutoCloseable {
         if (ausgabe != null) ausgabe.close();
         if (vergleich != null) vergleich.close();
         if (rahmen != null) rahmen.close();
+        if (wetter != null) wetter.close();
         if (himmel != null) himmel.close();
         bild.close();
         feld.close();

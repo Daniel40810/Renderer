@@ -18,7 +18,7 @@ layout(set = 0, binding = 4) uniform sampler2D ansichtMix;
 #define WETTER_WERTE 5
 #define WETTER_WOLKEN 6
 #include "/com/dan/core/gpu/wetter.glsl"
-layout(push_constant) uniform Push { ivec4 p; };   // Breite, Höhe (dieses Bilds), Schritte, 0
+layout(push_constant) uniform Push { ivec4 p; };   // Breite, Höhe (dieses Bilds), Schritte, Meter je Schritt höchstens (0: aus; seit WS4b)
 
 const float R_W = 6371000.0;
 
@@ -65,8 +65,13 @@ void main() {
     const float S_MAX = 80000.0;
     float fern = smoothstep(0.5 * S_MAX, S_MAX, s0);
     if (cov > 0.002 && d.y > -0.03 && fern < 1.0) {
+        float s1c = min(s1, s0 + 15000.0);
         int n = max(8, p.z);
-        float s1c = min(s1, s0 + 15000.0), ds = (s1c - s0) / float(n);
+        // seit WS4b (Werkbuch Wellenstudio 23, nur Versuch im Messwerkzeug; die App gibt 0): p.w > 0 = höchstens so viele Meter je
+        // Schritt (bis 64 Schritte). Im Tele nahe der Kimm läuft der Strahl bis 15 km durch die Schicht, bei 32 Schritten fast
+        // 500 m je Schritt; mit dem Zufall des Anfangs je Bildpunkt gab das Sprenkel (Lauf WS4b1, Wellen 2)
+        if (p.w > 0) n = clamp(int(ceil((s1c - s0) / float(p.w))), n, 64);
+        float ds = (s1c - s0) / float(n);
         float j = zufall(q);
         float wsum = 0.0, tauSonne = 0.0;
         vec3 ls = hw.sonne.xyz, lm = hw.mond.xyz;

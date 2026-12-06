@@ -33,6 +33,12 @@ public final class Ort {
      * das Kriterium H/d im Flachen vor dem steilen Strand immer greift) [G].
      */
     public double weissBrandung = 1;
+    /**
+     * Seit WSF26 (Werkbuch Wellenstudio 15/16, WSF43 A): Brechertyp nach Battjes ({@code core.szene.Brecherform.typ}): beim
+     * Sturzbrecher eine volle Lippe mit Röhre, beim Schwallbrecher nur eine Krause. Am geraden Strand Schwall, am steilen Sturz
+     * (Iribarren rund 0,8); in der Anwendung setzt lauf.Studiofenster ihn aus der Iribarren-Zahl am Ufer.
+     */
+    public int brecher = com.dan.core.szene.Brecherform.SCHWALL;
 
     public Ort(String name, int nx, int ny, double dx, double dy, boolean periodischY, float[] z, double ost0, double nord0, double azimut,
                double wasserstand, double ufer) {
@@ -196,6 +202,7 @@ public final class Ort {
         o.weissBrandung = 0;
         o.walzeAb = 0.8;
         o.walzeVoll = 0.95;
+        o.brecher = com.dan.core.szene.Brecherform.STURZ;                  // seit WSF26
         return o;
     }
 }

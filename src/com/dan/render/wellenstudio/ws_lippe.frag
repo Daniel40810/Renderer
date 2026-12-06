@@ -1,48 +1,62 @@
 #version 460
-// ws_lippe.frag – render.wellenstudio (WS3c): die Lippe als dünne Haut aus Wasser. Spiegelung des Himmels (Fresnel),
-// durchscheinend grün, wo Sonne oder heller Himmel dahinter steht (Vorwärtsstreuung), zur Spitze hin weiß aufgerissen
-// (Deckung mit Rauschen, ab der halben Länge, stärker je weiter sie überschlägt) [G]. Beide Seiten sichtbar.
+// ws_lippe.frag – render.wellenstudio (WS3c, seit WSF26 neu): die Lippe als dünne, gekrümmte Haut aus Wasser.
+//
+// Seit WSF26 (Werkbuch Wellenstudio 15/16, WSF41 A): eine Optik mit dem Wasser der Anwendung (R∞ je Kanal wie dort, rinfV;
+// K des Wassers aus dem Kopf). Spiegelung nach Fresnel; nach unten gespiegelt (Decke der Röhre) sieht man Wasser, nicht den
+// Himmel. Licht durch die Haut nach Beer–Lambert über ihre Dicke (am Ansatz 0,25 H, zur Spitze 0,03 H, aus „dünn“ der Form)
+// [G]: dick der Körper des Wassers (R∞ · E / π), dünn das Licht von hinten, grün nach dem Schwebstoff; innen in der Röhre nur
+// das, was durch die Lippe kommt. Weiß nach dem Schaum der Form, zur Spitze mit dem Fortschritt aufgerissen; Löcher und ein
+// ausgefranster Rand zur Spitze (seit WS4d), beim Vergehen nach dem Aufschlag mehr Löcher, bis nichts bleibt (Stärke).
 #include "/com/dan/render/wellenstudio/ws_gemein.glsl"
 layout(location = 0) in vec3 vRel;
 layout(location = 1) in vec2 vLok;
 layout(location = 2) in float vS;
-layout(location = 3) in float vUeber;
+layout(location = 3) in float vStaerke;
 layout(location = 4) in float vH;
+layout(location = 5) in vec3 vN;
+layout(location = 6) in vec4 vForm;       // Schaum, dünn, p, Typ
 layout(location = 0) out vec4 farbe;
 
 void main() {
-    vec3 v = normalize(-vRel);
-    vec3 n = normalize(cross(dFdx(vRel), dFdy(vRel)));
-    if (dot(n, v) < 0.0) n = -n;
-    // seit WS4d (B32): Die Haut ist aufgeraut. Glatt spiegelte sie den Himmel als ebene Fläche; im Tele von Wellen 4 sah die
-    // Lippe aus wie eine Platte aus Glas, nach der Walze nur oben (WSF25 A) auch blau über der Front [G]
+    float schaumF = vForm.x, duenn = vForm.y, p = vForm.z;
+    bool krause = vForm.w > 0.5;
     float abst = length(vRel), fuss = max(abst * bildV.z, 0.01);
+    // Löcher: zur Spitze (dünn) mit dem Fortschritt, und beim Vergehen (Stärke) überall
+    float loch = fbmF(vLok * 6.0 + vec2(vS * 5.0, 3.3), 3, fuss * 6.0);
+    if (loch < 0.75 * duenn * smoothstep(0.2, 1.0, p) || loch < 1.0 - clamp(vStaerke, 0.0, 1.0)) discard;
+    // seit WSF49 A: der Rand der Spitze ausgefranst, schon im Wachsen (Rauschen auf rund 1 m längs und quer) [G]
+    if (fbmF(vLok * 1.1 + vec2(7.7, 2.9), 3, fuss * 1.1) < 0.5 * smoothstep(0.7, 1.0, duenn)) discard;
+    vec3 v = normalize(-vRel);
+    vec3 n = normalize(vN);
+    if (dot(n, v) < 0.0) n = -n;                                     // die Haut von innen: durch das Wasser der Lippe
+    // aufgeraut (seit WS4d): glatt spiegelte sie den Himmel als Fläche aus Glas
     vec3 nr = vec3(fbmF(vLok * 3.0 + vec2(vS * 2.0, 0.0), 3, fuss * 3.0) - 0.44, 0.0, fbmF(vLok * 3.0 + vec2(5.1, vS * 2.0), 3, fuss * 3.0) - 0.44);
-    n = normalize(n + 0.6 * nr);
+    n = normalize(n + 0.45 * nr);
     float hgt = max(0.5, vRel.y + auge.z);
     vec3 l = hw.sonne.xyz;
     vec3 Es = sonneAm(l, hw.sonneE.rgb * hw.farbe.rgb, hgt);
-    float F = fresnelW(max(dot(n, v), 0.02));
-    vec3 r = reflect(-v, n);
-    r.y = max(r.y, 0.005);
-    vec3 Lr = ansicht(ansichtT, normalize(r), hw.sonne.w);
-    // durch die Haut: Licht von hinten (Sonne vorwärts gestreut, Himmel), grün nach dem Schwebstoff
+    vec3 Ed = Es * max(0.0, l.y) + himmelE(vec3(0.0, 1.0, 0.0));
     float sb = optik.w;
     vec3 tint = mix(vec3(0.20, 0.62, 0.46), vec3(0.46, 0.50, 0.20), smoothstep(0.1, 0.6, sb));   // wie ws_wasser.frag (WS4a3)
+    // Körper des Wassers: Reflexion der Säule wie die Anwendung (WH1b), sonst aus dem Schwebstoff wie die Fotos
+    vec3 rinf = rinfV.w > 0.5 ? rinfV.rgb : tint * 0.06;
+    vec3 Lkoerper = rinf * Ed / 3.14159265;
+    // Licht von hinten durch die Haut (Sonne vorwärts gestreut, Himmel), Dicke nach Beer–Lambert
     float vorwaerts = pow(clamp(dot(-v, l) * 0.5 + 0.5, 0.0, 1.0), 3.0);
-    vec3 Lt = tint * (0.10 * Es * (0.25 + 2.0 * vorwaerts) * max(0.05, l.y) + 0.16 * himmelE(normalize(vec3(-n.x, 0.6, -n.z))));
+    vec3 Lhinten = tint * (0.10 * Es * (0.25 + 2.0 * vorwaerts) * max(0.05, l.y) + 0.16 * himmelE(normalize(vec3(-n.x, 0.6, -n.z))));
+    float dicke = mix(0.25, 0.03, clamp(duenn, 0.0, 1.0)) * vH + 0.01;
+    float T = exp(-max(optik.x, 0.1) * dicke);
+    vec3 Lt = mix(Lkoerper, max(Lhinten, Lkoerper), T);
+    float F = fresnelW(max(dot(n, v), 0.02));
+    vec3 r = reflect(-v, n);
+    vec3 Lr = r.y > 0.0 ? ansicht(ansichtT, normalize(vec3(r.x, max(r.y, 0.005), r.z)), hw.sonne.w) : Lkoerper;
     vec3 L = F * Lr + (1.0 - F) * Lt;
-    // weiß zur Spitze: aufgerissen, mit Rauschen längs und quer
+    // weiß: Schaum der Form, zur Spitze mit dem Fortschritt aufgerissen; die Krause ist Schaum
     float rn = fbmF(vLok * 2.5 + vec2(vS * 3.0, 0.0), 3, fuss * 2.5);
-    // seit WS4d (B32): weiß schon ab einem Fünftel der Länge und bei wenig Überschlag (vorher ab der Hälfte, Überschlag 0,1–0,6):
-    // Im Foto ist die fallende Lippe bis auf den Ansatz am Kamm aufgerissen und weiß [G]
-    float weiss = smoothstep(0.2, 0.8, vS + 0.6 * (rn - 0.45)) * smoothstep(0.05, 0.4, vUeber);
-    // seit WS4d (B32): zur Spitze hin Löcher und ein ausgefranster Rand (die Lippe reißt in Gischt auf) statt einer
-    // geschlossenen Haut mit gerader Kante; WS4d2 zeigte die weiße Lippe noch als Platte [G]
-    float loch = fbmF(vLok * 6.0 + vec2(vS * 5.0, 3.3), 3, fuss * 6.0);
-    if (loch < 0.75 * smoothstep(0.3, 1.0, vS)) discard;
+    float weiss = clamp(1.3 * schaumF + 0.6 * duenn * p + 0.5 * (rn - 0.45), 0.0, 1.0);
+    if (krause) weiss = max(weiss, smoothstep(0.1, 0.5, schaumF + 0.3 * (rn - 0.45)));
     vec3 Ef = Es * max(0.0, dot(n, l)) * 0.8 + himmelE(n);
-    vec3 Lf = optik.z / L_PI * Ef * (0.9 + 0.2 * rn);
+    vec3 Lf = optik.z / 3.14159265 * Ef * (0.9 + 0.2 * rn);
     L = mix(L, Lf, weiss);
     farbe = vec4(min(L * hw.sonneE.w, vec3(60000.0)), 1.0);
 }

@@ -4,17 +4,25 @@
 // Geschwindigkeit der Welle nach vorn und 1,5 bis 5 m/s nach oben [G]. modus 1: je Tropfen Schwerkraft und Reibung zum
 // Wind (dv/dt = −k (v − Wind) + g), Alter; tot nach der Lebenszeit. Teilchen je zwei vec4: (ξ, ζ, y, Alter), (vξ, vζ, vy,
 // Größe); Alter < 0: frei. Ein Zähler (atomar) verteilt die neuen im Ring.
+// Seit WSF26 (Werkbuch Wellenstudio 15/16, WSF44 A) modus 2: je Kamm eines Sturzbrechers (ws_kamm.comp) feine Tropfen längs der
+// Spitze, solange der Strahl fliegt (0,3 < p < 1), und ein Spritzer längs der Aufschlaglinie in den ersten 0,15 s nach p = 1.
 #extension GL_GOOGLE_include_directive : require
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer Feld { vec4 FE[]; };
 layout(std430, binding = 1) buffer Teilchen { vec4 T[]; };
 layout(std430, binding = 2) buffer Zaehler { uint zaehler; };
+// seit WSF26 (WSF44 A): Kämme und Form der Lippe für modus 2
+layout(std430, binding = 3) readonly buffer Kamm { vec4 KA[]; };
+layout(std430, binding = 4) readonly buffer Tafel { vec4 TF[]; };
 layout(push_constant) uniform P {
     int nx, ny, modus, nMax;
     float dt, dx, dy, rate;
     float windXi, windZeta, s, zeit;
     int schritt, jede, frei0, frei1;
 } K;
+#include "/com/dan/render/wellenstudio/ws_form.glsl"
+// seit WSF26: Tropfen längs der Spitze des Strahls (je m Kamm und s) und Spritzer beim Aufschlag (je m Kamm, s und m H) [G]
+const float RATE_SPITZE = 60.0, RATE_AUFSCHLAG = 400.0, T_AUF = 0.2;
 uint hashU(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
 float rnd(uint a, uint b) { return float(hashU(hashU(a * 747796405u + b) ^ uint(K.schritt) * 2891336453u) >> 8) * (1.0 / 16777216.0); }
 void main() {
@@ -51,6 +59,37 @@ void main() {
             float groesse = nebel ? 0.25 + 0.5 * r4 : 0.002 + 0.006 * r5;   // Tropfen seit WS4c2 2–8 mm (WS1f 4–16 mm: im Tele von Wellen 4 noch Scheiben, B31) [G]
             T[2 * slot] = vec4(p, y, 0.0);
             T[2 * slot + 1] = vec4(vh, vy * (nebel ? 0.5 : 1.0), nebel ? -groesse : groesse);
+        }
+    } else if (K.modus == 2) {
+        int j = int(id) / FM, m = int(id) % FM;
+        if (j >= K.ny) return;
+        vec4 a = kammA(j, m), b = kammB(j, m), c = kammC(j, m);
+        if (b.w < 0.5 || b.z > 0.5 || c.w < 0.05) return;
+        float H = max(a.z, 0.05), tf = sqrt(2.0 * H / 9.81), alter = c.x;
+        bool spitze = c.y > 0.3 && c.y < 0.999, aufschlag = alter >= T_AUF + tf && alter < T_AUF + tf + 0.15;
+        if (!spitze && !aufschlag) return;
+        float erwartet = (spitze ? RATE_SPITZE : RATE_AUFSCHLAG * H) * K.dy * K.dt * c.w;
+        int n = min(int(floor(erwartet + rnd(id, 11u))), 32);
+        vec4 kp = formKopf(0, c.y);
+        float cw = sqrt(9.81 * (c.z + H)), tal = a.y - H;
+        for (int q = 0; q < n; q++) {
+            uint slot = atomicAdd(zaehler, 1u) % uint(K.nMax);
+            uint s = id * 977u + uint(q);
+            float r1 = rnd(s, 12u), r2 = rnd(s, 13u), r3 = rnd(s, 14u), r4 = rnd(s, 15u);
+            vec2 p = vec2(a.x, (float(j) + r1) * K.dy) + b.xy * kp.x * H * b.w;   // seit WSF49 mit der Reichweite
+            float y = tal + kp.y * H + 0.03;
+            vec2 vh;
+            float vy;
+            if (spitze) {                                                // vom Strahl gerissen: vorwärts, kaum nach oben
+                vh = b.xy * cw * (0.85 + 0.3 * r2) + vec2(r3 - 0.5, r4 - 0.5) * 0.6;
+                vy = -0.5 + 1.5 * r3;
+            } else {                                                     // Aufschlag: Spritzer nach oben und vorn
+                vh = b.xy * cw * (0.3 + 0.4 * r2) + vec2(r3 - 0.5, r4 - 0.5) * 1.5;
+                vy = (2.0 + 4.0 * r3 * r3) * min(1.0, 0.5 + H);
+            }
+            float groesse = 0.002 + 0.004 * r4;
+            T[2 * slot] = vec4(p, y, 0.0);
+            T[2 * slot + 1] = vec4(vh, vy, groesse);
         }
     } else {
         if (id >= uint(K.nMax)) return;

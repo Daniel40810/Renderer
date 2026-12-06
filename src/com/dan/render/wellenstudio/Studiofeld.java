@@ -6,6 +6,7 @@ import com.dan.core.gpu.Kernel;
 import com.dan.core.gpu.Konto;
 import com.dan.core.gpu.Mittel;
 import com.dan.core.gpu.Puffer;
+import com.dan.core.szene.Brecherform;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -37,6 +38,16 @@ public final class Studiofeld implements AutoCloseable {
      * Hs (m), Ruhewasser (m NHN), Laufrichtung des Seegangs im Gitter (Grad gegen +ξ), Phasengeschwindigkeit (m/s).
      */
     public double kappe = 0, hsKappe = 1, wasserstand = 0, kappenRichtung = 0, kappenTempo = 5;
+    /**
+     * Seit WSF53 A (Werkbuch Wellenstudio 18): Gewicht der Schaumkronen im flachen Wasser (ws_feld.comp, kammK, wo keine Lage auf
+     * der Welle bestimmt ist): das Mittel über eine Sinuswelle, 0,60; 1 wie bis WSF26f (dort lag jede flache Zelle auf dem Kamm).
+     */
+    public double kammFlach = 0.60;
+    /**
+     * Seit WSF56 A (Werkbuch Wellenstudio 19): Faktor auf den Anteil der Flecken (0,3 W); lauf.Studiofenster führt ihn nach dem
+     * Setzen nach, bis der frische Schaum aus Schaumkronen in der Mitte des Fensters W trifft. 1: die feste Eichung von WH1g.
+     */
+    public double kappenFaktor = 1;
     /** Seit WH1c: Breite der Erzeugungszone am seeseitigen Rand (m); dort bricht nichts (0: wie bisher). */
     public double zoneRand = 0;
     /** Seit WH1d: Lebensdauer einer Schaumkrone (s; lauf.Studiofenster: rund eine Periode) [G]. */
@@ -46,6 +57,28 @@ public final class Studiofeld implements AutoCloseable {
      * vergeht weiter mit {@link #tauAlt} [G].
      */
     public double tauAltKappe = 2.0;
+
+    // ------------------------------------------------------------------ seit WSF26: Kämme und Form der Lippe
+
+    /** Kämme je Zeile (ws_kamm.comp, ws_form.glsl); Höhe Kamm − Tal, ab der ein Lauf junger Brecher zählt (m) [G]. */
+    public static final int KAEMME = 4;
+    public static final double H_MIN = 0.15;                                 // seit WSF48 A (bis WSF26 0,3)
+    /** Seit WSF49 A: Streuung der Fallzeit und der Reichweite der Lippe längs des Kamms (Anteil) [G]. */
+    public double streuZeit = 0.15, streuReichweite = 0.20;
+    /**
+     * Seit WSF26 (WSF43 A): Brechertyp des Orts nach Battjes ({@link Brecherform#typ}): {@link Brecherform#STURZ} volle Lippe,
+     * sonst keine (seit WSF47 A auch keine Krause beim {@link Brecherform#SCHWALL}: sie lag unter der breiten Front des Lösers
+     * und kostete bis 4,6 ms; Schwallbrecher zeigen ihr Weiß über Walze und Schaum). Der Ort setzt ihn.
+     */
+    public int brecher = Brecherform.SCHWALL;
+    /** Seit WSF26 (L7): Übergang am Rand des Fensters (m; seeseitig, an den Seiten, landwärts; 0 kein), wie die Auflage. */
+    public double bandSee = 0, bandSeite = 0, bandOst = 0;
+    /** Kämme im Wechsel (das vorige Bild gibt das Alter), Tafel der Form (Lippenform). */
+    private final Puffer[] kamm = new Puffer[2];
+    public final Puffer tafel;
+    private final Kernel kKamm;
+    private final long[] satzKamm = new long[2];
+    private int kammJetzt;
 
     /**
      * Seit WH4c: mittlere Deckung der Flecken, smoothstep(t − 0,06, t + 0,02, {@code kappeWert}) aus ws_feld.comp, für die Mitte
@@ -94,7 +127,51 @@ public final class Studiofeld implements AutoCloseable {
         gedaechtnis = Puffer.speicher(g, konto, "Studio, Gedächtnis", 64L * n);                     // seit WH4c zwei vec4 je Zelle und Fach
         k = Kernel.lade(g, "/com/dan/render/wellenstudio/ws_feld.comp", 112, null, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
         satz = k.satz(zustand, feld, gedaechtnis);
+        // seit WSF26
+        for (int i = 0; i < 2; i++) {
+            kamm[i] = Puffer.speicher(g, konto, "Studio, Kämme " + i, 48L * KAEMME * ny);
+            kamm[i].nullen();
+        }
+        float[] t = Lippenform.tafel();
+        tafel = Puffer.speicher(g, konto, "Studio, Form der Lippe", 4L * t.length);
+        tafel.schreibe(t);
+        kKamm = Kernel.lade(g, "/com/dan/render/wellenstudio/ws_kamm.comp", 80, null, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
+        satzKamm[0] = kKamm.satz(feld, kamm[1], kamm[0]);
+        satzKamm[1] = kKamm.satz(feld, kamm[0], kamm[1]);
     }
+
+    /** Seit WSF26: die Kämme des letzten Schritts (je Zeile {@link #KAEMME}, je drei vec4; ws_form.glsl). */
+    public Puffer kamm() { return kamm[kammJetzt]; }
+
+    /** Seit WSF26: die Kämme des letzten Schritts für Prüfungen, 12 floats je Kamm (ws_form.glsl), Zeile für Zeile. */
+    public float[] kaemme() {
+        int m = 12 * KAEMME * ny;
+        ByteBuffer b = memAlloc(4 * m).order(ByteOrder.nativeOrder());
+        try {
+            kamm[kammJetzt].lies(b, 0);
+            float[] r = new float[m];
+            b.asFloatBuffer().get(r);
+            return r;
+        } finally {
+            memFree(b);
+        }
+    }
+
+    /** Seit WSF26: alle vier vec4 je Zelle (A, B, C, D wie ws_feld.comp) aus dem letzten Schritt, für Prüfungen. */
+    public float[] felder() {
+        ByteBuffer b = memAlloc((int) (64L * n)).order(ByteOrder.nativeOrder());
+        try {
+            feld.lies(b, 0);
+            float[] r = new float[16 * n];
+            b.asFloatBuffer().get(r);
+            return r;
+        } finally {
+            memFree(b);
+        }
+    }
+
+    public int nx() { return nx; }
+    public int ny() { return ny; }
 
     /** Beim nächsten Schritt alles neu (kein Schaum, Nässe nach dem Wasser). */
     public void neu() { anfang = true; }
@@ -107,12 +184,24 @@ public final class Studiofeld implements AutoCloseable {
             double rk = Math.toRadians(kappenRichtung);
             p.putFloat(64, (float) kappe).putFloat(68, (float) hsKappe).putFloat(72, (float) wasserstand).putFloat(76, (float) zeitK);
             p.putFloat(80, (float) Math.cos(rk)).putFloat(84, (float) Math.sin(rk)).putFloat(88, (float) kappenTempo).putFloat(92, (float) zoneRand);
-            p.putFloat(96, (float) (kappe > 1e-4 ? schwelle(fleckAnteil(kappe)) : 2)).putFloat(100, (float) tauKappe).putFloat(104, (float) tauAltKappe).putFloat(108, 0f);   // seit WH1d, WH4c
+            p.putFloat(96, (float) (kappe > 1e-4 ? schwelle(fleckAnteil(kappe * kappenFaktor)) : 2)).putFloat(100, (float) tauKappe).putFloat(104, (float) tauAltKappe).putFloat(108, (float) kammFlach);   // seit WH1d, WH4c; seit WSF53
             p.putInt(0, nx).putInt(4, ny).putInt(8, n).putInt(12, fach);
             p.putFloat(16, (float) dt).putFloat(20, (float) dx).putFloat(24, (float) dy).putFloat(28, periodisch ? 1f : 0f);
             p.putFloat(32, (float) tauFrisch).putFloat(36, (float) tauAlt).putFloat(40, (float) tauNass).putFloat(44, (float) quelle);
             p.putFloat(48, anfang ? 1f : 0f).putFloat(52, (float) weissFaktor).putFloat(56, (float) walzeAb).putFloat(60, (float) walzeVoll);
             a.rechne("Studio, Feld", k, satz, p, Kernel.gruppen(n, 64), 1, 1, new Mittel[] {zustand, gedaechtnis}, new Mittel[] {feld, gedaechtnis});
+            // seit WSF26: Kämme mit Alter (aus dem vorigen Bild), Fortschritt und Stärke der Lippe
+            int vor = kammJetzt;
+            kammJetzt = 1 - kammJetzt;
+            p.clear();
+            int typ = brecher == Brecherform.STURZ ? 0 : 2;                   // seit WSF47 A ohne Krause (1)
+            p.putInt(0, nx).putInt(4, ny).putInt(8, KAEMME).putInt(12, anfang ? 1 : 0);
+            p.putFloat(16, (float) this.dx).putFloat(20, (float) this.dy).putFloat(24, (float) H_MIN).putFloat(28, (float) wasserstand);
+            p.putFloat(32, (float) dt).putFloat(36, typ).putFloat(40, (float) bandSee).putFloat(44, (float) bandSeite);
+            p.putFloat(48, (float) bandOst).putFloat(52, (float) (nx * this.dx)).putFloat(56, (float) (ny * this.dy)).putFloat(60, periodisch ? 1f : 0f);
+            p.putFloat(64, (float) zeitK).putFloat(68, (float) streuZeit).putFloat(72, (float) streuReichweite).putFloat(76, 0f);   // seit WSF49
+            p.limit(80);
+            a.rechne("Studio, Kämme", kKamm, satzKamm[kammJetzt], p, Kernel.gruppen(ny, 64), 1, 1, new Mittel[] {feld, kamm[vor]}, new Mittel[] {kamm[kammJetzt]});
         } finally {
             memFree(p);
         }
@@ -141,7 +230,7 @@ public final class Studiofeld implements AutoCloseable {
     // ------------------------------------------------------------------ seit WH1: Bild für eine Anwendung
 
     private Kernel kSwash;
-    private long satzSwash;
+    private final long[] satzSwash = new long[2];
     private Puffer swash;
     /** Nässe, ab der eine Zelle zum Spülsaum zählt (seit WH1; mit τ 240 s rund 5 min seit nass) [G]. */
     public double nassSaum = 0.3;
@@ -156,18 +245,23 @@ public final class Studiofeld implements AutoCloseable {
      */
     public Puffer swashBild(Geraet g, Konto konto, Ablauf a, double s, double zeit) {
         if (kSwash == null) {
-            kSwash = Kernel.lade(g, "/com/dan/render/wellenstudio/ws_swash.comp", 32, null, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
+            // seit WSF26 mit Kämmen und Form der Lippe (die Röhre im Bild, ws_form.glsl); Push 48 Byte (dx)
+            kSwash = Kernel.lade(g, "/com/dan/render/wellenstudio/ws_swash.comp", 48, null, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER,
+                    Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
             swash = Puffer.speicher(g, konto, "Studio, Bild für die Anwendung", 16L * (n + ny));
             swash.nullen();
-            satzSwash = kSwash.satz(feld, swash);
+            satzSwash[0] = kSwash.satz(feld, swash, kamm[0], tafel);
+            satzSwash[1] = kSwash.satz(feld, swash, kamm[1], tafel);
         }
-        ByteBuffer p = memAlloc(32).order(ByteOrder.nativeOrder());
+        ByteBuffer p = memAlloc(48).order(ByteOrder.nativeOrder());
         try {
+            long sz = satzSwash[kammJetzt];
             p.putInt(0, nx).putInt(4, ny).putInt(8, n).putInt(12, 0);
             p.putFloat(16, (float) s).putFloat(20, (float) zeit).putFloat(24, (float) tauNass).putFloat(28, (float) nassSaum);
-            a.rechne("Studio, Bild für die Anwendung", kSwash, satzSwash, p, Kernel.gruppen(n, 64), 1, 1, new Mittel[] {feld}, new Mittel[] {swash});
+            p.putFloat(32, (float) dx).putFloat(36, 0f).putFloat(40, 0f).putFloat(44, 0f);
+            a.rechne("Studio, Bild für die Anwendung", kSwash, sz, p, Kernel.gruppen(n, 64), 1, 1, new Mittel[] {feld, kamm[kammJetzt], tafel}, new Mittel[] {swash});
             p.putInt(12, 1);
-            a.rechne("Studio, Spülsaum", kSwash, satzSwash, p, Kernel.gruppen(ny, 64), 1, 1, new Mittel[] {feld}, new Mittel[] {swash});
+            a.rechne("Studio, Spülsaum", kSwash, sz, p, Kernel.gruppen(ny, 64), 1, 1, new Mittel[] {feld}, new Mittel[] {swash});
         } finally {
             memFree(p);
         }
@@ -180,5 +274,9 @@ public final class Studiofeld implements AutoCloseable {
         gedaechtnis.close();
         if (kSwash != null) kSwash.close();
         if (swash != null) swash.close();
+        kKamm.close();
+        kamm[0].close();
+        kamm[1].close();
+        tafel.close();
     }
 }

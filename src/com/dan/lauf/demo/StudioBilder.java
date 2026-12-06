@@ -46,6 +46,17 @@ public final class StudioBilder {
                     // seit WS4c2: Versuch ohne neue Ansicht – andere Stunde (studio.stunde) für alle Ansichten dieses Aufrufs
                     if (System.getProperty("studio.stunde") != null) st.stunde = Double.parseDouble(System.getProperty("studio.stunde"));
                     if (System.getProperty("studio.wind") != null) st.wind = Double.parseDouble(System.getProperty("studio.wind"));   // seit WS4c3
+                    // seit WS4b2 (Versuch): andere Wolken für Ansichten mit Wolken (studio.wolken = Art,Bedeckung,hoch,Basis,Obergrenze) und
+                    // höchstens so viele Meter je Schritt durch die Wolken (studio.wolkenweg, 0 aus)
+                    String wv = System.getProperty("studio.wolken", "");
+                    if (!wv.isBlank() && an.wolken().an()) {
+                        String[] t = wv.split(",");
+                        boolean frei = t.length > 5 ? t[5].trim().equals("1") : an.wolken().sonneFrei();
+                        st.wolken(new Ansicht.Wolken(Double.parseDouble(t[1]), Integer.parseInt(t[0]), Double.parseDouble(t[2]), Double.parseDouble(t[3]),
+                                Double.parseDouble(t[4]), 0, frei));
+                        System.out.printf("  Wolken (Versuch): Art %s, Bedeckung %s, hoch %s, Basis %s m, Obergrenze %s m, Sonne frei %b%n", t[0], t[1], t[2], t[3], t[4], frei);
+                    }
+                    st.wetter.wegJeSchritt = Integer.getInteger("studio.wolkenweg", 0);
                     st.loeser.anfang();
                     st.feld.neu();
                     st.seegang();
@@ -68,6 +79,19 @@ public final class StudioBilder {
                     if (("," + System.getProperty("studio.brechen", "") + ",").contains("," + k + ",")) {
                         BufferedImage rb = an.referenz() == null ? null : foto(ref, an.referenz());
                         brechMoment(st, an, ort, 60, rb == null ? 16.0 / 9 : (double) rb.getWidth() / rb.getHeight());
+                        // seit WS4b2 (WSF28): so viele Sekunden nach dem Augenblick (der Schaum der Lippe braucht Zeit; Wellen 5 in WS4b1
+                        // brach 1,2 s nach dem Vorlauf, im Bild ein dunkler Buckel ohne weißen Kamm)
+                        // studio.brechen.nach: eine Zahl für alle oder je Ansicht „k:s“, z. B. 4:0.8
+                        double nach = 0;
+                        for (String nv : System.getProperty("studio.brechen.nach", "0").split(",")) {
+                            String[] kv = nv.trim().split(":");
+                            if (kv.length == 1 && !kv[0].isBlank()) nach = Double.parseDouble(kv[0]);
+                            else if (kv.length == 2 && Integer.parseInt(kv[0].trim()) == k) nach = Double.parseDouble(kv[1]);
+                        }
+                        if (nach > 0) {
+                            st.vorlauf(nach);
+                            System.out.printf("  Bild %.1f s nach dem Augenblick%n", nach);
+                        }
                     }
                     double tLauf = (System.nanoTime() - t0) * 1e-9;
                     BufferedImage refBild = an.referenz() == null ? null : foto(ref, an.referenz());
@@ -94,6 +118,34 @@ public final class StudioBilder {
                         AbendlichtMessung.ablegen(st, mb, roh, pfx + "hdr_bogen_" + k);
                     }
                     System.out.printf("%s: Vorlauf %.0f s Modellzeit in %.1f s, Bild in %.1f s, dt %.4f s -> %s%n", an.name(), vor, tLauf, tBild, st.dt(), f);
+                    // seit WSF26 (Werkbuch Wellenstudio 16): Bildfolge der Lippe nach dem Augenblick des Brechens, studio.lippenfolge =
+                    // Sekunden danach (z. B. 0.3,0.5,0.7,0.9); je Bild die Kämme mit Lippe und ihr größter Fortschritt p
+                    String lf = System.getProperty("studio.lippenfolge", "");
+                    if (!lf.isBlank() && ("," + System.getProperty("studio.brechen", "") + ",").contains("," + k + ",")) {
+                        double schon = 0;
+                        for (String sx : lf.split(",")) {
+                            double ziel = Double.parseDouble(sx.trim());
+                            if (ziel > schon) st.vorlauf(ziel - schon);
+                            schon = Math.max(schon, ziel);
+                            BufferedImage bl2 = st.standbild(b, breite, h);
+                            File fl = new File(aus, System.getProperty("studio.praefix", "WS_") + k + String.format(java.util.Locale.ROOT, "_lippe_%03.0f.png", 100 * ziel));
+                            ImageIO.write(tafel(refBild, bl2, an, st), "png", fl);
+                            st.g.ruhe();
+                            float[] km = st.feld.kaemme();
+                            int n = 0, mitLippe = 0;
+                            double pM = 0, aM = 0;
+                            for (int q = 0; q < km.length / 12; q++) {
+                                if (km[12 * q + 7] < 0.5f) continue;
+                                n++;
+                                if (km[12 * q + 11] > 0.03f) {
+                                    mitLippe++;
+                                    pM = Math.max(pM, km[12 * q + 9]);
+                                    aM = Math.max(aM, km[12 * q + 8]);
+                                }
+                            }
+                            System.out.printf("  Lippe %.1f s nach dem Augenblick: %d Kämme, %d mit Lippe, größtes p %.2f, größtes Alter %.2f s -> %s%n", ziel, n, mitLippe, pM, aM, fl);
+                        }
+                    }
                     // Profil (seit WS3a); seit WS3e für mehrere Ansichten: studio.profil = true (nur Wellen 1) oder Liste wie 0,1
                     String pr = System.getProperty("studio.profil", "");
                     if (pr.equals("true") ? k == 0 : ("," + pr + ",").contains("," + k + ",")) {
@@ -108,7 +160,8 @@ public final class StudioBilder {
                         double fk = st.bild.faktorKurz, as = st.bild.albedoSchaum, sk = st.himmel.sichtKm, bl = st.rahmen.belichtung.blenden,
                                 sa = st.rahmen.saettigung;
                         double[] wb = st.rahmen.weiss.clone();
-                        boolean sl = st.rahmen.belichtung.spitzlicht;
+                        boolean sl = st.rahmen.belichtung.spitzlicht, wo = st.wetter.an;
+                        int ww = st.wetter.wegJeSchritt;
                         switch (sch.trim()) {
                             case "gischt" -> st.bild.gischtAn = false;
                             case "gelaende" -> st.bild.gelaendeAn = false;
@@ -116,6 +169,14 @@ public final class StudioBilder {
                             case "schaum" -> st.bild.albedoSchaum = 0;
                             case "kurve" -> st.rahmen.kurve = false;                      // seit WS4a2: linear, nur Belichtung
                             case "dunst" -> st.himmel.sichtKm = 80;                       // seit WS4a2: klare Luft (Sicht 80 statt 30 km)
+                            case "wolken" -> {                                            // seit WS4b: ohne das Wetterbild; nur wo die Ansicht Wolken hat
+                                if (!an.wolken().an()) continue;
+                                st.wetter.an = false;
+                            }
+                            case "wolkenweg" -> {                                         // seit WS4b2: Schritte wie in der App (Sprenkel)
+                                if (!an.wolken().an() || ww == 0) continue;
+                                st.wetter.wegJeSchritt = 0;
+                            }
                             case "fotograf" -> st.rahmen.belichtung.spitzlicht = false;   // seit WS5a: Messung nach dem Mittel wie bisher
                             case "abzug" -> {                                             // seit WS4a3: ohne Korrektur und Sättigung
                                 st.rahmen.belichtung.blenden = 0;
@@ -153,6 +214,8 @@ public final class StudioBilder {
                         st.rahmen.saettigung = sa;
                         st.rahmen.weiss = wb;
                         st.rahmen.belichtung.spitzlicht = sl;
+                        st.wetter.an = wo;
+                        st.wetter.wegJeSchritt = ww;
                     }
                 }
             } finally {

@@ -1,6 +1,6 @@
 # com.dan.render.wellenstudio – Bild des Wellenstudios
 
-**Stand: Wellenstudio WH4c (06.12.2026).** Zeichnet Wasser, Brandung, Schaum, Gischt und Strand aus den Feldern des Boussinesq-Lösers (`physics.boussinesq`), für Standbilder und seit WH1 eingebettet im Bild einer Anwendung (Werkbuch Wellenstudio 1–12; das eigene Programm des Studios gibt es seit WH3 nicht mehr, `lauf.Studiofenster`). Die Schicht `render` kennt `physics` nicht: Die Schicht `lauf` (`lauf.Wellenstudio`) setzt beides zusammen.
+**Stand: Wellenstudio WSF26c (06.12.2026).** Zeichnet Wasser, Brandung, Schaum, Gischt und Strand aus den Feldern des Boussinesq-Lösers (`physics.boussinesq`), für Standbilder und seit WH1 eingebettet im Bild einer Anwendung (Werkbuch Wellenstudio 1–12; das eigene Programm des Studios gibt es seit WH3 nicht mehr, `lauf.Studiofenster`). Die Schicht `render` kennt `physics` nicht: Die Schicht `lauf` (`lauf.Wellenstudio`) setzt beides zusammen.
 
 ## Klassen
 
@@ -10,7 +10,8 @@
 | `Ort` | Ausschnitt: Gitter, Boden, Lage in UTM, Drehung. `gerade`: Strand mit zwei Sandbänken (breite Brandung). `steil` (seit WS5c): ohne Bänke, Vorstrand 1 : 10, Shorebreak dicht am Ufer. `uferBei`: Uferlinie bei einem Wasserstand |
 | `Einzelwellen` | Einlaufender Seegang seewärts des Gitters, für das Wasser draußen |
 | `Studiofeld` | Felder des Bilds aus dem Löser (`ws_feld.comp`); Gedächtnis von Schaum (frisch, alt) und Nässe. Seit WS5a `schaum()` zum Messen; seit WS5b hält alter Schaum bei Wind länger (`Wellenstudio` setzt `tauAlt`) |
-| `Studiobild` | Bildteil: Netz (Clipmap), Wasser, Gelände, Walze, Lippe (`ws_kamm.comp`, `ws_lippe.*`), Gischt als Teilchen |
+| `Studiobild` | Bildteil: Netz (Clipmap), Wasser, Gelände, Walze, Lippe (`ws_lippe.*`), Gischt als Teilchen. Seit WSF26 bekommt es das `Studiofeld` (Felder, Kämme, Form der Lippe) |
+| `Lippenform` | Seit WSF26: Form der Lippe aus `core.szene.Brecherform` (Sturzbrecher `plunging`, Schwallbrecher `spilling`) im Fortschritt p als Tafel für die Karte: Haut (40 Punkte), Absenkung der Front zur Wand der Röhre (32 Werte), Spitze; Fallzeit `tFall` = √(2 H / g); `pruefung()` für Prüfstein L-1 |
 | `Vergleich` | Referenzfoto über dem Bild (Schieber oder überblendet), nach der Filmkurve |
 
 Seit WH1 (Werkbuch Wellenstudio 12):
@@ -22,6 +23,16 @@ Seit WH1 (Werkbuch Wellenstudio 12):
 - Seit WH4 (Werkbuch Wellenstudio 13, WSF34 A, WSF35 A): eingebettet zeichnet die Anwendung die Fläche des Lösers mit ihrer Optik (das Bild trägt das Wasser über dem Grund); das Wasser des Studios ist dann eine **Auflage** (`zAuflage`: vormultipliziert gemischt, ohne Tiefe zu schreiben, die Scheitel 3 cm + 1,5 ‰ des Abstands zum Auge hin): die überhängende Lippe als Wasser, Schaum und Walze (das Durchscheinen dünner Kämme nicht: als Licht auf der Fläche der Anwendung gab es ein Gitter heller Linien). Frischer Schaum aus Schaumkronen hebt keine Walze (`walze`: Anteil aus Schaumkronen in `B.z − 1`, wo Wasser steht; sonst schwebten sie als Klumpen). Am Rand blendet sie wie die Fläche der Anwendung aus (`randGewicht`: `band` seeseitig, `bandSeite` an den Seiten, `bandOst` landwärts); das gewürfelte Ausblenden (`imFenster`, WH1) ist weg. Ohne `eingebettet` (Messwerkzeug `StudioBilder`) zeichnet das Studio sein Wasser wie bisher selbst.
 - `Studiofeld.swashBild(...)` mit `ws_swash.comp`: das Bild des Fensters im Aufbau des Auflaufs (`physics.swash`, `swash_bild.comp`) – je Zelle das Wasser über dem Grund (seit WH4; WH1–WH1g h = 0, das Wasser der Anwendung zeichnete im Rechteck nicht), Stand relativ zum Ruhewasser, Zeit zuletzt nass aus der Nässe des Gedächtnisses, danach je Zeile der Spülsaum (letzte Zelle von der See her mit Nässe über `nassSaum`).
 
+Seit WSF26 (Werkbuch Wellenstudio 15/16, WSF41–WSF44 A): **die Lippe als gekrümmte Haut.**
+
+- `Studiofeld` rechnet je Schritt nach `ws_feld.comp` die Kämme (`ws_kamm.comp`, zwei Puffer im Wechsel): je Zeile bis zu 4 Kämme junger Brecher, je drei vec4 (`ws_form.glsl`). Jeder Kamm hat ein Alter: Er wird im vorigen Bild dort gesucht, wohin er mit c = √(g (d + H)) gelaufen ist. Fortschritt des Strahls p = (Alter − 0,2 s) / t_f, nach dem Aufschlag reißt die Haut in 0,3 s auf. Stärke = Überschlag (H/Breite, H/d) × Brechertyp × Rand des Fensters (`bandSee`, `bandSeite`, `bandOst` wie die Auflage).
+- Brechertyp (`Studiofeld.brecher`, `Ort.brecher`): nach Battjes aus der Iribarren-Zahl am Ufer (`lauf.Studiofenster`; gerader Strand Schwall, steiler Sturz). Sturzbrecher: volle Lippe mit Röhre; Schwallbrecher: nur eine Krause, auf die Breite der Front des Lösers gestreckt; sonst keine.
+- `ws_form.glsl`: Kämme und Tafel lesen, `formAbsenken`: unter der Lippe eines Sturzbrechers den Wasserspiegel zur einwertigen Wand der Röhre absenken (nur absenken, nie unter den Boden; Stärke wächst mit p). Das Bild der Anwendung (`ws_swash.comp`) und das Netz des Studios (`ws_netz.vert`, Wasser und Auflage) tun das gleich; die Scheitel rücken am Kamm nicht mehr vor (bis WSF26 die „Lippe“ im Netz, D.xy).
+- `ws_lippe.vert`, `ws_lippe.frag`: die Haut aus der Tafel zwischen den Kämmen zweier Zeilen, Normale aus der Form; eine Optik mit dem Wasser der Anwendung (R∞, K), Licht durch die Dicke (Beer–Lambert), nach unten gespiegelt Wasser statt Himmel; weiß nach dem Schaum der Form; Löcher zur Spitze und beim Vergehen.
+- `ws_gischt.comp` modus 2: Tropfen längs der Spitze, solange der Strahl fliegt, und ein Spritzer beim Aufschlag.
+- Bindungen: Netz, Gelände, Wasser und Auflage haben dazu 7 Kämme und 8 Tafel; die Lippe ebenso; `ws_swash.comp` 2 und 3, `ws_gischt.comp` 3 und 4.
+- Seit WSF47–WSF49 (Werkbuch Wellenstudio 16/17): beim Schwallbrecher keine Krause mehr (sie lag unter der breiten Front des Lösers und kostete bis 4,6 ms); Kämme ab 0,15 m Kamm − Tal (`Studiofeld.H_MIN`, wie ws_feld.comp), damit auch kleine Sturzbrecher bis zum Aufschlag verfolgt werden; Fallzeit (± 15 %) und Reichweite (± 20 %) längs des Kamms gestreut (`streuZeit`, `streuReichweite`, Rauschen über ζ, je Brecher neu), die Reichweite steht in b.w; der Rand der Spitze ist ausgefranst.
+
 ## Shader
 
 - `ws_gemein.glsl`: gemeinsame Teile (Walze, gefiltertes Rauschen `fbmF`, kurze Wellen `kurzA`).
@@ -29,7 +40,9 @@ Seit WH1 (Werkbuch Wellenstudio 12):
 - `ws_wasser.frag`: Spiegelung (Fresnel), Glanz (GGX), Licht aus dem Wasser, Schaum und Walze. Seit WS4d ist die Spiegelung ein Mittel über fünf Neigungen der Facetten längs des Blicks (Gauß-Hermite, gewichtet nach der sichtbaren Fläche), nicht mehr eine gekippte Normale. Seit WS4a3 scheint die ganze steile Front durch (oliv bei trübem Wasser), und Schaum lässt Gegenlicht durch. Seit WS5b deckt viel alter Schaum die Fläche als löchriger Teppich.
 - `ws_gelaende.frag`: Sand trocken und nass.
 - `ws_gischt.*`: Gischt. Tropfen seit WS4c2 2–8 mm (vorher 4–16 mm, im Tele von Wellen 4 runde Scheiben).
-- `ws_lippe.*`: Lippe. Seit WS4d läuft sie an den Enden des Kamms auf null aus.
+- `ws_lippe.*`: Lippe. Seit WS4d läuft sie an den Enden des Kamms auf null aus; seit WSF26 die Haut aus `Lippenform` (oben).
+- `ws_kamm.comp`: Kämme mit Alter, Fortschritt und Stärke (seit WSF26 im `Studiofeld`).
+- `ws_form.glsl`: Form der Lippe und Röhre (seit WSF26).
 - `ws_feld.comp`: Felder des Bilds. Die Walze einer brechenden Welle liegt auf der Front ab `Ort.walzeAb` bis `walzeVoll` (flach 0,45–0,7, steil seit WS4d 0,8–0,95).
 
 ## Licht und Farbe (WS4a2–WS4a4)

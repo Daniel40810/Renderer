@@ -26,6 +26,21 @@ bool festeStelle(vec3 d, float e0, float w, out float t, out float e) {
     return t > 0.0;
 }
 
+#ifdef SWASH_BINDUNG
+// Seit WSF50 (Werkbuch Wellenstudio 17, B60): die Fläche für die Suche im Rechteck des Auflaufs. Verlässt der Strahl beim
+// Suchen das Rechteck, gilt dort η_Bild – am Rand ist swGewicht 0, swNetz also schon η_Bild, die Fläche bleibt stetig. Bis
+// WSF26c fiel der Bildpunkt dann weg (swNetz KEIN): Vom Land her blickt ein Strahl über einen Kamm am seeseitigen Rand
+// hinaus, und hinter dem Wasser zeigte sich der nasse Grund als dunkle Linie gleich außerhalb des Fensters.
+float swNetzSuche(vec2 p, out bool zeigen) {
+    float f = swNetz(p, zeigen);
+    if (f != KEIN || messAus(MESS_RAND_ALT)) return f;
+    int g;
+    f = etaBild(p, g);
+    zeigen = f != KEIN;
+    return f;
+}
+#endif
+
 // Der Fuß am Bildpunkt: Ort P (relativ zum Auge), Richtung d, Abstand t, Spiegel η und Tiefe (umgekehrt; z ist
 // gl_FragCoord.z); b47: der Fuß wich ab, der Bildpunkt suchte selbst (seit S3c-7 für den Zähler). false: der Bildpunkt
 // fällt weg.
@@ -49,7 +64,7 @@ bool netzFuss(vec3 vP, float vEta, float vWelle, float vNah, float z, out vec3 P
             for (int k = 0; k < 8; k++) {
                 tt = treffen(d, e + vWelle);
                 if (tt <= 0.0) return false;
-                float en = swNetz(d.xz * tt, zeigen);
+                float en = swNetzSuche(d.xz * tt, zeigen);
                 if (en == KEIN) return false;
                 bool fest = abs(en - e) < 1e-4;
                 e = en;
@@ -61,7 +76,7 @@ bool netzFuss(vec3 vP, float vEta, float vWelle, float vNah, float z, out vec3 P
             t = tt;
             P = d * t;
             tiefe = vorn.w / (t * dot(d, vorn.xyz));
-            swNetz(P.xz, zeigen);
+            swNetzSuche(P.xz, zeigen);
         }
         return zeigen;
     }

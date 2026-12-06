@@ -40,6 +40,11 @@ public final class Wetterbild implements Bildteil {
     /** Zuletzt gezeichnet: Breite, Höhe der Wolken; der Blitz (oder null). */
     public volatile int wolkenBreite, wolkenHoehe;
     public volatile Blitze.Blitz blitz;
+    /**
+     * Seit WS4b (Werkbuch Wellenstudio 23, Versuch im Messwerkzeug): höchstens so viele Meter je Schritt durch die tiefen Wolken
+     * (bis 64 Schritte; 0 aus, wie bisher und in der App). Gegen Sprenkel im Tele nahe der Kimm.
+     */
+    public volatile int wegJeSchritt;
 
     private final Geraet g;
     private final Konto konto;
@@ -126,7 +131,7 @@ public final class Wetterbild implements Bildteil {
         Bild durch = z.geteilt("Himmel/Durchlaessigkeit"), mix = z.geteilt("Himmel/Ansicht");
         Bild klar = z.geteilt.getOrDefault("Himmel/AnsichtKlar", mix);
         ByteBuffer push = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder());
-        push.putInt(0, wb).putInt(4, hb).putInt(8, SCHRITTE[st]).putInt(12, 0);
+        push.putInt(0, wb).putInt(4, hb).putInt(8, SCHRITTE[st]).putInt(12, Math.max(0, wegJeSchritt));
         long s1 = kWolken.satz(wolkenB, hw, punkt.an(durch), punkt.an(klar), punkt.an(mix), werteP, wiederholt.an(karte));
         a.rechne("Wetter, Wolken", kWolken, s1, push, Kernel.gruppen(wb, 8), Kernel.gruppen(hb, 8), 1,
                 Ablauf.und(Ablauf.schreibt(wolkenB), Ablauf.liest(Ablauf.RECHNEN, hw, werteP), Ablauf.textur(Ablauf.RECHNEN, verschieden(durch, klar, mix, karte))));
