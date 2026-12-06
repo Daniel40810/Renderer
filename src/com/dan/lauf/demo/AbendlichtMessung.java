@@ -78,7 +78,8 @@ public final class AbendlichtMessung {
             long cnt = 0;
             for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
                 int o = n * (y * w + x);
-                for (int c = 0; c < 3; c++) m[c] += px[o + c] / vb;
+                double vf = st.rahmen.verlauf((y + 0.5) / h);                          // seit WS4h: durch den Verlaufsfilter
+                for (int c = 0; c < 3; c++) m[c] += px[o + c] / vb * vf;
                 cnt++;
             }
             for (int c = 0; c < 3; c++) m[c] /= Math.max(1, cnt);

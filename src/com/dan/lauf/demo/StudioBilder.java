@@ -61,6 +61,15 @@ public final class StudioBilder {
                     // WS4g ist die Trübe der Brandung aus (WSF71 A), studio.truebe=an schaltet sie für Versuche ein
                     st.feld.walzeNach = "alt".equals(System.getProperty("studio.walze")) ? 0 : 1;
                     st.feld.truebeQuelle = "an".equals(System.getProperty("studio.truebe")) ? 1 / 1.5 : 0;
+                    // seit WS4h (WSF74 A): Laufrichtung des Seegangs je Ansicht, studio.richtung = k:Grad (gegen +ξ, positiv längs +ζ,
+                    // im Bild nach rechts); bricht die Welle schräg an, läuft der Bruch längs des Kamms. Vorgabe 0 (senkrecht zur Küste)
+                    st.richtung = 0;
+                    for (String rv : System.getProperty("studio.richtung", "").split(",")) {
+                        String[] kv = rv.trim().split(":");
+                        if (kv.length == 2 && Integer.parseInt(kv[0].trim()) == k) st.richtung = Double.parseDouble(kv[1].trim());
+                    }
+                    st.feld.kappenRichtung = st.richtung;
+                    if (st.richtung != 0) System.out.printf(java.util.Locale.GERMANY, "  Seegang %.0f° schräg zur Küste (studio.richtung)%n", st.richtung);
                     st.loeser.anfang();
                     st.feld.neu();
                     st.seegang();
@@ -188,6 +197,8 @@ public final class StudioBilder {
                         boolean sl = st.rahmen.belichtung.spitzlicht, wo = st.wetter.an, mi = st.wetter.mitteln;
                         double tb = st.bild.truebeBild;
                         boolean la = st.bild.lippeAn, wa = st.bild.walzeAus, sd = st.bild.schaumDeckeAus;
+                        int slicht = st.bild.schaumLicht;
+                        double vbl = st.rahmen.verlaufBlenden;
                         int ww = st.wetter.wegJeSchritt;
                         double evV = evBild;                                              // seit WS4g: Belichtung der Variante
                         switch (sch.trim()) {
@@ -206,6 +217,11 @@ public final class StudioBilder {
                             case "lippe" -> st.bild.lippeAn = false;
                             case "walze" -> st.bild.walzeAus = true;
                             case "schaumdecke" -> st.bild.schaumDeckeAus = true;
+                            case "verlauf" -> {                                           // seit WS4h (WSF75 A): ohne den Verlaufsfilter
+                                if (vbl == 0) continue;
+                                st.rahmen.verlaufBlenden = 0;
+                            }
+                            case "licht1", "licht2", "licht3", "licht4" -> st.bild.schaumLicht = sch.trim().charAt(5) - '0';   // seit WS4h (WSF76 A)
                             case "angleich" -> {                                          // seit WS4g (WSF73 A): Belichtung wie das Foto
                                 // belichtet so, dass das Feld studio.angleich.feld (Vorgabe 1, „Wasser“) im Mittel die Leuchtdichte hat,
                                 // die das Foto dort bräuchte (Kette, nur mit studio.licht); dazu das Weiß bei dieser Belichtung
@@ -238,7 +254,8 @@ public final class StudioBilder {
                         long tv = System.nanoTime();
                         // seit WS4f2: bei schwarzem Schaum und ohne Trübe die Belichtung des Bilds halten (Befund B104: das Bild mit
                         // schwarzem Schaum war heller belichtet, die Deckung maß 0)
-                        boolean halte = java.util.Set.of("schaum", "truebe", "lippe", "walze", "schaumdecke", "angleich").contains(sch.trim());   // Liste seit WS4g
+                        boolean halte = java.util.Set.of("schaum", "truebe", "lippe", "walze", "schaumdecke", "angleich", "licht1", "licht2", "licht3", "licht4")
+                                .contains(sch.trim());   // Liste seit WS4g, licht seit WS4h
                         // seit WS4f3 (Befund B106): die Belichtung des Bilds selbst setzen – mit studio.licht stand nach dem Bogen
                         // (AbendlichtMessung) dessen Belichtung, WS4f2 hielt bei Wellen 3 0,85 Blenden zu dunkel
                         if (halte) st.rahmen.belichtung.setze(evV);
@@ -298,6 +315,8 @@ public final class StudioBilder {
                         st.bild.lippeAn = la;
                         st.bild.walzeAus = wa;
                         st.bild.schaumDeckeAus = sd;
+                        st.bild.schaumLicht = slicht;
+                        st.rahmen.verlaufBlenden = vbl;
                     }
                 }
             } finally {

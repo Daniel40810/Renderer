@@ -66,3 +66,10 @@ sättigt jede Schicht für sich, und es kam weiß heraus; das Auge sieht es grü
 den Stäbchen Überstrahltes farbtreu: c · (1 + (m / `FARBTREU`)⁴)^−¼ mit m dem größten Kanal und `FARBTREU` = 1 [G],
 ganz ab Vorbelichtung 1 (Nacht), weich ab 0,01 (Dämmerung), bei Tag nicht [G]. Unter der Grenze bleibt fast alles, wie es
 war. In double: `Belichtung.farbtreu` (`FrameCheck` Teil 6, `lauf.Foto`, `ReferenzCheck`).
+
+## Verlaufsfilter (Wellenstudio WS4h, WSF75 A)
+
+`Rahmen.verlaufBlenden`, `verlaufMitte`, `verlaufBreite`: ein Grauverlauf vor der Kamera. Über der Zeile `verlaufMitte` (0 oben,
+1 unten) um `verlaufBlenden` dunkler, darunter weich (smoothstep über `verlaufBreite` der Bildhöhe) auf 0. `histogramm.comp` misst
+durch den Filter, `ausgabe.frag` gibt ihn aus; das HDR-Bild (Szene) bleibt ohne. 0 Blenden: kein Filter (Vorgabe).
+`Rahmen.verlauf(yRel)` gibt den Durchlass einer Zeile (für Messungen wie `AbendlichtMessung.kette`).

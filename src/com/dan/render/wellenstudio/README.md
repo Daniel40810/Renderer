@@ -108,3 +108,13 @@ Sichtweiten außer 30 und 80 km rechnen ihre Streutafeln beim ersten Mal rund 13
 - WSF73 A: `studio.ohne=angleich` (mit `studio.licht`) belichtet so, dass das Feld `studio.angleich.feld` (Vorgabe 1) die
   Leuchtdichte hat, die das Foto dort bräuchte (`AbendlichtMessung.kette` gibt je Feld Y der Szene und Y fürs Foto), und
   misst das Weiß je Feld (`StudioBilder.schaumHell`: Studio gegen schwarzen Schaum, Foto helle Klasse nach Otsu im Feld).
+
+## Schräger Seegang, Verlaufsfilter, Lichtanteile des Schaums (WS4h, Werkbuch Wellenstudio 27)
+
+- WSF74 A: `StudioBilder` mit `studio.richtung=k:Grad` (Laufrichtung gegen +ξ, positiv längs +ζ, im Bild nach rechts); setzt
+  auch `Studiofeld.kappenRichtung` (Dauer des Brechens, Walze vorn).
+- WSF75 A: `Ansicht.verlauf()` (Wellen 5: 2,5 Blenden über der Kimm bei 0,11, weich bis 0,36) → `Rahmen.verlauf*` in
+  `Wellenstudio.lage`; `studio.ohne=verlauf` zum Vergleich.
+- WSF76 A: `Studiobild.schaumLicht` (Kopf `brandungV.w`, `wsAnteil` in `ws_gemein.glsl`): nur ein Lichtanteil von Schaumdecke,
+  Walze und Schaum der Lippe (1 Sonne vorn, 2 Sonne hinten und nach vorn gestreut, 3 Himmel vorn, 4 Himmel hinten);
+  `studio.ohne=licht1` … `licht4` bei gehaltener Belichtung, mit `studio.licht` je als HDR abgelegt.

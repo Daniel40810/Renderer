@@ -9,7 +9,8 @@ layout(local_size_x = 16, local_size_y = 16) in;
 layout(set = 0, binding = 0) uniform sampler2D hdr;
 layout(std430, set = 0, binding = 1) buffer Faecher { uint f[130]; };
 layout(set = 0, binding = 2) uniform sampler2D tiefe;
-layout(push_constant) uniform Q { ivec2 groesse; int schritt; float logMin; float logMax; } q;
+// seit Wellenstudio WS4h (WSF75 A): Verlaufsfilter vor der Kamera (Blenden über der Mitte, Mitte und Breite relativ zur Höhe)
+layout(push_constant) uniform Q { ivec2 groesse; int schritt; float logMin; float logMax; float vBlenden; float vMitte; float vBreite; } q;
 shared uint shBoden[256];
 shared uint shAlle[256];
 shared uint nBoden, nAlle;
@@ -23,6 +24,7 @@ void main() {
     if (all(lessThan(p, q.groesse))) {
         vec3 c = texelFetch(hdr, p, 0).rgb;
         float L = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        if (q.vBlenden != 0.0) L *= exp2(-q.vBlenden * (1.0 - smoothstep(q.vMitte, q.vMitte + max(q.vBreite, 1e-6), (float(p.y) + 0.5) / float(q.groesse.y))));
         if (L > 0.0 && !isnan(L) && !isinf(L)) {
             float t = clamp((log2(L) - q.logMin) / (q.logMax - q.logMin), 0.0, 0.99999);
             vec2 m = (vec2(p) + 0.5) / vec2(q.groesse) * 2.0 - 1.0;

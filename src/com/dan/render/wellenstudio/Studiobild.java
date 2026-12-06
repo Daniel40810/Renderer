@@ -79,6 +79,8 @@ public final class Studiobild implements Bildteil {
     public volatile double truebeBild = 1;
     /** Seit WS4g (WSF72 A): Walze (Hebung und Bild) und flache Schaumdecke im Bild aus – zur Suche, welche Schicht was deckt. */
     public volatile boolean walzeAus = false, schaumDeckeAus = false;
+    /** Seit WS4h (WSF76 A): nur ein Lichtanteil des Schaums (0 alle; 1 Sonne vorn, 2 Sonne hinten, 3 Himmel vorn, 4 Himmel hinten). */
+    public volatile int schaumLicht = 0;
     /** Zahl der Stufen der Clipmap (seit WH1; eingebettet reichen 7, rund 4 km um das Auge). */
     public volatile int stufen = STUFEN;
     /** Modellzeit seit dem vorigen Bild (für die Gischt; 0: sie steht). Rate (Tropfen je m² und s bei voller Stärke). */
@@ -188,7 +190,7 @@ public final class Studiobild implements Bildteil {
         double[] ri = rinf;                                                  // seit WH1b
         if (ri != null) kb.putFloat((float) ri[0]).putFloat((float) ri[1]).putFloat((float) ri[2]).putFloat(1f);
         else kb.putFloat(0f).putFloat(0f).putFloat(0f).putFloat(0f);
-        kb.putFloat((float) truebeBild).putFloat(walzeAus ? 1f : 0f).putFloat(schaumDeckeAus ? 1f : 0f).putFloat(0f);   // seit WS4f (WSF69 A), y z seit WS4g
+        kb.putFloat((float) truebeBild).putFloat(walzeAus ? 1f : 0f).putFloat(schaumDeckeAus ? 1f : 0f).putFloat(schaumLicht);   // seit WS4f (WSF69 A), y z seit WS4g, w seit WS4h
         kb.flip();
         a.durchgang("Studio, Kopf", new Ablauf.Zugriff[] {new Ablauf.Zugriff(kopf, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, 0)},
                 c -> vkCmdUpdateBuffer(c, kopf.handle, 0, kb));

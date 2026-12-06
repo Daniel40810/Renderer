@@ -189,15 +189,15 @@ void main() {
     deck = mix(deck, max(max(0.8 * frisch, 0.2 * alt), 0.6 * tepD * tepD) * schaumV.y, 1.0 - mu);   // weit weg: im Mittel
     if (brandungV.z > 0.5) deck = 0.0;                                  // seit WS4g: Schaumdecke aus (Versuch, WSF72 A)
     vec3 nS = normalize(n + 0.5 * vec3(fbmF(pw * 2.0, 3, fpw * 2.0) - 0.5, 0.0, fbmF(pw * 2.0 + 3.0, 3, fpw * 2.0) - 0.5));
-    vec3 Ef = Es * (max(0.0, dot(nS, l)) + 0.25 * max(0.0, dot(-nS, l))) + himmelE(nS);   // durchscheinend seit WS4a3
+    vec3 Ef = Es * (max(0.0, dot(nS, l)) * wsAnteil(1) + 0.25 * max(0.0, dot(-nS, l)) * wsAnteil(2)) + himmelE(nS) * wsAnteil(3);   // durchscheinend seit WS4a3; Anteile seit WS4h
     // seit WS4e4 (WSF67 B, Befund WS4e3): auch das Licht des Himmels hinter dem Schaum scheint durch, nicht nur die Sonne. Im
     // Abendlicht ist der Himmel über der Sonnenseite viel heller als die Sonne auf die Fläche (Wellen 5: Schaum auf der Front
     // rund 800 cd/m², grau vom Osthimmel, das Wasser daneben 4 000 … 6 000); gleicher Anteil wie die Sonne (0,25) [G]
-    Ef += 0.25 * himmelE(-nS);
+    Ef += 0.25 * himmelE(-nS) * wsAnteil(4);
     float alb = mix(0.75, 1.0, smoothstep(0.1, 0.6, frisch));
     vec3 Lf = alb * optik.z / L_PI * Ef * (0.9 + 0.2 * fbmF(pw * 3.0, 2, fpw * 3.0));
     // seit WS4e (WSF67 B): Schaum im Gegenlicht leuchtet – nach vorn gestreut, halb gewichtet zum diffusen Teil [G]
-    Lf += alb * optik.z * Es * 0.5 * wsVorne(nS, v, l, 0.8);
+    Lf += alb * optik.z * Es * 0.5 * wsVorne(nS, v, l, 0.8) * wsAnteil(2);
     vec3 L = mix(Lw, Lf, deck);
     auflC = mix(auflC, Lf, deck);
     auflA = mix(auflA, 1.0, deck);
@@ -230,12 +230,16 @@ void main() {
         float ao = mix(1.0, 0.35, smoothstep(0.3, 0.85, mulde)) * mix(0.7, 1.05, schl);
         // seit WS4a3: Schaum lässt Licht durch (Blasen, Gischt); steht die Sonne hinter der Walze, leuchtet ihre dem Auge
         // zugewandte Seite (WS4a2: Schaum im Gegenlicht L 45 statt 79). Rund ein Drittel, durch Mulden weniger [G]
-        float durch = 0.35 * max(0.0, dot(-nW, l)) * (1.0 - 0.6 * mulde);
+        // seit WS4h (WSF76 A, Befund WS4h1a): durch den Körper der Walze nach ihrer Dicke (Zweistrom wie der Schaum der Lippe,
+        // wsDurchSchaum), nicht fest 0,35. Dicke: Hebung plus rund 0,2 m Schwall darunter [G]. Bei Wellen 5 kam ein Viertel des Lichts
+        // im Brecher als Sonne von hinten (243 von 935 cd/m², R/G 1,86); mit dem Weißabgleich wurde der Schaum rosa statt blaugrau
+        float tW = wsDurchSchaum(0.2 + wz.x);
+        float durch = tW * max(0.0, dot(-nW, l)) * (1.0 - 0.6 * mulde);
         durch *= 0.6 + 1.2 * vorwaerts;                                 // seit WS4e: nach vorn mehr (Blasen streuen nach vorn) [G]
-        vec3 Ew = Es * (max(0.0, dot(nW, l)) * mix(1.0, 0.55, mulde) + durch) + himmelE(nW) * ao;
-        Ew += himmelE(-nW) * 0.35 * (1.0 - 0.6 * mulde);                 // seit WS4e4: Himmel hinter der Walze scheint durch [G]
+        vec3 Ew = Es * (max(0.0, dot(nW, l)) * mix(1.0, 0.55, mulde) * wsAnteil(1) + durch * wsAnteil(2)) + himmelE(nW) * ao * wsAnteil(3);
+        Ew += himmelE(-nW) * tW * (1.0 - 0.6 * mulde) * wsAnteil(4);    // seit WS4e4: Himmel hinter der Walze scheint durch (seit WS4h nach der Dicke) [G]
         vec3 Lwalze = optik.z / L_PI * Ew * mix(0.62, 1.08, schl) * (0.9 + 0.2 * faser);
-        Lwalze += optik.z * Es * 0.5 * wsVorne(nW, v, l, 0.8) * ao;     // seit WS4e: der beschienene Rand im Gegenlicht [G]
+        Lwalze += optik.z * Es * 0.5 * wsVorne(nW, v, l, 0.8) * ao * wsAnteil(2);   // seit WS4e: der beschienene Rand im Gegenlicht [G]
         float deckW = smoothstep(0.0, 0.85, roll) * smoothstep(0.15, 0.55, roll + 0.5 * (schl - 0.5) + 0.3 * (faser - 0.5));
         float duenn = 1.0 - smoothstep(0.25, 0.75, deckW);
         Lwalze = mix(Lwalze, Lwalze * vec3(0.72, 0.92, 0.84), 0.6 * duenn);
