@@ -60,8 +60,9 @@ public final class AbendlichtMessung {
      * Kette je Farbfeld: mittlere Szene (cd/m²) aus dem HDR-Bild, mal Belichtung; daraus linear, durch die Kurve, mit Abzug
      * (sRGB, Lab). Rückwärts: die Szene, die das Foto im Feld ergäbe (Kurve durch Iteration umgekehrt, Abzug umgekehrt).
      */
-    public static void kette(Wellenstudio st, BufferedImage foto, String[] namen, double[][] felder) {
-        if (foto == null || namen == null) return;
+    public static double[][] kette(Wellenstudio st, BufferedImage foto, String[] namen, double[][] felder) {
+        if (foto == null || namen == null) return null;
+        double[][] erg = new double[felder.length][];                                // seit WS4g: je Feld {Y Szene, Y fürs Foto}
         Bildziel z = st.rahmen.ziel();
         float[] px = z.hdr.lies();
         int w = z.breite, h = z.hoehe, n = px.length / (w * h);
@@ -97,6 +98,7 @@ public final class AbendlichtMessung {
             double[] sz = {x[0] / (f * wb[0]), x[1] / (f * wb[1]), x[2] / (f * wb[2])};
             System.out.printf(Locale.GERMANY, "  %-14s   fürs Foto bräuchte die Szene %s cd/m² (Y %.0f, R/G %.2f, B/G %.2f; Rest %.3f)%n", "",
                     drei(sz), y(sz), sz[0] / sz[1], sz[2] / sz[1], feh);
+            erg[q] = new double[] {y(m), y(sz)};
             // seit WS4d (WSF24 A): Weißabgleich, mit dem diese Szene die Farbe des Fotos gäbe (Verhältnisse, Grün 1)
             double gr = (x[0] / x[1]) / (m[0] / m[1]), gb = (x[2] / x[1]) / (m[2] / m[1]);
             System.out.printf(Locale.GERMANY, "  %-14s   Weißabgleich fürs Foto: R ×%.2f, B ×%.2f%n", "", gr, gb);
@@ -107,6 +109,7 @@ public final class AbendlichtMessung {
             }
         }
         if (nw > 0) System.out.printf(Locale.GERMANY, "  Weißabgleich fürs Foto im Mittel (Logarithmus, %d Felder): R ×%.2f, B ×%.2f%n", nw, Math.exp(lr / nw), Math.exp(lb / nw));
+        return erg;
     }
 
     static double[] abzug(double[] c, double s) {

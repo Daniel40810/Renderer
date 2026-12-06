@@ -27,6 +27,7 @@ layout(std430, set = 0, binding = 0) readonly buffer Kopf {
     vec4 schaumV;        // Schaum: Körnung (m), Deckung, Glanz, Durchscheinen der Kämme
     vec4 fenster;        // seit WH1: eingebettet in eine Anwendung (1/0); seit WH4 Breite des Übergangs seeseitig, an den Seiten, landwärts (m, 0: keiner)
     vec4 rinfV;          // seit WH1b: Reflexion der Säule je Kanal wie das Wasser der Anwendung, w 1 = gesetzt
+    vec4 brandungV;      // seit WS4f: x Trübe der Brandung im Bild (1 an, 0 aus; WSF69 A); seit WS4g y Walze aus, z Schaumdecke aus (1; WSF72 A); w frei
 };
 layout(std430, set = 0, binding = 1) readonly buffer Feld { vec4 FE[]; };
 layout(std430, set = 0, binding = 2) readonly buffer Wellen { vec4 WE[]; };
@@ -277,7 +278,7 @@ vec3 walze(vec4 B, vec2 lok) {
     // seit WH4: frischer Schaum aus Schaumkronen (B.z − 1, ws_feld.comp) hebt keine Walze; er liegt flach auf dem Wasser
     // (WH1g, WH4: auf flacher Dünung schwebten die Schaumkronen als Klumpen bis 0,45 m hoch) [G]
     float a = clamp(max(B.w, 0.6 * B.x * (1.0 - clamp(B.z - 1.0, 0.0, 1.0))), 0.0, 1.0);
-    if (a < 0.02) return vec3(0.0);
+    if (a < 0.02 || brandungV.y > 0.5) return vec3(0.0);                 // seit WS4g: Walze aus (Versuch, WSF72 A)
     float t = achse.w;
     float n1 = fbm(lok * 0.9 + vec2(0.0, t * 0.35), 3) / 0.875;
     float n2 = fbm(lok * 2.2 - vec2(t * 0.6, t * 0.2), 2) / 0.75;

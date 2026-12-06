@@ -54,6 +54,11 @@ public final class Belichtung {
      */
     public boolean spitzlicht = false;
     public double spitzePerzentil = 97, spitzeImBild = 0.65, spitzeSpanne = 2;
+    /**
+     * Seit Wellenstudio WS4f2: die Belichtung halten – keine Messung und kein Lauf, ev bleibt (Vergleich zweier Bilder mit einer
+     * Schicht aus, etwa schwarzer Schaum: sonst hellt die Messung das zweite Bild auf und der Vergleich misst die Belichtung).
+     */
+    public boolean halten = false;
 
     private double ev = 0, ziel = 0, mittel = Double.NaN, letzterAnteil = Double.NaN, spitze = Double.NaN;
     private long[] letzteAlle;
@@ -194,6 +199,7 @@ public final class Belichtung {
      * (null: keine neue Messung), und dt Sekunden seit dem letzten Aufruf.
      */
     public void messung(long[] faecher, double vorbelichtung, double dt) {
+        if (halten) return;
         if (faecher != null) {
             double m = mittelAus(faecher);
             if (!Double.isNaN(m)) {
@@ -218,6 +224,7 @@ public final class Belichtung {
 
     /** Nur die Zeit: ev läuft exponentiell auf das Ziel zu. */
     public void schritt(double dt) {
+        if (halten) return;
         if (!(dt > 0)) return;
         double tau = ziel > ev ? tauDunkel : tauHell;
         ev = ziel + (ev - ziel) * Math.exp(-dt / Math.max(1e-3, tau));

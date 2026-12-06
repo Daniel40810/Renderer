@@ -107,6 +107,12 @@ void main() {
     float K = optik.x;
     vec3 rinf = mix(vec3(0.010, 0.022, 0.024), vec3(0.040, 0.050, 0.030), sb) * optik.y;   // R∞ je Kanal [G]
     if (rinfV.w > 0.5) rinf = rinfV.rgb;                                // seit WH1b: wie das Wasser der Anwendung
+    // seit WS4f (Werkbuch Wellenstudio 25, WSF69 A): Trübe der Brandung (aufgewirbelter Sand, ws_feld.comp): die Säule löscht
+    // schneller aus (K bis × 10) und ihr R∞ geht zum trüben Ende (wie Schwebstoff 1). Befund WS4e: vor der Welle von Wellen 3
+    // schien der Sand durch, das Feld war zweimal zu hell und warm statt blaugrau [G]
+    float trueb = innen ? clamp(C.w, 0.0, 1.0) * brandungV.x : 0.0;
+    K *= 1.0 + 9.0 * trueb;
+    rinf = mix(rinf, vec3(0.040, 0.050, 0.030) * optik.y, 0.8 * trueb);
     float cw = sqrt(max(0.0, 1.0 - (1.0 - dot(n, v) * dot(n, v)) / (1.34 * 1.34)));
     float T = exp(-K * h * (1.0 + 1.0 / max(cw, 0.2)));
     vec3 grund = sandV.rgb * vec3(0.5, 0.48, 0.45);
@@ -181,6 +187,7 @@ void main() {
     float tep = smoothstep(0.4, 0.7, tl + 0.8 * (tepD - 0.5)) * tepD * 0.85;
     float deck = clamp(max(max(dicht, 0.6 * spitze * schaumV.y), 0.9 * tep * schaumV.y), 0.0, 1.0);
     deck = mix(deck, max(max(0.8 * frisch, 0.2 * alt), 0.6 * tepD * tepD) * schaumV.y, 1.0 - mu);   // weit weg: im Mittel
+    if (brandungV.z > 0.5) deck = 0.0;                                  // seit WS4g: Schaumdecke aus (Versuch, WSF72 A)
     vec3 nS = normalize(n + 0.5 * vec3(fbmF(pw * 2.0, 3, fpw * 2.0) - 0.5, 0.0, fbmF(pw * 2.0 + 3.0, 3, fpw * 2.0) - 0.5));
     vec3 Ef = Es * (max(0.0, dot(nS, l)) + 0.25 * max(0.0, dot(-nS, l))) + himmelE(nS);   // durchscheinend seit WS4a3
     // seit WS4e4 (WSF67 B, Befund WS4e3): auch das Licht des Himmels hinter dem Schaum scheint durch, nicht nur die Sonne. Im
