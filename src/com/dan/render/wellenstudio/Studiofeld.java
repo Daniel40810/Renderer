@@ -41,7 +41,9 @@ public final class Studiofeld implements AutoCloseable {
      */
     public volatile double walzeNach = 1, nachAb = 0.5;
     /** Seit WS4f (WSF69 A): Trübe der Brandung, Anstieg (1/s; 0 aus, wie bis WS4e) und Zeit des Absinkens (s) [G]. */
-    public volatile double truebeQuelle = 1 / 1.5, truebeTau = 60;
+    // seit WS4g (Werkbuch Wellenstudio 26, WSF71 A): Vorgabe aus – die Trübe half über Sand und schadete im tieferen Wasser
+    // (Befund B108, im Mittel etwas schlechter); an mit 1/1,5 (studio.truebe=an)
+    public volatile double truebeQuelle = 0, truebeTau = 60;
     /**
      * Seit WH1b: Schaumkronen aus dem Wind – Anteil der Fläche (0 aus; lauf.Studiofenster nach Monahan und O'Muircheartaigh),
      * Hs (m), Ruhewasser (m NHN), Laufrichtung des Seegangs im Gitter (Grad gegen +ξ), Phasengeschwindigkeit (m/s).

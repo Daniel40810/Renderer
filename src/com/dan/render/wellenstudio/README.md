@@ -98,3 +98,13 @@ Sichtweiten außer 30 und 80 km rechnen ihre Streutafeln beim ersten Mal rund 13
 - WSF69 A: Trübe aus aufgewirbeltem Sand (drittes Fach des zweiten vec4, z; mit der Strömung, Anstieg `truebeQuelle` mal
   Brechstärke, Walze oder Front, Absinken mit `truebeTau` 60 s); `FE` C.w trägt sie. `ws_wasser.frag`: K bis × 10, R∞ zum trüben
   Ende (wie Schwebstoff 1); `Studiobild.truebeBild` (0 aus, `studio.ohne=truebe`).
+
+## Schichten, Belichtung wie das Foto, Trübe aus (WS4g, Werkbuch Wellenstudio 26)
+
+- WSF71 A: `Studiofeld.truebeQuelle` Vorgabe 0 (Trübe aus); `StudioBilder` mit `studio.truebe=an` für Versuche.
+- WSF72 A: `Studiobild.walzeAus` (Hebung und Bild der Walze, `brandungV.y`, in `walze()` von `ws_gemein.glsl`) und
+  `schaumDeckeAus` (flache Schaumdecke, `brandungV.z`, in `ws_wasser.frag`); `studio.ohne=lippe,walze,schaumdecke` je bei
+  gehaltener Belichtung, dazu der Anteil je Feld, den die Schicht ändert.
+- WSF73 A: `studio.ohne=angleich` (mit `studio.licht`) belichtet so, dass das Feld `studio.angleich.feld` (Vorgabe 1) die
+  Leuchtdichte hat, die das Foto dort bräuchte (`AbendlichtMessung.kette` gibt je Feld Y der Szene und Y fürs Foto), und
+  misst das Weiß je Feld (`StudioBilder.schaumHell`: Studio gegen schwarzen Schaum, Foto helle Klasse nach Otsu im Feld).

@@ -187,6 +187,7 @@ void main() {
     float tep = smoothstep(0.4, 0.7, tl + 0.8 * (tepD - 0.5)) * tepD * 0.85;
     float deck = clamp(max(max(dicht, 0.6 * spitze * schaumV.y), 0.9 * tep * schaumV.y), 0.0, 1.0);
     deck = mix(deck, max(max(0.8 * frisch, 0.2 * alt), 0.6 * tepD * tepD) * schaumV.y, 1.0 - mu);   // weit weg: im Mittel
+    if (brandungV.z > 0.5) deck = 0.0;                                  // seit WS4g: Schaumdecke aus (Versuch, WSF72 A)
     vec3 nS = normalize(n + 0.5 * vec3(fbmF(pw * 2.0, 3, fpw * 2.0) - 0.5, 0.0, fbmF(pw * 2.0 + 3.0, 3, fpw * 2.0) - 0.5));
     vec3 Ef = Es * (max(0.0, dot(nS, l)) + 0.25 * max(0.0, dot(-nS, l))) + himmelE(nS);   // durchscheinend seit WS4a3
     // seit WS4e4 (WSF67 B, Befund WS4e3): auch das Licht des Himmels hinter dem Schaum scheint durch, nicht nur die Sonne. Im

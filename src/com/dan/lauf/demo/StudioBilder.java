@@ -57,10 +57,10 @@ public final class StudioBilder {
                         System.out.printf("  Wolken (Versuch): Art %s, Bedeckung %s, hoch %s, Basis %s m, Obergrenze %s m, Sonne frei %b%n", t[0], t[1], t[2], t[3], t[4], frei);
                     }
                     st.wetter.wegJeSchritt = Integer.getInteger("studio.wolkenweg", 0);
-                    // seit WS4f (Werkbuch Wellenstudio 25): Versuche für den ganzen Lauf – Walze wie bis WS4e (studio.walze=alt), ohne
-                    // Trübe der Brandung (studio.truebe=aus)
+                    // seit WS4f (Werkbuch Wellenstudio 25): Versuche für den ganzen Lauf – Walze wie bis WS4e (studio.walze=alt); seit
+                    // WS4g ist die Trübe der Brandung aus (WSF71 A), studio.truebe=an schaltet sie für Versuche ein
                     st.feld.walzeNach = "alt".equals(System.getProperty("studio.walze")) ? 0 : 1;
-                    st.feld.truebeQuelle = "aus".equals(System.getProperty("studio.truebe")) ? 0 : 1 / 1.5;
+                    st.feld.truebeQuelle = "an".equals(System.getProperty("studio.truebe")) ? 1 / 1.5 : 0;
                     st.loeser.anfang();
                     st.feld.neu();
                     st.seegang();
@@ -133,8 +133,9 @@ public final class StudioBilder {
                     boolean licht = ("," + System.getProperty("studio.licht", "") + ",").contains("," + k + ",");
                     File roh = new File(System.getProperty("studio.roh", aus.getPath()));
                     String pfx = System.getProperty("studio.praefix", "WS_");
+                    double[][] ketteBild = null;                                  // seit WS4g: je Feld Y der Szene und Y fürs Foto
                     if (licht) {
-                        AbendlichtMessung.kette(st, refBild, k < FELD_NAMEN.length ? FELD_NAMEN[k] : null, k < FELDER.length ? FELDER[k] : null);
+                        ketteBild = AbendlichtMessung.kette(st, refBild, k < FELD_NAMEN.length ? FELD_NAMEN[k] : null, k < FELDER.length ? FELDER[k] : null);
                         AbendlichtMessung.ablegen(st, b, roh, pfx + "hdr_" + k);
                         Blick mb = AbendlichtMessung.bogen(st, b);
                         BufferedImage bb = st.standbild(mb, breite, breite * 3 / 4);
@@ -186,7 +187,9 @@ public final class StudioBilder {
                         double[] wb = st.rahmen.weiss.clone();
                         boolean sl = st.rahmen.belichtung.spitzlicht, wo = st.wetter.an, mi = st.wetter.mitteln;
                         double tb = st.bild.truebeBild;
+                        boolean la = st.bild.lippeAn, wa = st.bild.walzeAus, sd = st.bild.schaumDeckeAus;
                         int ww = st.wetter.wegJeSchritt;
+                        double evV = evBild;                                              // seit WS4g: Belichtung der Variante
                         switch (sch.trim()) {
                             case "gischt" -> st.bild.gischtAn = false;
                             case "gelaende" -> st.bild.gelaendeAn = false;
@@ -199,6 +202,23 @@ public final class StudioBilder {
                                 st.wetter.an = false;
                             }
                             case "truebe" -> st.bild.truebeBild = 0;                     // seit WS4f: ohne die Trübe der Brandung im Bild
+                            // seit WS4g (WSF72 A): je Schicht aus – Lippe (ws_lippe), Walze (Hebung und Bild), flache Schaumdecke
+                            case "lippe" -> st.bild.lippeAn = false;
+                            case "walze" -> st.bild.walzeAus = true;
+                            case "schaumdecke" -> st.bild.schaumDeckeAus = true;
+                            case "angleich" -> {                                          // seit WS4g (WSF73 A): Belichtung wie das Foto
+                                // belichtet so, dass das Feld studio.angleich.feld (Vorgabe 1, „Wasser“) im Mittel die Leuchtdichte hat,
+                                // die das Foto dort bräuchte (Kette, nur mit studio.licht); dazu das Weiß bei dieser Belichtung
+                                int fi = Integer.getInteger("studio.angleich.feld", 1);
+                                if (ketteBild == null || fi >= ketteBild.length || ketteBild[fi] == null || !(ketteBild[fi][0] > 0) || !(ketteBild[fi][1] > 0)) {
+                                    System.out.println("  angleich: keine Kette (studio.licht) für dieses Feld – übersprungen");
+                                    continue;
+                                }
+                                double d = Math.log(ketteBild[fi][1] / ketteBild[fi][0]) / Math.log(2);
+                                evV = evBild + d;
+                                System.out.printf(java.util.Locale.GERMANY, "  angleich: Belichtung %+.2f Blenden, damit %s wie im Foto (Szene Y %.0f, fürs Foto %.0f)%n",
+                                        d, FELD_NAMEN[k][fi], ketteBild[fi][0], ketteBild[fi][1]);
+                            }
                             case "wolkenmittel" -> {                                      // seit WS4e: je Bild für sich, wie bis WS4b (Sprenkel)
                                 if (!an.wolken().an()) continue;
                                 st.wetter.mitteln = false;
@@ -218,10 +238,10 @@ public final class StudioBilder {
                         long tv = System.nanoTime();
                         // seit WS4f2: bei schwarzem Schaum und ohne Trübe die Belichtung des Bilds halten (Befund B104: das Bild mit
                         // schwarzem Schaum war heller belichtet, die Deckung maß 0)
-                        boolean halte = sch.trim().equals("schaum") || sch.trim().equals("truebe");
+                        boolean halte = java.util.Set.of("schaum", "truebe", "lippe", "walze", "schaumdecke", "angleich").contains(sch.trim());   // Liste seit WS4g
                         // seit WS4f3 (Befund B106): die Belichtung des Bilds selbst setzen – mit studio.licht stand nach dem Bogen
                         // (AbendlichtMessung) dessen Belichtung, WS4f2 hielt bei Wellen 3 0,85 Blenden zu dunkel
-                        if (halte) st.rahmen.belichtung.setze(evBild);
+                        if (halte) st.rahmen.belichtung.setze(evV);
                         st.rahmen.belichtung.halten = halte;
                         BufferedImage b2;
                         try { b2 = st.standbild(b, breite, h); } finally { st.rahmen.belichtung.halten = false; }
@@ -232,8 +252,22 @@ public final class StudioBilder {
                         if (refBild != null) farbe(t2, refBild, b2, k, an.name() + " ohne " + sch.trim(), new File(aus, nv + "_farbe.csv"));
                         if (an.wolken().an()) rauschenAusgeben(b2, an.name() + " ohne " + sch.trim(), st);   // seit WS4e
                         if (sch.trim().equals("schaum")) {                                                    // seit WS4f (WSF68 A)
-                            schaumDeckung(bild, b2, k);
+                            schaumDeckung(bild, b2, k, "Schaum deckt (Bild gegen schwarzen Schaum)");
                             weissAnteil(refBild, bild, k);                                                    // seit WS4f2
+                        }
+                        // seit WS4g (WSF72 A): Anteil je Feld, den die Schicht ändert (Bild gegen Bild ohne sie, Luma um mehr als 8)
+                        if (java.util.Set.of("lippe", "walze", "schaumdecke").contains(sch.trim()))
+                            schaumDeckung(bild, b2, k, "Schicht " + sch.trim() + " ändert (Bild gegen ohne)");
+                        // seit WS4g (WSF73 A): bei der Belichtung wie das Foto dasselbe mit schwarzem Schaum; Helligkeit des Weiß je Feld
+                        if (sch.trim().equals("angleich") && refBild != null) {
+                            st.bild.albedoSchaum = 0;
+                            st.rahmen.belichtung.setze(evV);
+                            st.rahmen.belichtung.halten = true;
+                            BufferedImage b3;
+                            try { b3 = st.standbild(b, breite, h); } finally { st.rahmen.belichtung.halten = false; st.bild.albedoSchaum = as; }
+                            ImageIO.write(tafel(refBild, b3, an, st), "png", new File(aus, nv + "_schwarz.png"));
+                            schaumHell(b2, b3, refBild, k);
+                            st.rahmen.belichtung.setze(evV);                              // die Kette unten gilt für das Bild b2
                         }
                         ImageIO.write(t2, "png", f2);
                         if (licht) {                                                      // seit WS4c1: auch je Variante
@@ -261,6 +295,9 @@ public final class StudioBilder {
                         st.wetter.wegJeSchritt = ww;
                         st.wetter.mitteln = mi;
                         st.bild.truebeBild = tb;
+                        st.bild.lippeAn = la;
+                        st.bild.walzeAus = wa;
+                        st.bild.schaumDeckeAus = sd;
                     }
                 }
             } finally {
@@ -453,16 +490,16 @@ public final class StudioBilder {
      * Seit WS4f (WSF68 A): Anteil der Bildpunkte je Feld, die Schaum zeigen – das Bild gegen dasselbe mit schwarzem Schaum
      * (Albedo 0: Schaum, Walze, Schaum der Lippe; Luma um mehr als 8 dunkler).
      */
-    static void schaumDeckung(BufferedImage mit, BufferedImage ohne, int k) {
+    static void schaumDeckung(BufferedImage mit, BufferedImage ohne, int k, String titel) {
         if (k >= FELDER.length) return;
-        StringBuilder sb = new StringBuilder("  Schaum deckt (Bild gegen schwarzen Schaum):");
+        StringBuilder sb = new StringBuilder("  " + titel + ":");
         for (int f = 0; f < FELDER[k].length; f++) {
             double[] r = FELDER[k][f];
             int x0 = (int) (r[0] * mit.getWidth()), y0 = (int) (r[1] * mit.getHeight()), x1 = (int) (r[2] * mit.getWidth()), y1 = (int) (r[3] * mit.getHeight());
             long n = 0, s = 0;
             for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
                 n++;
-                if (luma(mit.getRGB(x, y)) - luma(ohne.getRGB(x, y)) > 8) s++;
+                if (Math.abs(luma(mit.getRGB(x, y)) - luma(ohne.getRGB(x, y))) > 8) s++;    // seit WS4g Betrag (eine Schicht kann abdunkeln)
             }
             sb.append(String.format(java.util.Locale.GERMANY, " %s %.2f;", FELD_NAMEN[k][f], n == 0 ? 0 : (double) s / n));
         }
@@ -475,6 +512,52 @@ public final class StudioBilder {
      * ({@link #schaumDeckung}); diese Regel gilt für beide gleich. Im Gegenlicht (Wellen 5) ist das Weiß im Foto dunkler als
      * der Glanz des Wassers – dort sagt sie nichts.
      */
+    /**
+     * Seit WS4g (WSF73 A): Helligkeit des Weiß je Feld bei der Belichtung wie das Foto. Studio: Bildpunkte, die mit schwarzem
+     * Schaum um mehr als 8 Luma dunkler werden – Anteil, mittleres sRGB, L*. Foto: die helle Klasse nach Otsu innerhalb des
+     * Felds (im Gegenlicht ist das Weiß dunkler als der Glanz des Wassers im übrigen Bild) – Anteil, mittleres sRGB, L*.
+     */
+    static void schaumHell(BufferedImage mit, BufferedImage schwarz, BufferedImage foto, int k) {
+        if (k >= FELDER.length) return;
+        for (int f = 0; f < FELDER[k].length; f++) {
+            double[] r = FELDER[k][f];
+            double[] ms = new double[3], mf = new double[3];
+            long n = 0, ns = 0;
+            int x0 = (int) (r[0] * mit.getWidth()), y0 = (int) (r[1] * mit.getHeight()), x1 = (int) (r[2] * mit.getWidth()), y1 = (int) (r[3] * mit.getHeight());
+            for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+                n++;
+                int p = mit.getRGB(x, y);
+                if (luma(p) - luma(schwarz.getRGB(x, y)) > 8) {
+                    ns++;
+                    ms[0] += (p >> 16) & 255; ms[1] += (p >> 8) & 255; ms[2] += p & 255;
+                }
+            }
+            int fx0 = (int) (r[0] * foto.getWidth()), fy0 = (int) (r[1] * foto.getHeight()), fx1 = (int) (r[2] * foto.getWidth()), fy1 = (int) (r[3] * foto.getHeight());
+            long[] hist = new long[256];
+            long nf = 0;
+            for (int y = fy0; y < fy1; y++) for (int x = fx0; x < fx1; x++) { hist[(int) Math.min(255, Math.round(luma(foto.getRGB(x, y))))]++; nf++; }
+            int t = otsuHist(hist, nf);
+            long nh = 0;
+            for (int y = fy0; y < fy1; y++) for (int x = fx0; x < fx1; x++) {
+                int p = foto.getRGB(x, y);
+                if (luma(p) > t) {
+                    nh++;
+                    mf[0] += (p >> 16) & 255; mf[1] += (p >> 8) & 255; mf[2] += p & 255;
+                }
+            }
+            for (int c = 0; c < 3; c++) { ms[c] /= Math.max(1, ns); mf[c] /= Math.max(1, nh); }
+            System.out.printf(java.util.Locale.GERMANY, "  Weiß bei Belichtung wie das Foto, %-14s Studio Anteil %.2f, sRGB %3.0f %3.0f %3.0f, L* %.0f   Foto (hell nach Otsu im Feld, Schwelle %d) Anteil %.2f, sRGB %3.0f %3.0f %3.0f, L* %.0f%n",
+                    FELD_NAMEN[k][f], n == 0 ? 0 : (double) ns / n, ms[0], ms[1], ms[2], lStern(ms), t, nf == 0 ? 0 : (double) nh / nf, mf[0], mf[1], mf[2], lStern(mf));
+        }
+    }
+
+    /** L* (D65) aus mittlerem sRGB 0 … 255. */
+    static double lStern(double[] s) {
+        double y = 0.2126 * AbendlichtMessung.linear(s[0] / 255) + 0.7152 * AbendlichtMessung.linear(s[1] / 255) + 0.0722 * AbendlichtMessung.linear(s[2] / 255);
+        return y > 216.0 / 24389 ? 116 * Math.cbrt(y) - 16 : 24389.0 / 27 * y;
+    }
+
+
     static void weissAnteil(BufferedImage foto, BufferedImage bild, int k) {
         if (k >= FELDER.length || foto == null) return;
         StringBuilder sb = new StringBuilder("  Weiß nach Otsu (Foto gegen Studio):");
@@ -507,6 +590,11 @@ public final class StudioBilder {
                 h[(int) Math.min(255, Math.max(0, Math.round(luma(b.getRGB(x, y)))))]++;
                 n++;
             }
+        return otsuHist(h, n);
+    }
+
+    /** Schwelle nach Otsu über ein Histogramm der Luma (256 Fächer, n Bildpunkte); seit WS4g eigene Methode. */
+    static int otsuHist(long[] h, long n) {
         double summe = 0;
         for (int i = 0; i < 256; i++) summe += i * (double) h[i];
         double s0 = 0, best = -1;
