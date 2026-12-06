@@ -118,3 +118,14 @@ Sichtweiten außer 30 und 80 km rechnen ihre Streutafeln beim ersten Mal rund 13
 - WSF76 A: `Studiobild.schaumLicht` (Kopf `brandungV.w`, `wsAnteil` in `ws_gemein.glsl`): nur ein Lichtanteil von Schaumdecke,
   Walze und Schaum der Lippe (1 Sonne vorn, 2 Sonne hinten und nach vorn gestreut, 3 Himmel vorn, 4 Himmel hinten);
   `studio.ohne=licht1` … `licht4` bei gehaltener Belichtung, mit `studio.licht` je als HDR abgelegt.
+
+## Wellen 4 schräg, Schaum vorn, Weißabgleich Wellen 5 (WS4i, Werkbuch Wellenstudio 28)
+
+- WSF77 A: `Ansicht.richtung()` (Wellen 4: −8°) → `Wellenstudio.lage` setzt `richtung` und `feld.kappenRichtung`;
+  `studio.richtung` überschreibt je Lauf. `studio.feld.vorn=k:Anteil`: die Feldsuche verlangt zusätzlich Weißwasser im Feld 2
+  (Wellen 4: „Schaum vorn“, Schaum einer früheren Welle vor der Kamera wie im Foto).
+- WSF78 A: Wellen 5 Weißabgleich R ×1,17, B ×1,94 – Mittel (Logarithmus) über Himmel, Wasser und Weiß am Stand des Fotos.
+- Seit WS4j (WSF80 A): die Feldsuche bestimmt die Punkte der Felder je Schritt über den Sehstrahl gegen die Wasseroberfläche des
+  Lösers (`StudioBilder.zelleStrahl`, erster Treffer); `studio.feld.strahl=aus` wie bis WS4i auf der Ruhefläche.
+- Seit WS4j (WSF81 A): `lauf.demo.Weissabgleich` sucht aus einem abgelegten HDR-Bild und dem Foto den Weißabgleich mit dem
+  kleinsten mittleren ΔE über die Felder (Kette wie `ausgabe.frag`); Wellen 5 R ×1,90, B ×1,88.

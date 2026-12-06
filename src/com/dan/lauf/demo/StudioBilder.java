@@ -63,7 +63,7 @@ public final class StudioBilder {
                     st.feld.truebeQuelle = "an".equals(System.getProperty("studio.truebe")) ? 1 / 1.5 : 0;
                     // seit WS4h (WSF74 A): Laufrichtung des Seegangs je Ansicht, studio.richtung = k:Grad (gegen +ξ, positiv längs +ζ,
                     // im Bild nach rechts); bricht die Welle schräg an, läuft der Bruch längs des Kamms. Vorgabe 0 (senkrecht zur Küste)
-                    st.richtung = 0;
+                    st.richtung = an.richtung();                                  // seit WS4i: Vorgabe der Ansicht (Wellen 4: −8°)
                     for (String rv : System.getProperty("studio.richtung", "").split(",")) {
                         String[] kv = rv.trim().split(":");
                         if (kv.length == 2 && Integer.parseInt(kv[0].trim()) == k) st.richtung = Double.parseDouble(kv[1].trim());
@@ -675,6 +675,38 @@ public final class StudioBilder {
      * Zelle des Lösers, die ein Strahl durch den Bildpunkt (x, y relativ, y nach unten) auf dem Ruhewasser trifft, dann noch
      * {@code weiter} m waagerecht in Blickrichtung (seit WS4e); −1 außerhalb oder über der Kimm.
      */
+    /**
+     * Seit WS4j (Werkbuch Wellenstudio 29, WSF80 A): die Zelle, die der Sehstrahl durch den Bildpunkt (x, y) zuerst trifft – an der
+     * Wasseroberfläche des Lösers (w, Gelände zb), nicht an der Ruhefläche. Schritte von einem halben Gitterabstand bis 30 m hinter
+     * den Treffer der Ruhefläche (höchstens 250 m). Im Tele mit flachem Blick trifft der Strahl so die Front der nahen Welle
+     * (Befund B114: die Feldsuche meldete Wasser hinter der Welle, im Bild lag dort die Walze). −1 ohne Treffer.
+     */
+    static int zelleStrahl(Ort o, Blick b, double x, double y, double seiten, double ws, float[] w, float[] zb) {
+        double az = Math.toRadians(b.richtung), el = Math.toRadians(b.neigung), t = Math.tan(Math.toRadians(b.bildwinkel) / 2);
+        double[] vorn = {Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)};
+        double[] rechts = {Math.cos(az), -Math.sin(az), 0};
+        double[] oben = {rechts[1] * vorn[2] - rechts[2] * vorn[1], rechts[2] * vorn[0] - rechts[0] * vorn[2], rechts[0] * vorn[1] - rechts[1] * vorn[0]};
+        double nx = 2 * x - 1, ny = 2 * y - 1;
+        double[] d = new double[3];
+        for (int c = 0; c < 3; c++) d[c] = vorn[c] + rechts[c] * nx * t * seiten - oben[c] * ny * t;
+        double hl = Math.hypot(d[0], d[1]);
+        if (hl < 1e-9) return -1;
+        double sMax = d[2] < -1e-6 ? Math.min(250, (ws - b.hoehe) / d[2] * hl + 30) : 250;   // waagerechte Strecke
+        double schritt = 0.5 * Math.min(o.dx, o.dy), a = Math.toRadians(o.azimut);
+        for (double sh = schritt; sh <= sMax; sh += schritt) {
+            double pe = b.ost + d[0] / hl * sh, pn = b.nord + d[1] / hl * sh, pz = b.hoehe + d[2] / hl * sh;
+            double de = pe - o.ost0, dn = pn - o.nord0;
+            double xi = de * Math.sin(a) + dn * Math.cos(a), zeta = -de * Math.cos(a) + dn * Math.sin(a);
+            int i = (int) Math.floor(xi / o.dx), j = (int) Math.floor(zeta / o.dy);
+            if (i < 1 || i >= o.nx - 1) continue;
+            if (o.periodischY) j = ((j % o.ny) + o.ny) % o.ny;
+            else if (j < 0 || j >= o.ny) continue;
+            int c = j * o.nx + i;
+            if (pz <= Math.max(w[c], zb[c])) return c;
+        }
+        return -1;
+    }
+
     static int zelle(Ort o, Blick b, double x, double y, double seiten, double ws, double weiter) {
         double az = Math.toRadians(b.richtung), el = Math.toRadians(b.neigung), t = Math.tan(Math.toRadians(b.bildwinkel) / 2);
         double[] vorn = {Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)};
@@ -722,22 +754,40 @@ public final class StudioBilder {
             if (kv.length == 1 && !kv[0].isBlank()) grenze = Double.parseDouble(kv[0]);
             else if (kv.length == 2 && Integer.parseInt(kv[0].trim()) == k) grenze = Double.parseDouble(kv[1]);
         }
+        // seit WS4i (WSF77 A): studio.feld.vorn = k:Anteil – zusätzlich Weißwasser im Feld 2 (Wellen 4: „Schaum vorn“, Schaum einer
+        // früheren Welle vor der Kamera wie im Foto) mindestens zu diesem Anteil
+        double vornMin = 0;
+        for (String tv : System.getProperty("studio.feld.vorn", "").split(",")) {
+            String[] kv = tv.trim().split(":");
+            if (kv.length == 2 && Integer.parseInt(kv[0].trim()) == k) vornMin = Double.parseDouble(kv[1]);
+        }
+        double[] rv = vornMin > 0 && FELDER[k].length > 2 ? FELDER[k][2] : null;
         java.util.List<double[]> staende = new java.util.ArrayList<>();
         for (double vu = an.vorUfer(); vu >= -2.01; vu -= 2) for (int il = 0; il <= 16; il++) staende.add(new double[] {vu, 0.10 + 0.05 * il});
         int nS = staende.size();
-        int[][] feldZ = new int[nS][];
+        int[][] feldZ = new int[nS][], feldV = new int[nS][];
+        // seit WS4j (WSF80 A): die Punkte der Felder je Schritt über den Sehstrahl gegen die Wasseroberfläche (studio.feld.strahl=aus:
+        // wie bis WS4i fest auf der Ruhefläche)
+        boolean strahl = !"aus".equals(System.getProperty("studio.feld.strahl"));
+        Blick[] blicke = new Blick[nS];
         int[][][] kammZ = new int[nS][5][];
         for (int c = 0; c < nS; c++) {
             Blick b = an.mitStand(staende.get(c)[0], staende.get(c)[1]).blick(ort);
+            blicke[c] = b;
             feldZ[c] = new int[60];
             for (int iy = 0; iy < 5; iy++) for (int ix = 0; ix < 12; ix++)
                 feldZ[c][iy * 12 + ix] = zelle(ort, b, r[0] + (r[2] - r[0]) * (ix + 0.5) / 12, r[1] + (r[3] - r[1]) * (iy + 0.5) / 5, seiten, ws, 0);
+            if (rv != null) {
+                feldV[c] = new int[60];
+                for (int iy = 0; iy < 5; iy++) for (int ix = 0; ix < 12; ix++)
+                    feldV[c][iy * 12 + ix] = zelle(ort, b, rv[0] + (rv[2] - rv[0]) * (ix + 0.5) / 12, rv[1] + (rv[3] - rv[1]) * (iy + 0.5) / 5, seiten, ws, 0);
+            }
             for (int sp = 0; sp < 5; sp++) {
                 kammZ[c][sp] = new int[24];
                 for (int e = 0; e < 24; e++) kammZ[c][sp][e] = zelle(ort, b, 0.3 + 0.1 * sp, r[1], seiten, ws, 0.5 * (e + 1));
             }
         }
-        double t = 0, best = -1, tBest = 0;
+        double t = 0, best = -1, tBest = 0, vornBest = Double.NaN;
         int cBest = -1;
         int[] zBest = new int[4];
         while (t < bis - 1e-9) {
@@ -772,6 +822,23 @@ public final class StudioBilder {
             if (!irgend) continue;
             for (int c = 0; c < nS; c++) {
                 if (!mitKamm[c]) continue;
+                if (strahl) {                                                         // seit WS4j: Treffer an der Oberfläche
+                    for (int iy = 0; iy < 5; iy++) for (int ix = 0; ix < 12; ix++)
+                        feldZ[c][iy * 12 + ix] = zelleStrahl(ort, blicke[c], r[0] + (r[2] - r[0]) * (ix + 0.5) / 12, r[1] + (r[3] - r[1]) * (iy + 0.5) / 5, seiten, ws, w, zb);
+                    if (rv != null) for (int iy = 0; iy < 5; iy++) for (int ix = 0; ix < 12; ix++)
+                        feldV[c][iy * 12 + ix] = zelleStrahl(ort, blicke[c], rv[0] + (rv[2] - rv[0]) * (ix + 0.5) / 12, rv[1] + (rv[3] - rv[1]) * (iy + 0.5) / 5, seiten, ws, w, zb);
+                }
+                double vornA = Double.NaN;
+                if (rv != null) {                                                     // seit WS4i: Weißwasser vorn
+                    int gv = 0, wv = 0;
+                    for (int z : feldV[c]) {
+                        if (z < 0) continue;
+                        gv++;
+                        if (w[z] - zb[z] >= 0.02 && (sb[4 * z + 3] > 0.2 || sb[4 * z] > 0.3 || sb[4 * z + 1] > 0.4)) wv++;
+                    }
+                    vornA = gv == 0 ? 0 : (double) wv / gv;
+                    if (gv < 20 || vornA < vornMin) continue;
+                }
                 int wasser = 0, weiss = 0, trocken = 0, film = 0, gesamt = 0;
                 for (int z : feldZ[c]) {
                     if (z < 0) continue;
@@ -789,6 +856,7 @@ public final class StudioBilder {
                     best = anteil;
                     tBest = t;
                     cBest = c;
+                    vornBest = vornA;
                     zBest = new int[] {wasser, weiss, trocken, film};
                 }
             }
@@ -800,8 +868,9 @@ public final class StudioBilder {
         }
         double[] sb2 = staende.get(cBest);
         int g = zBest[0] + zBest[1] + zBest[2] + zBest[3];
-        System.out.printf(java.util.Locale.GERMANY, "  Feldsuche: Stand %.0f m %s der Uferlinie, längs %.2f, nach %.1f s: im Feld Wasser %.2f, weiß %.2f, trocken %.2f, Film %.2f (%d Punkte)%n",
-                Math.abs(sb2[0]), sb2[0] >= 0 ? "landwärts" : "seewärts", sb2[1], tBest, (double) zBest[0] / g, (double) zBest[1] / g, (double) zBest[2] / g, (double) zBest[3] / g, g);
+        System.out.printf(java.util.Locale.GERMANY, "  Feldsuche: Stand %.0f m %s der Uferlinie, längs %.2f, nach %.1f s: im Feld Wasser %.2f, weiß %.2f, trocken %.2f, Film %.2f (%d Punkte)%s%n",
+                Math.abs(sb2[0]), sb2[0] >= 0 ? "landwärts" : "seewärts", sb2[1], tBest, (double) zBest[0] / g, (double) zBest[1] / g, (double) zBest[2] / g, (double) zBest[3] / g, g,
+                Double.isNaN(vornBest) ? "" : String.format(java.util.Locale.GERMANY, ", vorn weiß %.2f", vornBest));
         if (best < ziel && tBest < t - 1e-6) {
             System.out.printf(java.util.Locale.GERMANY, "  Feldsuche: Ziel %.2f nicht erreicht, rechne vom Anfang bis %.1f s nach dem Vorlauf neu%n", ziel, tBest);
             st.loeser.anfang();

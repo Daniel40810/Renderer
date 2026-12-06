@@ -143,6 +143,8 @@ public final class Wellenstudio implements AutoCloseable {
             rahmen.saettigung = an.saettigung();
             rahmen.weiss = new double[] {an.wbRot(), 1, an.wbBlau()};          // seit WS4d (WSF24 A)
             double[] vf = an.verlauf();                                     // seit WS4h (WSF75 A): Verlaufsfilter der Kamera
+            richtung = an.richtung();                                       // seit WS4i (WSF77 A): Laufrichtung des Seegangs
+            feld.kappenRichtung = richtung;
             rahmen.verlaufBlenden = vf == null ? 0 : vf[0];
             if (vf != null) { rahmen.verlaufMitte = vf[1]; rahmen.verlaufBreite = vf[2]; }
             wolken(an.wolken());                                            // seit WS4b
