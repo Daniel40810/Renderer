@@ -52,7 +52,12 @@ import java.util.List;
  *                  Kamera (1 neutral). Wellen 5 nach der Messung in WS4d1: Die Kette gab fürs Foto R ×1,81 / B ×2,13 (Himmel) und
  *                  R ×1,12 / B ×2,34 (Wasser), im Mittel R ×1,43 / B ×2,23; aus dem HDR-Bild nachgerechnet trifft R ×1,45 / B ×1,9
  *                  beide Felder am besten (ΔE 24 und 9 statt 30 und 23). Ein Abgleich für beide geht nicht ganz: Im Foto ist der
- *                  Himmel viel röter als das Wasser, in der Szene fast gleich [G]
+ *                  Himmel viel röter als das Wasser, in der Szene fast gleich [G]. Seit WS4i (WSF78 A) R ×1,17 / B ×1,94: das Mittel
+ *                  (Logarithmus) über Himmel, Wasser und Weiß (Brecher) am Stand des Fotos mit Verlaufsfilter (WS4h2: Himmel R ×1,81 /
+ *                  B ×2,13, Wasser R ×1,27 / B ×1,48, Brecher R ×0,69 / B ×2,31); mit 1,45 / 1,9 war das Weiß rosa (B113). Seit WS4j
+ *                  (WSF81 A) R ×1,90 / B ×1,88: das kleinste mittlere ΔE76 über Himmel, Wasser und Brecher aus dem HDR-Bild am Stand des
+ *                  Fotos ({@code lauf.demo.Weissabgleich}: Mittel 16,2 gegen 17,3 mit 1,45 / 1,9 und 19,5 mit 1,17 / 1,94); das Weiß ist
+ *                  damit wieder röter (Brecher ΔE 20), Himmel und Wasser treffen besser (10 und 18)
  * @param wolken    Wolken der Ansicht (seit WS4b, Werkbuch Wellenstudio 23, WSF12 A): Wetterlage für das Wetterbild der Anwendung
  *                  (render.wetter) im Messwerkzeug. Wellen 1, 3, 4 und 5 zeigen heiteren Himmel ohne Wolken ({@link Wolken#KEINE});
  *                  Wellen 2 Herbststurm: über der Kimm eine dunkle Decke aus Haufen und Schichtwolken mit Lücken [G]. Seit WS4b2
@@ -85,6 +90,15 @@ public record Ansicht(String name, String referenz, double vorUfer, double laeng
      * in der Szene (WS4g1, Befund B110) – wie mit einem Grauverlauf über der Kimm (Kimm im Foto auf 0,11 der Höhe), weich bis
      * 0,36. Die Szene bleibt physikalisch [G].
      */
+    /**
+     * Laufrichtung des Seegangs (seit WS4i, Werkbuch Wellenstudio 28, WSF77 A), Grad gegen +ξ, positiv längs +ζ (im Bild nach
+     * rechts). Wellen 4: −8° – die Welle bricht längs des Kamms nacheinander, rechts zuerst wie im Foto (WS4h2: grüne Front unter
+     * dem Schleier, Lippe rollt ein; 15° gab ein weißes Feld). Sonst 0 (senkrecht zur Küste) [G].
+     */
+    public double richtung() {
+        return "Wellen4.png".equals(referenz) ? -8 : 0;
+    }
+
     public double[] verlauf() {
         return "Wellen5.png".equals(referenz) ? new double[] {2.5, 0.11, 0.25} : null;
     }
@@ -100,7 +114,7 @@ public record Ansicht(String name, String referenz, double vorUfer, double laeng
             new Ansicht("Wellen 2 – Sturmflut, breite Brandung", "Wellen2.png", 6, 0.35, 1.7, 3, -1.2, 14, 2.2, 8, 18, 15.0, 0.6, 25, java.time.LocalDate.of(2026, 10, 10), 80, 0, 1.2, 1.5, GERADE, 1, 1, new Wolken(0.55, 4, 0.2, 800, 6800, 0, true)),
             new Ansicht("Wellen 3 – grüne Kämme", "Wellen3.png", 6, 0.62, 1.7, 20, -5.6, 36, 1.4, 6.5, 11, 16.0, 0.5, 50, java.time.LocalDate.of(2026, 8, 15), 80, 1.0, 1.0, 0, STEIL, 1, 1, Wolken.KEINE),
             new Ansicht("Wellen 4 – Lippe (Tele)", "Wellen4.png", 0.5, 0.45, 1.3, 0, -2.2, 12, 1.5, 8, 10, 15.5, 0.45, 60, java.time.LocalDate.of(2026, 7, 20), 80, 0, 1.5, 0, STEIL, 1, 1, Wolken.KEINE),
-            new Ansicht("Wellen 5 – Abendlicht", "Wellen5.png", 8, 0.55, 1.6, -20, -12.6, 32, 1.0, 7, 6, 18.05, 0.4, 50, java.time.LocalDate.of(2026, 10, 10), 30, 0, 1.3, 0, STEIL, 1.45, 1.9, Wolken.KEINE),
+            new Ansicht("Wellen 5 – Abendlicht", "Wellen5.png", 8, 0.55, 1.6, -20, -12.6, 32, 1.0, 7, 6, 18.05, 0.4, 50, java.time.LocalDate.of(2026, 10, 10), 30, 0, 1.3, 0, STEIL, 1.90, 1.88, Wolken.KEINE),
             new Ansicht("Überblick", null, 40, 0.5, 18, 0, -12, 60, 1.6, 7, 12, 14.0, 0.5, 40, java.time.LocalDate.of(2026, 7, 20), 30, 0, 1.0, 0, GERADE, 1, 1, Wolken.KEINE));
 
     /**
