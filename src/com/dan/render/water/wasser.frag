@@ -141,7 +141,9 @@ void main() {
                     bw = max(b0, max(b1 * exp(-TAU1 / ABKLING), b2 * exp(-TAU2 / ABKLING)));
                 }
             }
-            float fk = schaumKoepfe(P.xz, fuss, sw, z0.x, m);
+            // seit WSF52: die Höhen der Synthese tragen im Rechteck nur (1 − swgW), ihre aufgelöste Varianz ebenso (wie netz_rumpf.glsl)
+            vec3 mK = swZoneSchaum() && swgW > 0.0 ? vec3(m.x, m.y * (1.0 - swgW) * (1.0 - swgW), m.z) : m;
+            float fk = schaumKoepfe(P.xz, fuss, sw, z0.x, mK);
             // seit S10b (A35): im Uferband die Walzen der Ereignisse statt des Weißwassers der Statistik
             float ufW = uferSchaum(P, h0, fuss);
             foam = max(1.0 - (1.0 - fk) * (1.0 - bw * (1.0 - ufGew)), ufW);
@@ -156,7 +158,7 @@ void main() {
     if (swgW > 0.0) {                                                    // seit WH4: im Rechteck Neigung des Lösers, kein Schaum der Statistik
         vec2 sgr;
         if (swEta(P.xz, sgr) != KEIN) lang.xy = mix(lang.xy, sgr, swgW);
-        foam *= 1.0 - swgW;
+        foam *= swSchaumBleibt(P.xz, swgW);                             // seit WSF52: über der Erzeugungszone bleibt er
     }
     if (film) { foam = 0.0; lang.xy *= FILM_NEIGUNG; }                  // seit S10c-0: Film auf dem Grund, ohne Schaum
     vec3 o = wasserOptik(d, P, senk, fuss, eta, tg, wegG, px, lang, aufgL, foam);

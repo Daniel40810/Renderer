@@ -28,10 +28,9 @@ public final class Studiobild implements Bildteil {
 
     private final Geraet g;
     private final Zeichner zGelaende, zWasser, zAuflage, zGischt, zLippe;
-    private final Kernel kLicht, kGischt, kKamm;
-    /** Lippe (WS3c): Kammpunkte junger Brecher, je Zeile bis zu KAEMME, je zwei vec4 (ws_kamm.comp); Zeilen höchstens ZEILEN_MAX. */
-    public static final int KAEMME = 4, ZEILEN_MAX = 2048;
-    private final Puffer kamm;
+    private final Kernel kLicht, kGischt;
+    /** Seit WSF26: Felder, Kämme (ws_kamm.comp, im Wechsel) und Form der Lippe kommen aus dem Studiofeld. */
+    private final Studiofeld sfeld;
     /** Gischt (WS3): Teilchen im Ring, Zähler. */
     public static final int TEILCHEN = 1 << 17;
     private final Puffer teilchen, zaehler;
@@ -81,34 +80,33 @@ public final class Studiobild implements Bildteil {
     /** Modellzeit seit dem vorigen Bild (für die Gischt; 0: sie steht). Rate (Tropfen je m² und s bei voller Stärke). */
     public volatile double dtGischt, gischtRate = 45;
 
-    public Studiobild(Geraet g, Konto konto, Puffer feld) {
+    public Studiobild(Geraet g, Konto konto, Studiofeld sfeld) {
         this.g = g;
-        this.feld = feld;
+        this.sfeld = sfeld;
+        this.feld = sfeld.feld;
         Kernel.Bindung Pu = Kernel.Bindung.PUFFER, X = Kernel.Bindung.TEXTUR;
         Zeichner.Art a = new Zeichner.Art();
         a.farben = new int[] {Bild.RGBA16F};
-        zGelaende = Zeichner.lade(g, P + "ws_netz.vert", P + "ws_gelaende.frag", 16, null, a, Pu, Pu, Pu, Pu, X, Pu, X);
+        // seit WSF26 dazu Kämme (7) und Form der Lippe (8): das Netz senkt die Front unter der Lippe zur Wand der Röhre ab
+        zGelaende = Zeichner.lade(g, P + "ws_netz.vert", P + "ws_gelaende.frag", 16, null, a, Pu, Pu, Pu, Pu, X, Pu, X, Pu, Pu);
         Zeichner.Art b = new Zeichner.Art();
         b.farben = new int[] {Bild.RGBA16F};
-        zWasser = Zeichner.lade(g, P + "ws_netz.vert", P + "ws_wasser.frag", 16, null, b, Pu, Pu, Pu, Pu, X, Pu, X);
+        zWasser = Zeichner.lade(g, P + "ws_netz.vert", P + "ws_wasser.frag", 16, null, b, Pu, Pu, Pu, Pu, X, Pu, X, Pu, Pu);
         Zeichner.Art au = new Zeichner.Art();                                // seit WH4: eingebettet als Auflage
         au.farben = new int[] {Bild.RGBA16F};
         au.mischen = true;
         au.tiefeSchreiben = false;
-        zAuflage = Zeichner.lade(g, P + "ws_netz.vert", P + "ws_wasser.frag", 16, null, au, Pu, Pu, Pu, Pu, X, Pu, X);
+        zAuflage = Zeichner.lade(g, P + "ws_netz.vert", P + "ws_wasser.frag", 16, null, au, Pu, Pu, Pu, Pu, X, Pu, X, Pu, Pu);
         kLicht = Kernel.lade(g, P + "ws_licht.comp", 0, null, Pu, Pu, X);
         Zeichner.Art gi = new Zeichner.Art();
         gi.farben = new int[] {Bild.RGBA16F};
         gi.mischen = true;
         gi.tiefeSchreiben = false;
         zGischt = Zeichner.lade(g, P + "ws_gischt.vert", P + "ws_gischt.frag", 0, null, gi, Pu, Pu, Pu, Pu, X, Pu, X, Pu);
-        kGischt = Kernel.lade(g, P + "ws_gischt.comp", 64, null, Pu, Pu, Pu);
+        kGischt = Kernel.lade(g, P + "ws_gischt.comp", 64, null, Pu, Pu, Pu, Pu, Pu);           // seit WSF26 mit Kämmen und Form
         Zeichner.Art li = new Zeichner.Art();
         li.farben = new int[] {Bild.RGBA16F};
-        zLippe = Zeichner.lade(g, P + "ws_lippe.vert", P + "ws_lippe.frag", 0, null, li, Pu, Pu, Pu, Pu, X, Pu, X, Pu);
-        kKamm = Kernel.lade(g, P + "ws_kamm.comp", 32, null, Pu, Pu);
-        kamm = Puffer.speicher(g, konto, "Studio, Kämme", 32L * KAEMME * ZEILEN_MAX);
-        kamm.nullen();
+        zLippe = Zeichner.lade(g, P + "ws_lippe.vert", P + "ws_lippe.frag", 0, null, li, Pu, Pu, Pu, Pu, X, Pu, X, Pu, Pu);
         teilchen = Puffer.speicher(g, konto, "Studio, Gischt", 32L * TEILCHEN);
         zaehler = Puffer.speicher(g, konto, "Studio, Gischt-Zähler", 16);
         float[] leer = new float[8 * TEILCHEN];
@@ -195,31 +193,27 @@ public final class Studiobild implements Bildteil {
                 Ablauf.und(Ablauf.liest(Ablauf.RECHNEN, hw), Ablauf.textur(Ablauf.RECHNEN, ansicht), Ablauf.schreibt(licht)));
         Puffer wl = wellenP[r];
         int scheitel = ZELLEN * ZELLEN * 6;
+        Puffer km = sfeld.kamm(), tf = sfeld.tafel;                            // seit WSF26
         if (gelaendeAn) {
-            long s = zGelaende.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht));
+            long s = zGelaende.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht), km, tf);
             a.zeichne("Studio, Gelände", new Bild[] {z.hdr}, null, z.tiefe, null,
-                    Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
+                    Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht, km, tf), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
                     c -> zGelaende.zeichne(c, s, push(0), scheitel, stufen));
         }
         if (wasserAn) {
             Zeichner zw = eingebettet ? zAuflage : zWasser;                  // seit WH4
-            long s = zw.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht));
+            long s = zw.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht), km, tf);
             a.zeichne(eingebettet ? "Studio, Auflage" : "Studio, Wasser", new Bild[] {z.hdr}, null, z.tiefe, null,
-                    Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
+                    Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht, km, tf), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
                     c -> zw.zeichne(c, s, push(1), scheitel, stufen));
         }
-        if (lippeAn && wasserAn && ort != null && ort.ny <= ZEILEN_MAX) {
+        // seit WSF26 (WSF41 A): die Lippe als gekrümmte Haut aus der Form des Kerns; die Kämme rechnet das Studiofeld je Schritt
+        if (lippeAn && wasserAn && ort != null && ort.ny == sfeld.ny()) {
             Ort ol = ort;
-            ByteBuffer p = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder());
-            p.putInt(0, ol.nx).putInt(4, ol.ny).putInt(8, KAEMME).putInt(12, 0);
-            p.putFloat(16, (float) ol.dx).putFloat(20, (float) ol.dy).putFloat(24, 0.3f).putFloat(28, (float) wasserstand);
-            long sk = kKamm.satz(feld, kamm);
-            a.rechne("Studio, Kämme", kKamm, sk, p, Kernel.gruppen(ol.ny, 64), 1, 1, new com.dan.core.gpu.Mittel[] {feld},
-                    new com.dan.core.gpu.Mittel[] {kamm});
-            long s = zLippe.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht), kamm);
+            long s = zLippe.satz(kopf, feld, wl, hw, linear.an(durch), licht, linear.an(ansicht), km, tf);
             a.zeichne("Studio, Lippe", new Bild[] {z.hdr}, null, z.tiefe, null,
-                    Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht, kamm), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
-                    c -> zLippe.zeichne(c, s, null, 60, (ol.ny - 1) * KAEMME));
+                    Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, kopf, feld, wl, hw, licht, km, tf), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht)),
+                    c -> zLippe.zeichne(c, s, null, 6 * (Lippenform.S - 1), (ol.ny - 1) * Studiofeld.KAEMME));
         }
         letzterRing = r;
         if (gischtTeil) gischtZeichnen(a, z);
@@ -255,10 +249,17 @@ public final class Studiobild implements Bildteil {
         p.putFloat(16, (float) dt).putFloat(20, (float) o.dx).putFloat(24, (float) o.dy).putFloat(28, (float) gischtRate);
         p.putFloat(32, (float) windXi).putFloat(36, (float) windZeta).putFloat(40, (float) wasserstand).putFloat(44, (float) (modellzeit % 3600));
         p.putInt(48, (int) (gischtSchritt++ & 0x7fffffff)).putInt(52, jede);
-        long satz = kGischt.satz(feld, teilchen, zaehler);
+        Puffer km = sfeld.kamm(), tf = sfeld.tafel;
+        long satz = kGischt.satz(feld, teilchen, zaehler, km, tf);
         int zellen = ((o.nx + jede - 1) / jede) * ((o.ny + jede - 1) / jede);
         a.rechne("Studio, Gischt neu", kGischt, satz, p, Kernel.gruppen(zellen, 64), 1, 1, new com.dan.core.gpu.Mittel[] {feld, teilchen, zaehler},
                 new com.dan.core.gpu.Mittel[] {teilchen, zaehler});
+        // seit WSF26 (WSF44 A): Tropfen an der Spitze des Strahls und beim Aufschlag, je Kamm eines Sturzbrechers
+        if (lippeAn && o.ny == sfeld.ny()) {
+            p.putInt(8, 2);
+            a.rechne("Studio, Gischt der Lippe", kGischt, satz, p, Kernel.gruppen(o.ny * Studiofeld.KAEMME, 64), 1, 1,
+                    new com.dan.core.gpu.Mittel[] {km, tf, teilchen, zaehler}, new com.dan.core.gpu.Mittel[] {teilchen, zaehler});
+        }
         p.putInt(8, 1);
         a.rechne("Studio, Gischt bewegen", kGischt, satz, p, Kernel.gruppen(TEILCHEN, 64), 1, 1, new com.dan.core.gpu.Mittel[] {teilchen},
                 new com.dan.core.gpu.Mittel[] {teilchen});
@@ -277,8 +278,6 @@ public final class Studiobild implements Bildteil {
         zAuflage.close();
         zGischt.close();
         zLippe.close();
-        kKamm.close();
-        kamm.close();
         kLicht.close();
         kGischt.close();
         teilchen.close();

@@ -5,7 +5,7 @@
 ## Gleichungen und Verfahren
 
 - Erweiterte Boussinesq-Gleichungen nach Madsen und Sørensen (1992), B = 1/15, in der Form von Celeris (Tavakkol und Lynett 2017): U_t + F(U)_x + G(U)_y + S = 0 mit U = (w, P, Q).
-- Hyperbolischer Teil mit finiten Volumen: minmod-Rekonstruktion (θ = 1,3), hydrostatische Rekonstruktion nach Audusse u. a. (2004), Fluss nach Kurganov und Petrova.
+- Hyperbolischer Teil mit finiten Volumen: seit WSF60 gemischte Rekonstruktion – wo die Dispersion gilt, MUSCL 4. Ordnung nach Yamamoto und Daiguji (κ = 1/3) ohne Begrenzer aus fünf Zellen, sonst minmod (θ = 1,3); `-Dboussinesq.rek=alt` überall θ = 1,3 (Werkbuch Wellenstudio 21). Hydrostatische Rekonstruktion nach Audusse u. a. (2004), Fluss nach Kurganov und Petrova.
 - Dispersion: U → P tridiagonal je Zeile und Spalte, die übrigen Glieder explizit, Kreuzglieder verzögert.
 - Zeitschritt: Adams-Bashforth 3. Ordnung.
 - Brechen nach Kennedy u. a. (2000), mit Schwellen je Gitterweite. In den ersten 2 m der Erzeugungszone bricht nichts.

@@ -84,7 +84,13 @@ const int MESS_CLIPMAP = 1, MESS_WEISS = 2, MESS_KOEPFE = 4, MESS_FELD = 8, MESS
           MESS_FILM = 4096,
           // seit S10d (Seegang Werkbuch 122): die Höhe der Wellen im Netz nach der Tiefe (netz.comp, A46), Windschatten,
           // Trübungssaum, Schaumstreifen; gesetzt wie vor S10d
-          MESS_TIEFE = 8192, MESS_SCHUTZ = 16384, MESS_SAUM = 32768, MESS_STREIFEN = 65536;
+          MESS_TIEFE = 8192, MESS_SCHUTZ = 16384, MESS_SAUM = 32768, MESS_STREIFEN = 65536,
+          // seit WSF50 (Werkbuch Wellenstudio 17, B60): der Bildpunkt am Rand des Auflaufs fällt weg, wenn seine Suche das
+          // Rechteck verlässt (netz_fuss.glsl); gesetzt wie bis WSF26c
+          MESS_RAND_ALT = 131072,
+          // seit WSF52 (Werkbuch Wellenstudio 18, B61): der Schaum der App endet im Fenster 8 m nach dem seeseitigen Rand; gesetzt
+          // wie bis WSF26e
+          MESS_ZONE_ALT = 262144;
 bool messAus(int bit) { return (int(boeMehr.w + 0.5) & bit) != 0; }
 // Seit S10c-0 (Seegang Werkbuch 120): Film im Tal (netz_fuss.glsl, wasser.frag) zwischen FILM_MIN und FILM_MAX unter dem
 // Spiegel (m) [G]; im Film zählt die Neigung der Welle zu FILM_NEIGUNG [G].
@@ -203,6 +209,23 @@ float swGewicht(vec2 p) {
     float w = min(q.x / SW_BAND, min(q.y, ly - q.y) / SW_BAND_SEITE);
     if ((swN.z & 2) != 0) w = min(w, (float(swN.x) * swAchse.z - q.x) / SW_BAND_OST);
     return clamp(w, 0.0, 1.0);
+}
+
+// Seit WSF52 (Werkbuch Wellenstudio 18, B61): die Breite der Erzeugungszone des Lösers (m) steht in swN.z ab Bit 8
+// (lauf.Studiofenster). Dort relaxiert der Löser auf die vorgegebenen Wellen und bricht nicht; ws_feld.comp legt bis zur Zone
+// keine Schaumkronen und blendet sie über SW_ZONE_UEBERGANG ein. Im Fenster des Wellenstudios (Bit 2) bleibt der Schaum der App
+// (Schaumkronen, Feld des Schaums, Weißwasser) bis zur Zone stehen und geht über dieselben 10 m in den des Lösers über. Bis
+// WSF26e endete er 8 m nach dem Rand (1 − swGewicht), und innen blieb die Erzeugungszone ohne Schaum.
+const float SW_ZONE_UEBERGANG = 10.0;   // m, wie ws_feld.comp (zoneG) [G]
+bool swZoneSchaum() { return (swN.z & 4) != 0 && (swN.z >> 8) > 0 && !messAus(MESS_ZONE_ALT); }
+// Anteil des Schaums der App am Ort p bei dem Gewicht swg des Lösers (bis WSF26e 1 − swg)
+float swSchaumBleibt(vec2 p, float swg) {
+    float a = 1.0 - swg;
+    if (swg <= 0.0 || !swZoneSchaum()) return a;
+    vec2 q;
+    if (!swLokal(p, q)) return a;
+    float z = float((swN.z >> 8) & 0xffff);
+    return max(a, 1.0 - smoothstep(z, z + SW_ZONE_UEBERGANG, q.x));
 }
 
 vec4 swZelleW(int i, int j) { return swW[clamp(j, 0, swN.y - 1) * swN.x + clamp(i, 0, swN.x - 1)]; }

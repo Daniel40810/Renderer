@@ -3,6 +3,10 @@
 // Instanz eine Stufe L (Abstand h0 · 2^L, n × n Vierecke, Mitte auf 2 h_L gerastet); was die feinere Stufe deckt,
 // fällt weg; am Rand jeder Stufe gleiten die ungeraden Scheitel auf die geraden (CDLOD), damit keine Risse bleiben.
 #include "/com/dan/render/wellenstudio/ws_gemein.glsl"
+// seit WSF26: Kämme und Form der Lippe, für die Röhre unter der Lippe (ws_form.glsl)
+layout(std430, set = 0, binding = 7) readonly buffer Kamm { vec4 KA[]; };
+layout(std430, set = 0, binding = 8) readonly buffer Tafel { vec4 TF[]; };
+#include "/com/dan/render/wellenstudio/ws_form.glsl"
 layout(push_constant) uniform PZ { int art; int frei0, frei1, frei2; } Z;
 layout(location = 0) out vec3 vRel;
 layout(location = 1) out vec2 vLok;
@@ -53,11 +57,15 @@ void main() {
         } else {
             y = wa.x;
             vTiefe = wa.w;
-            // seit WS3: die Lippe des Brechers (waagerecht nach vorn, ws_feld.comp)
-            if (lok.x >= 0.0 && lok.x <= rand.x && L <= 4) {
-                vec4 D = bilinear(3, lok);
-                ver = D.xy;
-                vLippe = length(D.xy);
+            // seit WSF26 (WSF42 A): unter der Lippe eines Sturzbrechers die Wand der Röhre statt der breiten Front des Lösers,
+            // wie das Bild der Anwendung (ws_swash.comp). Die Lippe selbst ist die Haut (ws_lippe.*); bis WSF26 rückten hier die
+            // Scheitel am Kamm waagerecht vor (D.xy aus ws_feld.comp), eine Platte ohne Röhre (B20, B32)
+            if (lok.x >= 0.0 && lok.x <= rand.x && L <= 5) {
+                int jr = int(floor(lok.y / gitter.w));
+                if (rand.z > 0.5) jr = (jr % NY() + NY()) % NY();
+                float ya = formAbsenken(jr, NY(), lok.x, y, zb);
+                vTiefe = max(0.0, vTiefe - (y - ya));
+                y = ya;
             }
             vec4 b = lok.x >= 0.0 && lok.x <= rand.x && L <= 4 ? bilinear(1, lok) : vec4(0.0);
             // kurze Wellen als Höhe nur nah am Auge (feinste Stufen), gedämpft im Schaum und im ganz Flachen

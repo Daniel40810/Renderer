@@ -8,9 +8,11 @@ package com.dan.physics.boussinesq;
  * (Tavakkol und Lynett 2017): U_t + F(U)_x + G(U)_y + S = 0 mit U = (w, P, Q), w Wasserspiegel (m NHN), P, Q die
  * tiefenintegrierten Flüsse. Eigene Umsetzung nach den veröffentlichten Gleichungen; kein Code übernommen.
  * <ul>
- * <li><b>Hyperbolischer Teil</b> (finite Volumen): Rekonstruktion von w, h, P, Q mit verallgemeinertem minmod (θ = 1,3),
- * hydrostatische Rekonstruktion an den Flächen (Audusse u. a. 2004) für nass/trocken und Ruhe, Fluss nach Kurganov und
- * Petrova (zentral-aufwind).</li>
+ * <li><b>Hyperbolischer Teil</b> (finite Volumen): Rekonstruktion von w, h, P, Q, seit WSF60 gemischt (Werkbuch Wellenstudio 21):
+ * wo die Dispersion gilt, MUSCL 4. Ordnung nach Yamamoto und Daiguji (κ = 1/3) ohne Begrenzer aus fünf Zellen, sonst (Brechen,
+ * flach, trocken, Rand) wie bisher verallgemeinertes minmod (θ = 1,3); {@link #rekAlt} überall θ = 1,3. Hydrostatische
+ * Rekonstruktion an den Flächen (Audusse u. a. 2004) für nass/trocken und Ruhe, Fluss nach Kurganov und Petrova
+ * (zentral-aufwind).</li>
  * <li><b>Dispersion</b> (finite Differenzen, zentral): U = P − (B + 1/3) d² P_xx − d d_x P_x / 3 je Zeile implizit
  * (tridiagonal), die übrigen Glieder explizit; d die Ruhewassertiefe. Aus, wo d &lt; {@link #D_DISP}, am trockenen Rand und
  * wo eine Welle bricht (dort bleiben die Flachwassergleichungen, deren Stoß die Energie des Brechers nimmt).</li>
@@ -74,6 +76,11 @@ public final class Referenz {
     public double zeit;
     /** Manning n (s/m^(1/3)). */
     public double manning = 0.02;
+    /**
+     * Seit WSF60 (Werkbuch Wellenstudio 21, WSF63 A): die alte Rekonstruktion überall (θ = 1,3, zweite Ordnung) statt der Mischung –
+     * zum Vergleich und als Rückweg. Vorgabe aus {@code -Dboussinesq.rek=alt}.
+     */
+    public boolean rekAlt = "alt".equals(System.getProperty("boussinesq.rek"));
     /** Dispersion an (Vorgabe) oder aus (Flachwassergleichungen, zur Prüfung). */
     public boolean dispersionAn = true;
     /** Erzeugungszone: Breite (m) ab x = 0, Wellenfeld, Anlauf (s), Tiefe für das Ziel. */
@@ -347,22 +354,43 @@ public final class Referenz {
         a[0] = t;
     }
 
+    /**
+     * Wert am Rand der Zelle aus fünf Werten (m2, m1, c0, p1, p2 längs der Achse; sg = +1 Rand dahinter, −1 davor). Seit WSF60
+     * (Werkbuch Wellenstudio 21, WSF62 A): wo die Dispersion gilt ({@code glatt}), MUSCL 4. Ordnung nach Yamamoto und Daiguji
+     * (κ = 1/3, κ₂ = 1) ohne Begrenzer: Δ* = Δ − Δ³/6 an den Flächen, Rand dahinter c0 + Δ*₋/6 + Δ*₊/3, davor c0 − Δ*₋/3 − Δ*₊/6.
+     * Sonst wie bisher θ = 1,3. Der Begrenzer kappte an jedem Kamm und Tal die Steigung, und die Sprünge der zweiten Ordnung an
+     * den Flächen dämpfte der Fluss wie Stöße: an der Hanswarft 5,8 % der Höhe je Wellenlänge, gemischt 0,5 % (Referenz in 1D).
+     */
+    static double rek5(double m2, double m1, double c0, double p1, double p2, int sg, boolean glatt) {
+        if (!glatt) return c0 + 0.5 * sg * steigung(m1, c0, p1);
+        double dmm = m1 - m2, dm = c0 - m1, dp = p1 - c0, dpp = p2 - p1;
+        double sm = dm - (dp - 2 * dm + dmm) / 6, sp = dp - (dpp - 2 * dp + dm) / 6;
+        return sg > 0 ? c0 + (sm + 2 * sp) / 6 : c0 - (2 * sm + sp) / 6;
+    }
+
+    /** Rekonstruktion von f (oder h = w − z) am Rand der Zelle (i, j) in x (ax 0) oder y (ax 1). */
+    private double rek(double[] f, boolean h, int i, int j, int ax, int sg) {
+        int di = ax == 0 ? 1 : 0, dj = 1 - di;
+        double[] v = rekWerte;
+        for (int k = -2; k <= 2; k++) {
+            int c = id(i + k * di, j + k * dj);
+            v[k + 2] = h ? w[c] - z[c] : f[c];
+        }
+        double r = rek5(v[0], v[1], v[2], v[3], v[4], sg, !rekAlt && disp[id(i, j)]);
+        return h ? Math.max(0, r) : r;
+    }
+    private final double[] rekWerte = new double[5];
+
     // Rekonstruktion in x am Rand der Zelle (s = +1 Osten, −1 Westen)
-    private double rekW(int i, int j, int sg) { return w[id(i, j)] + 0.5 * sg * steigung(w[id(i - 1, j)], w[id(i, j)], w[id(i + 1, j)]); }
-    private double rekH(int i, int j, int sg) {
-        double hl = w[id(i - 1, j)] - z[id(i - 1, j)], hm = w[id(i, j)] - z[id(i, j)], hr = w[id(i + 1, j)] - z[id(i + 1, j)];
-        return Math.max(0, hm + 0.5 * sg * steigung(hl, hm, hr));
-    }
-    private double rekP(int i, int j, int sg) { return P[id(i, j)] + 0.5 * sg * steigung(P[id(i - 1, j)], P[id(i, j)], P[id(i + 1, j)]); }
-    private double rekQ(int i, int j, int sg) { return Q[id(i, j)] + 0.5 * sg * steigung(Q[id(i - 1, j)], Q[id(i, j)], Q[id(i + 1, j)]); }
+    private double rekW(int i, int j, int sg) { return rek(w, false, i, j, 0, sg); }
+    private double rekH(int i, int j, int sg) { return rek(null, true, i, j, 0, sg); }
+    private double rekP(int i, int j, int sg) { return rek(P, false, i, j, 0, sg); }
+    private double rekQ(int i, int j, int sg) { return rek(Q, false, i, j, 0, sg); }
     // in y
-    private double rekWy(int i, int j, int sg) { return w[id(i, j)] + 0.5 * sg * steigung(w[id(i, j - 1)], w[id(i, j)], w[id(i, j + 1)]); }
-    private double rekHy(int i, int j, int sg) {
-        double hl = w[id(i, j - 1)] - z[id(i, j - 1)], hm = w[id(i, j)] - z[id(i, j)], hr = w[id(i, j + 1)] - z[id(i, j + 1)];
-        return Math.max(0, hm + 0.5 * sg * steigung(hl, hm, hr));
-    }
-    private double rekPy(int i, int j, int sg) { return P[id(i, j)] + 0.5 * sg * steigung(P[id(i, j - 1)], P[id(i, j)], P[id(i, j + 1)]); }
-    private double rekQy(int i, int j, int sg) { return Q[id(i, j)] + 0.5 * sg * steigung(Q[id(i, j - 1)], Q[id(i, j)], Q[id(i, j + 1)]); }
+    private double rekWy(int i, int j, int sg) { return rek(w, false, i, j, 1, sg); }
+    private double rekHy(int i, int j, int sg) { return rek(null, true, i, j, 1, sg); }
+    private double rekPy(int i, int j, int sg) { return rek(P, false, i, j, 1, sg); }
+    private double rekQy(int i, int j, int sg) { return rek(Q, false, i, j, 1, sg); }
 
     /** Erzeugungszone (Relaxation auf das Ziel) und Schwamm. */
     /** Shapiro-Filter 4. Ordnung (f ← f − δ⁴f / 16) in x, dann in y, auf w, U, V, P, Q; nur wo die fünf Zellen nass sind (h > 0,1 m). */

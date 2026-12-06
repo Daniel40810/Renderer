@@ -1,17 +1,53 @@
 #version 460
-// ws_kamm.comp – render.wellenstudio (WS3c): Kammpunkte junger Brecher je Zeile für die Lippe (ws_lippe.vert). Je Zeile j
-// (längs der Küste, Zellen i von See zum Strand) Läufe von Zellen, in denen eine Welle gerade zu brechen beginnt (ws_feld.comp
-// setzt dann Kamm und Tal in D, Kamm − Tal > hMin); in jedem Lauf ist der höchste Punkt der Kamm. Vom Kamm nach vorn bis
-// das Wasser unter Tal + 0,15 H liegt: Breite der Front. Ob die Lippe überschlägt (0..1), sagen die Steilheit der Front
-// H/Breite (0,3 → 0,8) und die Höhe gegen die Ruhetiefe H/d (0,45 → 0,8) [G]. Bis zu M = 4 Kämme je Zeile, je zwei vec4:
-// (ξ Kamm, w Kamm, H, Breite der Front), (Richtung ξ, ζ, Überschlag 0..1, gültig 0/1).
+// ws_kamm.comp – render.wellenstudio (WS3c, seit WSF26 neu): Kammpunkte junger Brecher je Zeile für die Lippe (ws_lippe.vert),
+// die Röhre (ws_form.glsl) und die Gischt an der Spitze (ws_gischt.comp). Je Zeile j (längs der Küste, Zellen i von See zum
+// Strand) Läufe von Zellen, in denen eine Welle gerade zu brechen beginnt (ws_feld.comp setzt dann Kamm und Tal in D,
+// Kamm − Tal > hMin); in jedem Lauf ist der höchste Punkt der Kamm. Vom Kamm nach vorn bis das Wasser unter Tal + 0,15 H liegt:
+// Breite der Front. Bis zu M = 4 Kämme je Zeile, je drei vec4 (ws_form.glsl).
+//
+// Seit WSF26 (Werkbuch Wellenstudio 15/16, WSF41 A, WSF43 A): Jeder Kamm hat ein Alter. Er wird im vorigen Bild derselben Zeile
+// gesucht, dort, wohin er mit der Phasengeschwindigkeit c = √(g (d + H)) gelaufen ist (± 1,5 m); gefunden zählt sein Alter
+// weiter, sonst beginnt es bei 0 (die Welle beginnt zu brechen). Fortschritt des Strahls p = (Alter − T_AUF) / t_f mit der
+// Fallzeit t_f = √(2 H / g); nach dem Aufschlag (p = 1) reißt die Haut in T_REISS auf [G]. Stärke = Überschlag (H/Breite, H/d,
+// wie seit WS3d) × Brechertyp des Orts (Sturz volle Lippe, Schwall Krause, sonst keine) × Rand des Fensters (wie die Auflage).
+// Seit WSF47 A: Schwallbrecher ohne Krause (Lippenform/Studiofeld geben dann typ 2). Seit WSF48 A zählt ein Lauf junger Brecher
+// ab 0,15 m Kamm − Tal (wie ws_feld.comp; bis WSF26 0,3 m – an der Hanswarft ging der Kamm verloren, bevor die Spitze fiel).
+// Seit WSF49 A ist der Kamm nicht überall gleich weit: Fallzeit (× 1 ± streuT) und Reichweite (× 1 ± streuL) je Ort längs des
+// Kamms aus einem Rauschen über ζ (Wellenlänge rund 6 m), für jeden Brecher neu (Samen aus der Zeit seines Beginns, je 2 s);
+// die Reichweite steht in b.w (gültig: über 0,5) [G].
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer Feld { vec4 FE[]; };
-layout(std430, binding = 1) writeonly buffer Kamm { vec4 KA[]; };
+layout(std430, binding = 1) readonly buffer KammVor { vec4 KV[]; };
+layout(std430, binding = 2) writeonly buffer Kamm { vec4 KA[]; };
 layout(push_constant) uniform P {
-    int nx, ny, m, frei0;
+    int nx, ny, m, anfang;
     float dx, dy, hMin, s;               // s: Ruhewasserspiegel (m NHN)
+    float dt, typ, bandSee, bandSeite;   // typ: 0 Sturz, 1 Schwall, 2 keine Lippe; Bänder am Rand (m, 0: keins)
+    float bandOst, lx, ly, periodisch;
+    float zeit, streuT, streuL, frei0;   // seit WSF49: Zeit (s, mod 3600), Streuung der Fallzeit und der Reichweite (Anteil)
 } K;
+const float T_AUF = 0.2, T_REISS = 0.3, T_KRAUSE = 1.0;
+
+// seit WSF49: Wertrauschen längs des Kamms
+float hashL(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+float rauschL(float z, float samen) {
+    float i = floor(z), f = z - i;
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(hashL(vec2(i, samen)), hashL(vec2(i + 1.0, samen)), f);
+}
+
+// wie randGewicht in ws_gemein.glsl (WH4)
+float rand(float xi, float zeta) {
+    float w = K.bandSee > 0.0 ? xi / K.bandSee : 1.0;
+    if (K.periodisch < 0.5 && K.bandSeite > 0.0) w = min(w, min(zeta, K.ly - zeta) / K.bandSeite);
+    if (K.bandOst > 0.0) w = min(w, (K.lx - xi) / K.bandOst);
+    return clamp(w, 0.0, 1.0);
+}
+
 void main() {
     int j = int(gl_GlobalInvocationID.x);
     if (j >= K.ny) return;
@@ -42,15 +78,45 @@ void main() {
         // seit WS3d früher (0,15 → 0,45 und 0,4 → 0,7): mit 0,5 m ist die Front des Lösers 3–5 m breit, H/Breite selten über 0,5
         float ueber = smoothstep(0.15, 0.45, H / breite) * smoothstep(0.4, 0.7, H / d);
         vec2 f = length(gs) > 1e-4 ? normalize(gs) : vec2(1.0, 0.0);
-        int o = 2 * (j * K.m + k);
-        KA[o] = vec4((float(ib) + 0.5) * K.dx, wb, H, breite);
-        KA[o + 1] = vec4(f, ueber, ueber > 0.03 ? 1.0 : 0.0);
+        float xi = (float(ib) + 0.5) * K.dx, zeta = (float(j) + 0.5) * K.dy;
+        // ---- Alter (seit WSF26): derselbe Kamm im vorigen Bild, mit c dt weitergelaufen
+        float cw = sqrt(9.81 * (d + H)), soll = cw * K.dt * f.x, best = max(1.5, 2.0 * K.dx), alter = 0.0;
+        bool gefunden = false;
+        for (int q = 0; q < K.m; q++) {
+            vec4 v0 = KV[3 * (j * K.m + q)], v1 = KV[3 * (j * K.m + q) + 1], v2 = KV[3 * (j * K.m + q) + 2];
+            if (v1.w < 0.5) continue;
+            float abw = abs(xi - v0.x - soll);
+            if (abw < best) { best = abw; alter = v2.x + K.dt; gefunden = true; }
+        }
+        if (K.anfang > 0) alter = 10.0;                                  // nach dem Setzen keine Lippen auf einmal
+        else if (!gefunden) alter = 0.0;
+        // ---- Fortschritt und Stärke; seit WSF49 je Ort gestreut (Samen aus dem Beginn des Brechers, je 2 s)
+        float samen = floor(mod(K.zeit - alter + 3600.0, 3600.0) / 2.0);
+        float nT = rauschL(zeta / 6.0, samen), nL = rauschL(zeta / 6.0 + 17.3, samen + 101.0);
+        float reich = 1.0 + K.streuL * (2.0 * nL - 1.0);
+        float tf = sqrt(2.0 * max(H, 0.05) / 9.81) * (1.0 + K.streuT * (2.0 * nT - 1.0)), p, st;
+        if (K.typ < 0.5) {
+            p = clamp((alter - T_AUF) / tf, 0.0, 1.0);
+            st = ueber * (1.0 - smoothstep(T_AUF + tf, T_AUF + tf + T_REISS, alter));
+        } else if (K.typ < 1.5) {
+            p = clamp(alter / max(tf, 0.3), 0.0, 1.0);
+            st = ueber * (1.0 - smoothstep(T_AUF + tf + T_KRAUSE, T_AUF + tf + T_KRAUSE + T_REISS, alter));
+        } else {
+            p = 0.0;
+            st = 0.0;
+        }
+        st *= rand(xi, zeta);
+        int o = 3 * (j * K.m + k);
+        KA[o] = vec4(xi, wb, H, breite);
+        KA[o + 1] = vec4(f, K.typ < 0.5 ? 0.0 : 1.0, reich);
+        KA[o + 2] = vec4(alter, p, d, st);
         k++;
         i = max(i2, iv) + 1;
     }
     for (; k < K.m; k++) {
-        int o = 2 * (j * K.m + k);
+        int o = 3 * (j * K.m + k);
         KA[o] = vec4(0.0);
         KA[o + 1] = vec4(0.0);
+        KA[o + 2] = vec4(0.0);
     }
 }

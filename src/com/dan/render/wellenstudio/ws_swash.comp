@@ -11,13 +11,20 @@
 //   w  versickert oberhalb der Front: 0.
 // Danach je Zeile (art 1) der Spülsaum: Index + 1 der letzten Zelle von der See her, die seit kurzem nass war (Nässe über
 // K.nassSaum), 0 ohne. ξ (x) zeigt landwärts wie die x-Achse des Auflaufs.
+// Seit WSF26 (Werkbuch Wellenstudio 15/16, WSF42 A): unter der Lippe eines Sturzbrechers ist der Stand die einwertige Wand der
+// Röhre (ws_form.glsl), nicht die breite Front des Lösers; die Lippe selbst zeichnet das Studio als Haut (ws_lippe.*).
+#extension GL_GOOGLE_include_directive : require
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer Feld { vec4 FE[]; };
 layout(std430, binding = 1) writeonly buffer Bild { vec4 SB[]; };
+layout(std430, binding = 2) readonly buffer Kamm { vec4 KA[]; };
+layout(std430, binding = 3) readonly buffer Tafel { vec4 TF[]; };
 layout(push_constant) uniform P {
     int nx, ny, n, art;
     float s, zeit, tauNass, nassSaum;
+    float dx, frei0, frei1, frei2;   // seit WSF26
 } K;
+#include "/com/dan/render/wellenstudio/ws_form.glsl"
 void main() {
     int c = int(gl_GlobalInvocationID.x);
     if (K.art == 0) {
@@ -27,7 +34,13 @@ void main() {
         if (C.z > 2e-3) tn = K.zeit;
         else if (B.z > 1e-4) tn = K.zeit + K.tauNass * log(B.z);
         else tn = -1e30;
-        SB[c] = vec4(C.z, A.x - K.s, tn, 0.0);
+        float w = A.x, h = C.z;
+        if (h > 2e-3) {
+            float wa = formAbsenken(c / K.nx, K.ny, (float(c % K.nx) + 0.5) * K.dx, w, A.y);
+            h = max(0.0, h - (w - wa));
+            w = wa;
+        }
+        SB[c] = vec4(h, w - K.s, tn, 0.0);
     } else {
         if (c >= K.ny) return;
         int k = 0;

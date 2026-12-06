@@ -219,7 +219,10 @@ void main() {
         if (seeMehr.z > 0.5 && sw[0] > 0.0) {
             float h0 = tg > 0.0 ? max(0.0, dot(P - d * wegG, senk)) : 1e4;
             float bw = messAus(MESS_WEISS) ? 0.0 : seeBrechen(vWelle, seeKammAnteil(sw[0], h0), h0);
-            float fk = messAus(MESS_KOEPFE) ? 0.0 : schaumKoepfe(P.xz, fuss, sw, vWelle, vec3(sw[0] * sw[0] / 16.0, au.y, au.x));
+            // seit WSF52: im Rechteck trägt das Netz die Welle der Clipmap nur zu (1 − swg) (netz.comp); ihre aufgelöste Varianz
+            // ebenso, sonst fehlen die Schaumköpfe dort, wo der Schaum der App stehen bleibt (im Mittel bleibt W)
+            float auY = swZoneSchaum() ? au.y * (1.0 - swg) * (1.0 - swg) : au.y;
+            float fk = messAus(MESS_KOEPFE) ? 0.0 : schaumKoepfe(P.xz, fuss, sw, vWelle, vec3(sw[0] * sw[0] / 16.0, auY, au.x));
             // seit S10b (A35): im Uferband die Walzen der Ereignisse statt des Weißwassers der Statistik
             float ufG, ufW = ufSurf(vec2(P.x, -P.z), h0, ufG);
             if (ufW > 0.0) ufW *= ufMuster(vec2(P.x, -P.z) + ufMehr.yz - 0.03 * ufRicht.zw * ufMehr.x, fuss, ufW);
@@ -250,9 +253,10 @@ void main() {
     // auch den Schaum – Schaumfeld und Statistik der Brandung gehören zu den Wellen der Synthese, nicht zu denen des Lösers,
     // und lagen dort als große, glatte Flecken auf 2–3 m tiefem Wasser
     if (swg > 0.0) {
-        foam *= 1.0 - swg;
-        blasen *= 1.0 - swg;
-        glatt *= 1.0 - swg;
+        float fb = swSchaumBleibt(P.xz, swg);                           // seit WSF52: über der Erzeugungszone bleibt er
+        foam *= fb;
+        blasen *= fb;
+        glatt *= fb;
     }
     if (swSchaum > foam) {                                               // seit S6c-2b: Albedo der Front wie frischer Schaum
         schaumAlb = mix(schaumAlb >= 0.0 ? schaumAlb : see.w, mix(SK_ALB_ALT, SK_ALB_FRISCH, swFront * swFront), swg);

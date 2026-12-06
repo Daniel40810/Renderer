@@ -816,6 +816,8 @@ public final class Wasserbild implements Bildteil {
             kopf.putFloat((float) sw[4]).putFloat((float) sw[5]).putFloat((float) sw[6]).putFloat((float) sw[9]);
             // z: Bit 0 gesetzt; seit WH4 aus sw[12] die Bits 1–3 für das Fenster des Wellenstudios (wasser.glsl, swGewicht)
             int art = 1 | (sw.length > 12 ? ((int) sw[12]) & 14 : 0);
+            // seit WSF52 (Werkbuch Wellenstudio 18): aus sw[13] die Breite der Erzeugungszone des Lösers (m) ab Bit 8 (swSchaumBleibt)
+            if (sw.length > 13) art |= Math.max(0, Math.min(0xffff, (int) Math.round(sw[13]))) << 8;
             kopf.putInt((int) sw[7]).putInt((int) sw[8]).putInt(art).putInt(Float.floatToRawIntBits((float) sw[10]));   // w seit S6c-2b: Zeit der Karte (Bits)
         } else {
             kopf.putFloat(0).putFloat(0).putFloat(1).putFloat(0).putFloat(0).putFloat(1).putFloat(1).putFloat(0);

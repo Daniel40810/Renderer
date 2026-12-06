@@ -60,6 +60,19 @@ public final class Loeser implements AutoCloseable {
     public volatile double dispTiefe = 0;
     /** Shapiro-Filter 4. Ordnung auf w, U, V alle so viele Schritte (0 aus; seit WS3p, Suche B22, wie Referenz). */
     public volatile int filterAlle = 0;
+    /**
+     * Seit WSF58 (Werkbuch Wellenstudio 20, nur zur Messung): Brechen nach Kennedy wie bisher (0), ohne das Kriterium des Kamms
+     * η &gt; 0,5 d (1) oder gar nicht (2). Flags 16 und 32 in bq_nach.comp.
+     */
+    public volatile int brechenArt = 0;
+    /** Seit WSF58c (nur zur Messung): Begrenzer der Steigungen MC (θ = 2) statt θ = 1,3 (flags 64 in bq_gemein.glsl). */
+    public volatile boolean begrenzerMC = false;
+    /**
+     * Seit WSF60 (Werkbuch Wellenstudio 21, WSF63 A): die alte Rekonstruktion überall (θ = 1,3) statt der Mischung (4. Ordnung ohne
+     * Begrenzer, wo die Dispersion gilt; flags 128 in bq_gemein.glsl) – zum Vergleich und als Rückweg. Vorgabe aus
+     * {@code -Dboussinesq.rek=alt}, wie {@link Referenz#rekAlt}.
+     */
+    public volatile boolean rekAlt = "alt".equals(System.getProperty("boussinesq.rek"));
     public volatile Wellenfeld feld;
     /** Modellzeit (s) und Zahl der Schritte. */
     public double zeit;
@@ -315,7 +328,8 @@ public final class Loeser implements AutoCloseable {
                 double b0 = nr == 0 ? 0 : 1, b1 = nr == 0 ? 0 : -1;
                 double t1 = zeit + dt;
                 p.clear();
-                p.putInt(0, nx).putInt(4, ny).putInt(8, n).putInt(12, (periodischY ? 1 : 0) | (dispersion ? 2 : 0) | (kreuz == 1 ? 4 : 0) | (kreuz == 2 ? 8 : 0));
+                p.putInt(0, nx).putInt(4, ny).putInt(8, n).putInt(12, (periodischY ? 1 : 0) | (dispersion ? 2 : 0) | (kreuz == 1 ? 4 : 0) | (kreuz == 2 ? 8 : 0)
+                        | (brechenArt == 1 ? 16 : 0) | (brechenArt == 2 ? 32 : 0) | (begrenzerMC ? 64 : 0) | (rekAlt ? 128 : 0));
                 p.putFloat(16, (float) dx).putFloat(20, (float) dy).putFloat(24, (float) dt).putFloat(28, (float) s);
                 p.putFloat(32, (float) a0).putFloat(36, (float) a1).putFloat(40, (float) a2).putFloat(44, (float) b0);
                 p.putFloat(48, (float) b1).putFloat(52, (float) manning).putFloat(56, (float) zone).putFloat(60, (float) dispTiefe);
