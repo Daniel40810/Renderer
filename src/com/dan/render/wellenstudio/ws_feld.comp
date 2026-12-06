@@ -7,7 +7,8 @@
 // Schaum und Nässe haben ein Gedächtnis (Puffer Gedaechtnis, zwei Fächer im Wechsel): Der Schaum wandert mit der Strömung
 // (semi-Lagrange, bilinear), frischer Schaum entsteht, wo eine Welle bricht (Stärke nach Kennedy aus dem Löser) und an der
 // Front des Auflaufs, zerfällt in Sekunden zu altem Schaum (Schlieren, Teppich), der langsamer vergeht [G]. Nass bleibt
-// der Sand nach dem Rückzug des Wassers einige Minuten [G].
+// der Sand nach dem Rückzug des Wassers einige Minuten [G]. Seit WH4c je Zelle und Fach zwei vec4: (frisch, alt, Nässe, Anteil
+// der Schaumkronen am frischen Schaum) und (Anteil der Schaumkronen am alten Schaum, frei, frei, frei).
 #extension GL_GOOGLE_include_directive : require
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer Zustand { float S[]; };
@@ -21,7 +22,8 @@ layout(push_constant) uniform P {
     float kappe, hsK, s, zeit;      // seit WH1b: Anteil der Schaumkronen aus dem Wind (0 aus), Hs (m), Ruhewasser (m NHN), Zeit (s, mod 3600)
     vec2 richt;                     // seit WH1b: Laufrichtung des Seegangs (ξ, ζ)
     float cPhase, zoneRand;         // seit WH1b: Phasengeschwindigkeit (m/s); seit WH1c Breite der Erzeugungszone (m, 0: ohne)
-    float schwelleK, tauK, frei0, frei1;   // seit WH1d: Schwelle der Flecken der Schaumkronen (aus kappe), ihre Lebensdauer (s)
+    float schwelleK, tauK, tauAltK, frei1; // seit WH1d: Mitte der Flanke der Flecken der Schaumkronen (aus kappe; bis WH4b ihr Fuß),
+                                           // ihre Lebensdauer (s); seit WH4c: Zeit des alten Schaums aus Schaumkronen (s)
 } K;
 // seit WH1b: Wertrauschen für die Flecken der Schaumkronen
 float hashK(vec2 p) {
@@ -40,15 +42,18 @@ float wertK(vec2 p) {
 // Flecken standen als Rechtecke längs des Gitters); in der Zeit überblendet zwischen zwei unabhängigen Feldern, je Lebensdauer
 // ein neues, und auf gleiche Streuung gebracht, damit der Anteil über der Schwelle nicht schwankt (Verteilung in
 // Studiofeld.KAPPE_UEBER) [G]
+// seit WH4c (WSF38 A): eine dritte, runde Lage, so fein wie das Gitter trägt (rund zwei Zellen: weit 1,8 m, fein 0,9 m) – der
+// Rand der Flecken franst aus (WH4b: weiße Flecken mit glatten Rändern, wie ausgeschnitten)
 float kappeWert(vec2 pk, float tt) {
     vec2 r = K.richt;
     vec2 q = vec2(dot(pk, r), dot(pk, vec2(-r.y, r.x))) * vec2(0.28, 0.11);
     q = mat2(0.8, 0.6, -0.6, 0.8) * q;
+    vec2 qf = mat2(0.6, -0.8, 0.8, 0.6) * pk * (0.55 / max(K.dx, 0.5));
     float e = floor(tt), f = tt - e, w = f * f * (3.0 - 2.0 * f);
     vec2 o0 = vec2(hashK(vec2(e, 1.7)), hashK(vec2(e, 5.3))) * 517.0;
     vec2 o1 = vec2(hashK(vec2(e + 1.0, 1.7)), hashK(vec2(e + 1.0, 5.3))) * 517.0;
-    float a = 0.6 * wertK(q + o0) + 0.4 * wertK(q * 2.7 + o0.yx + 7.3);
-    float b = 0.6 * wertK(q + o1) + 0.4 * wertK(q * 2.7 + o1.yx + 7.3);
+    float a = 0.5 * wertK(q + o0) + 0.33 * wertK(q * 2.7 + o0.yx + 7.3) + 0.17 * wertK(qf + o0 * 0.61 + 2.9);
+    float b = 0.5 * wertK(q + o1) + 0.33 * wertK(q * 2.7 + o1.yx + 7.3) + 0.17 * wertK(qf + o1 * 0.61 + 2.9);
     return 0.5 + (mix(a, b, w) - 0.5) / sqrt(w * w + (1.0 - w) * (1.0 - w));
 }
 const int F_Z = 0, F_D = 1, F_W = 4, F_P = 5, F_Q = 6, F_ET = 9, F_BRA = 10, F_ST = 11;
@@ -58,11 +63,11 @@ int id(int i, int j) {
     if (K.periodisch > 0.5) j = (j % K.ny + K.ny) % K.ny; else j = clamp(j, 0, K.ny - 1);
     return j * K.nx + i;
 }
-vec4 alt(int i, int j) { return GD[K.fach * K.n + id(i, j)]; }
-vec4 altBilinear(vec2 f) {
+vec4 alt(int i, int j, int k) { return GD[2 * (K.fach * K.n + id(i, j)) + k]; }
+vec4 altBilinear(vec2 f, int k) {
     vec2 i0 = floor(f), t = f - i0;
     int i = int(i0.x), j = int(i0.y);
-    return mix(mix(alt(i, j), alt(i + 1, j), t.x), mix(alt(i, j + 1), alt(i + 1, j + 1), t.x), t.y);
+    return mix(mix(alt(i, j, k), alt(i + 1, j, k), t.x), mix(alt(i, j + 1, k), alt(i + 1, j + 1, k), t.x), t.y);
 }
 float geschw(float h, float q) {
     float h4 = h * h * h * h;
@@ -117,19 +122,28 @@ void main() {
     stW *= zoneG;
     weissV *= zoneG;
     // ---- Gedächtnis: zurückverfolgen, mischen
-    vec4 g;
-    if (K.anfang > 0.5) g = vec4(0.0, 0.0, h > 2e-3 ? 1.0 : 0.0, 0.0);
-    else {
+    vec4 g, g2;
+    if (K.anfang > 0.5) {
+        g = vec4(0.0, 0.0, h > 2e-3 ? 1.0 : 0.0, 0.0);
+        g2 = vec4(0.0);
+    } else {
         vec2 f = vec2(float(i), float(j)) - vec2(u / K.dx, v / K.dy) * K.dt;
-        g = altBilinear(f);
-        float ef = exp(-K.dt / K.tauFrisch), ea = exp(-K.dt / K.tauAlt);
+        g = altBilinear(f, 0);
+        g2 = altBilinear(f, 1);
+        float ef = exp(-K.dt / K.tauFrisch), ea = exp(-K.dt / K.tauAlt), ek = exp(-K.dt / max(K.tauAltK, 0.1));
         float zerfall = g.x * (1.0 - ef);
         g.x *= ef;
         // seit WS3b 0,55 (Schaumteppich). Seit WH1g: g.w = Anteil des frischen Schaums aus Schaumkronen; aus ihm wird alter Schaum
         // nur bis rund 0,2 (Fäden und Flecken, kein Teppich): Auf offenem Wasser legt der Wind den Schaum in Streifen, der Teppich
         // gehört in die Brandung (WH1f: an der Westspitze bei 22 m/s und 26 s Haltezeit lag das ganze Fenster weiß wie Schnee) [G]
-        float ausKappe = clamp(g.w, 0.0, 1.0);
-        g.y = min(1.0, g.y * ea + 0.55 * zerfall * (1.0 - ausKappe * smoothstep(0.08, 0.22, g.y)));
+        // seit WH4c (WSF38 A): der alte Schaum aus Schaumkronen (Anteil g2.x) vergeht mit tauAltK (2 s, nach 5 s ein Zwölftel),
+        // nicht mit der Haltezeit der Brandung (9–26 s). Die Flecken wandern mit der Phasengeschwindigkeit, der Schaum bleibt
+        // liegen: in WH4b zog jede Schaumkrone einen geraden Streifen von 50–250 m hinter sich her, von oben ein Gitter [G]
+        float wx = clamp(g.w, 0.0, 1.0), wy = clamp(g2.x, 0.0, 1.0);
+        float yk = wy * g.y * ek + 0.55 * zerfall * wx * (1.0 - smoothstep(0.08, 0.22, g.y));
+        float yb = (1.0 - wy) * g.y * ea + 0.55 * zerfall * (1.0 - wx);
+        g.y = min(1.0, yk + yb);
+        g2.x = yk + yb > 1e-6 ? yk / (yk + yb) : 0.0;
         // Quelle: brechende Welle; Front des Auflaufs (das Wasser steigt auf flachem Grund schnell)
         float sq = sqrt(9.81 * max(h, 0.02));
         float front = h > 2e-3 && h < 0.25 ? smoothstep(0.08, 0.5, et / sq) : 0.0;
@@ -150,16 +164,22 @@ void main() {
             float kammK = mix(0.3, 1.0, smoothstep(0.35, 0.85, lageF));
             vec2 pk = vec2(float(i) * K.dx, float(j) * K.dy) - K.richt * K.cPhase * K.zeit;
             float m = kappeWert(pk, K.zeit / max(K.tauK, 0.5));
-            kappe = kammK * smoothstep(K.schwelleK, K.schwelleK + 0.06, m) * zoneG;
+            // seit WH4c: Flanke 0,06 unter und 0,02 über der Mitte – ein dichter Kern (35–45 % der Fläche), außen ein weicher Saum,
+            // den das Bild löchrig zeichnet (ws_wasser.frag, dicht); bis WH4b 0,06 breit und steil [G]
+            kappe = kammK * smoothstep(K.schwelleK - 0.06, K.schwelleK + 0.02, m) * zoneG;
         }
         float qB = max(stW, 0.7 * front), neu = clamp(K.quelle * max(qB, kappe), 0.0, 1.0);
-        if (neu > g.x) g.w = kappe > qB ? 1.0 : 0.0;                    // seit WH1g: woher der frische Schaum kommt
-        g.x = max(g.x, neu);
+        // seit WH1g: woher der frische Schaum kommt; seit WH4c als Anteil (vorher 0 oder 1 nach der letzten Quelle)
+        if (neu > g.x) {
+            g.w = (clamp(g.w, 0.0, 1.0) * g.x + (kappe > qB ? neu - g.x : 0.0)) / neu;
+            g.x = neu;
+        }
         // trockengefallen: der Schaum bleibt als Rand liegen und trocknet weg
         if (h <= 2e-3) { g.x *= exp(-K.dt / 1.5); g.y *= exp(-K.dt / 20.0); }
         g.z = h > 2e-3 ? 1.0 : g.z * exp(-K.dt / K.tauNass);
     }
-    GD[(1 - K.fach) * K.n + c] = g;
+    GD[2 * ((1 - K.fach) * K.n + c)] = g;
+    GD[2 * ((1 - K.fach) * K.n + c) + 1] = g2;
     // ---- Lippe: Kamm und Tal längs −∇w (rückwärts zum Kamm, vorwärts ins Tal), über rund 6 m
     vec4 lip = vec4(0.0, 0.0, w, w);
     float al = sf(F_BRA, c), gl = length(vec2(gx, gy));
