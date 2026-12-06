@@ -85,3 +85,16 @@ Sichtweiten außer 30 und 80 km rechnen ihre Streutafeln beim ersten Mal rund 13
   vor einer brechenden Welle liegt (`feldSuche`); `studio.auchVorher` legt das Bild vor der Suche ab; `Ansicht.mitStand`.
 - WSF65 B: Rauschen je Bildpunkt (`StudioBilder.rauschen`) für Ansichten mit Wolken; `studio.ohne=wolkenmittel` wie bis WS4b.
 
+
+## Walze nach dem Aufschlag und Trübe (WS4f, Werkbuch Wellenstudio 25)
+
+- WSF68 A: `ws_feld.comp` führt die Dauer des Brechens mit der Welle (zweites vec4 des Gedächtnisses, y; zurückverfolgt mit
+  √(g h) in Laufrichtung). Bei Sturzbrechern (`Studiofeld.walzeNach`) deckt die Walze ab `nachAb` (0,5 s, rund T_AUF + t_f der
+  Lippe) die Front bis 0,1 … 0,35 statt 0,8 … 0,95. Seit WS4f2 zählt die Dauer nur am Kamm (Lage über 0,75) und die Front nimmt
+  die ihres Kamms (WS4f1 zählte jede Zelle: die Front bricht nach Kennedy vor dem Kamm, Wellen 4 war im Augenblick des Brechens
+  schon zu 94 % bedeckt); nach dem Aufschlag läuft die Uhr am Kamm 4 s weiter, die Walze (Schwall) vergeht 2 … 4 s danach, auch
+  wenn der Löser nicht mehr bricht. Messung: `StudioBilder.schaumDeckung` (Bild gegen schwarzen Schaum, seit WS4f2 bei gehaltener
+  Belichtung, `Belichtung.halten`) und `weissAnteil` (Foto und Studio nach Otsu).
+- WSF69 A: Trübe aus aufgewirbeltem Sand (drittes Fach des zweiten vec4, z; mit der Strömung, Anstieg `truebeQuelle` mal
+  Brechstärke, Walze oder Front, Absinken mit `truebeTau` 60 s); `FE` C.w trägt sie. `ws_wasser.frag`: K bis × 10, R∞ zum trüben
+  Ende (wie Schwebstoff 1); `Studiobild.truebeBild` (0 aus, `studio.ohne=truebe`).

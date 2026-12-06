@@ -27,6 +27,7 @@ layout(std430, set = 0, binding = 0) readonly buffer Kopf {
     vec4 schaumV;        // Schaum: Körnung (m), Deckung, Glanz, Durchscheinen der Kämme
     vec4 fenster;        // seit WH1: eingebettet in eine Anwendung (1/0); seit WH4 Breite des Übergangs seeseitig, an den Seiten, landwärts (m, 0: keiner)
     vec4 rinfV;          // seit WH1b: Reflexion der Säule je Kanal wie das Wasser der Anwendung, w 1 = gesetzt
+    vec4 brandungV;      // seit WS4f: x Trübe der Brandung im Bild (1 an, 0 aus; WSF69 A), y, z, w frei
 };
 layout(std430, set = 0, binding = 1) readonly buffer Feld { vec4 FE[]; };
 layout(std430, set = 0, binding = 2) readonly buffer Wellen { vec4 WE[]; };

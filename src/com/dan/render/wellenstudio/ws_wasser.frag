@@ -107,6 +107,12 @@ void main() {
     float K = optik.x;
     vec3 rinf = mix(vec3(0.010, 0.022, 0.024), vec3(0.040, 0.050, 0.030), sb) * optik.y;   // R∞ je Kanal [G]
     if (rinfV.w > 0.5) rinf = rinfV.rgb;                                // seit WH1b: wie das Wasser der Anwendung
+    // seit WS4f (Werkbuch Wellenstudio 25, WSF69 A): Trübe der Brandung (aufgewirbelter Sand, ws_feld.comp): die Säule löscht
+    // schneller aus (K bis × 10) und ihr R∞ geht zum trüben Ende (wie Schwebstoff 1). Befund WS4e: vor der Welle von Wellen 3
+    // schien der Sand durch, das Feld war zweimal zu hell und warm statt blaugrau [G]
+    float trueb = innen ? clamp(C.w, 0.0, 1.0) * brandungV.x : 0.0;
+    K *= 1.0 + 9.0 * trueb;
+    rinf = mix(rinf, vec3(0.040, 0.050, 0.030) * optik.y, 0.8 * trueb);
     float cw = sqrt(max(0.0, 1.0 - (1.0 - dot(n, v) * dot(n, v)) / (1.34 * 1.34)));
     float T = exp(-K * h * (1.0 + 1.0 / max(cw, 0.2)));
     vec3 grund = sandV.rgb * vec3(0.5, 0.48, 0.45);

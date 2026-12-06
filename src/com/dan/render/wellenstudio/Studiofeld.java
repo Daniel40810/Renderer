@@ -34,6 +34,15 @@ public final class Studiofeld implements AutoCloseable {
     /** Lage auf der Front, ab der die Walze einer brechenden Welle beginnt und wo sie voll ist (seit WS4d; der Ort setzt sie). */
     public double walzeAb = 0.45, walzeVoll = 0.7;
     /**
+     * Seit WS4f (Werkbuch Wellenstudio 25, WSF68 A): bei Sturzbrechern deckt die Walze nach dem Aufschlag die ganze Front
+     * (ws_feld.comp, Dauer des Brechens mit der Welle mitgeführt, ab {@link #nachAb} s); 0 aus (wie bis WS4e). Seit WS4f2 zählt
+     * die Dauer nur am Kamm, die Front nimmt die ihres Kamms; nach dem Aufschlag bleibt die Walze 2 … 4 s, auch wenn der Löser
+     * nicht mehr bricht (Schwall).
+     */
+    public volatile double walzeNach = 1, nachAb = 0.5;
+    /** Seit WS4f (WSF69 A): Trübe der Brandung, Anstieg (1/s; 0 aus, wie bis WS4e) und Zeit des Absinkens (s) [G]. */
+    public volatile double truebeQuelle = 1 / 1.5, truebeTau = 60;
+    /**
      * Seit WH1b: Schaumkronen aus dem Wind – Anteil der Fläche (0 aus; lauf.Studiofenster nach Monahan und O'Muircheartaigh),
      * Hs (m), Ruhewasser (m NHN), Laufrichtung des Seegangs im Gitter (Grad gegen +ξ), Phasengeschwindigkeit (m/s).
      */
@@ -125,7 +134,7 @@ public final class Studiofeld implements AutoCloseable {
         this.periodisch = periodisch;
         feld = Puffer.speicher(g, konto, "Studio, Feld", 64L * n);
         gedaechtnis = Puffer.speicher(g, konto, "Studio, Gedächtnis", 64L * n);                     // seit WH4c zwei vec4 je Zelle und Fach
-        k = Kernel.lade(g, "/com/dan/render/wellenstudio/ws_feld.comp", 112, null, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
+        k = Kernel.lade(g, "/com/dan/render/wellenstudio/ws_feld.comp", 128, null, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
         satz = k.satz(zustand, feld, gedaechtnis);
         // seit WSF26
         for (int i = 0; i < 2; i++) {
@@ -178,7 +187,7 @@ public final class Studiofeld implements AutoCloseable {
 
     /** Ein Schritt um dt (Modellzeit seit dem letzten). */
     public void schritt(Ablauf a, double dt) {
-        ByteBuffer p = memAlloc(112).order(ByteOrder.nativeOrder());
+        ByteBuffer p = memAlloc(128).order(ByteOrder.nativeOrder());
         zeitK = (zeitK + dt) % 3600;
         try {
             double rk = Math.toRadians(kappenRichtung);
@@ -189,6 +198,8 @@ public final class Studiofeld implements AutoCloseable {
             p.putFloat(16, (float) dt).putFloat(20, (float) dx).putFloat(24, (float) dy).putFloat(28, periodisch ? 1f : 0f);
             p.putFloat(32, (float) tauFrisch).putFloat(36, (float) tauAlt).putFloat(40, (float) tauNass).putFloat(44, (float) quelle);
             p.putFloat(48, anfang ? 1f : 0f).putFloat(52, (float) weissFaktor).putFloat(56, (float) walzeAb).putFloat(60, (float) walzeVoll);
+            p.putFloat(112, brecher == Brecherform.STURZ ? (float) walzeNach : 0f).putFloat(116, (float) nachAb)   // seit WS4f
+                    .putFloat(120, (float) truebeQuelle).putFloat(124, (float) truebeTau);
             a.rechne("Studio, Feld", k, satz, p, Kernel.gruppen(n, 64), 1, 1, new Mittel[] {zustand, gedaechtnis}, new Mittel[] {feld, gedaechtnis});
             // seit WSF26: Kämme mit Alter (aus dem vorigen Bild), Fortschritt und Stärke der Lippe
             int vor = kammJetzt;

@@ -9,6 +9,8 @@
 // Front des Auflaufs, zerfällt in Sekunden zu altem Schaum (Schlieren, Teppich), der langsamer vergeht [G]. Nass bleibt
 // der Sand nach dem Rückzug des Wassers einige Minuten [G]. Seit WH4c je Zelle und Fach zwei vec4: (frisch, alt, Nässe, Anteil
 // der Schaumkronen am frischen Schaum) und (Anteil der Schaumkronen am alten Schaum, frei, frei, frei).
+// Seit WS4f (Werkbuch Wellenstudio 25): im zweiten vec4 y = Dauer des Brechens (s, mit der Welle mitgeführt; WSF68 A) und
+// z = Trübe (0 … 1, aufgewirbelter Sand, mit der Strömung; WSF69 A); C.w trägt die Trübe statt η_t (das kein Bild las).
 #extension GL_GOOGLE_include_directive : require
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer Zustand { float S[]; };
@@ -25,6 +27,8 @@ layout(push_constant) uniform P {
     float schwelleK, tauK, tauAltK, kammFlach; // seit WH1d: Mitte der Flanke der Flecken der Schaumkronen (aus kappe; bis WH4b ihr
                                            // Fuß), ihre Lebensdauer (s); seit WH4c: Zeit des alten Schaums aus Schaumkronen (s); seit
                                            // WSF53: Gewicht der Schaumkronen, wo das Wasser flach ist (Mittel über eine Welle; 1 wie bis WSF26f)
+    float walzeNach, nachAb, truebeQuelle, truebeTau;   // seit WS4f: Walze nach dem Aufschlag (0/1), ab welcher Dauer des Brechens (s);
+                                           // Trübe: Anstieg (1/s, 0 aus) und Zeit des Absinkens (s)
 } K;
 // seit WH1b: Wertrauschen für die Flecken der Schaumkronen
 float hashK(vec2 p) {
@@ -99,6 +103,8 @@ void main() {
     // Walze im Bild (B.w), nicht für das Gedächtnis – in WS1c machte dasselbe als Schaumquelle die ganze Zone weiß [G]
     float weissV = 0.0, lageF = 1.0;                                  // lageF: Lage auf der Front (0 Tal, 1 Kamm; seit WS5g)
     bool flach = true;                                                // seit WSF53: keine Lage auf der Welle bestimmt
+    float dauerK = -1.0;                                              // seit WS4f2: Dauer des Brechens am Kamm dieser Front (s; −1: die Zelle ist der Kamm)
+    bool vorn = false;                                                // seit WS4f2: die Zelle liegt auf der landwärtigen Front
     {
         float gl0 = length(vec2(gx, gy));
         if (h > 0.03 && gl0 > 0.02) {
@@ -107,9 +113,14 @@ void main() {
             int nk0 = int(clamp(6.0 / K.dx, 3.0, 12.0));
             for (int k = 1; k <= nk0; k++) {
                 vec2 pb = vec2(float(i), float(j)) - d0 * float(k), pf = vec2(float(i), float(j)) + d0 * float(k);
-                kamm0 = max(kamm0, sf(F_W, id(int(round(pb.x)), int(round(pb.y)))));
+                float wb = sf(F_W, id(int(round(pb.x)), int(round(pb.y))));
+                if (wb > kamm0) {                                     // seit WS4f2: die Dauer des Brechens am Kamm mitnehmen
+                    kamm0 = wb;
+                    dauerK = alt(int(round(pb.x)), int(round(pb.y)), 1).y;
+                }
                 tal0 = min(tal0, sf(F_W, id(int(round(pf.x)), int(round(pf.y)))));
             }
+            vorn = dot(d0, K.richt) > 0.3;
             float H0 = kamm0 - tal0, dd0 = max(sf(F_D, c), 0.15), lage0 = clamp((w - tal0) / max(H0, 1e-3), 0.0, 1.0);
             // seit WS3d weicher (H/d 0,35 → 0,6, Gefälle 0,03 → 0,1): die Fronten des Lösers sind bei 0,5 m flacher als echte
             weissV = smoothstep(0.35, 0.6, H0 / dd0) * smoothstep(0.03, 0.1, gl0) * smoothstep(0.2, 0.45, lage0) * (1.0 - smoothstep(0.85, 1.0, lage0));
@@ -118,7 +129,31 @@ void main() {
             weissV *= K.weissFaktor;
         }
     }
-    stW = st * smoothstep(K.walzeAb, K.walzeVoll, lageF);             // seit WS4d je Ort (flach 0,45–0,7, steil 0,8–0,95)
+    // seit WS4f (WSF68 A): Dauer des Brechens, mit der Welle mitgeführt (Phasengeschwindigkeit √(g h) in Laufrichtung des
+    // Seegangs, nicht mit der Strömung wie der Schaum). Nach dem Aufschlag des Strahls (Dauer über nachAb, rund T_AUF + t_f
+    // von ws_kamm.comp) ist ein Sturzbrecher ein Schwall: die Walze deckt dann die ganze Front (0,1 … 0,35 statt 0,8 … 0,95),
+    // vorher nur Kamm und Lippe. Befund WS4e3/WS4e4: bei Wellen 5 blieb die Front 2,6 s nach dem Brechen glattes Wasser [G]
+    // Seit WS4f2 (Befund B105): gezählt nur am Kamm (Lage über 0,75), die Zellen der Front nehmen die Dauer ihres Kamms. In
+    // WS4f1 zählte jede Zelle mit Brechstärke über 0,1 – nach Kennedy bricht die Front (η_t groß) vor dem Kamm, im Augenblick
+    // des Brechens von Wellen 4 (Kamm 0,1 s) deckte die Walze schon 94 % der grünen Front. Nach dem Aufschlag läuft die Uhr am
+    // Kamm 4 s weiter, auch wenn der Löser nicht mehr bricht (Schwall); die Walze darin vergeht 2 … 4 s nach dem Aufschlag.
+    // Befund WS4f1a: bei Wellen 5 brach der Löser nur kurz, 0,8 s nach dem Augenblick deckte Schaum 1 % des Brechers [G]
+    float dauer = 0.0;
+    if (K.anfang <= 0.5) {
+        float cB = sqrt(9.81 * max(h, 0.05));
+        vec2 fB = vec2(float(i), float(j)) - K.richt * cB * K.dt / vec2(K.dx, K.dy);
+        dauer = altBilinear(fB, 1).y;
+        bool amKamm = lageF > 0.75;
+        bool schwallUhr = dauer > K.nachAb && dauer < K.nachAb + 4.0;
+        if (amKamm && (st > 0.1 || schwallUhr)) dauer += K.dt;
+        else if (amKamm && dauer >= K.nachAb + 4.0) dauer = 0.0;
+        else dauer *= exp(-K.dt / 0.3);
+        dauer = min(dauer, 20.0);
+    }
+    float dW = vorn && dauerK >= 0.0 ? max(dauer, dauerK) : dauer;
+    float nach = K.walzeNach > 0.5 ? smoothstep(K.nachAb, K.nachAb + 0.4, dW) : 0.0;
+    float schwall = (vorn || dauerK < 0.0) ? nach * (1.0 - smoothstep(K.nachAb + 2.0, K.nachAb + 4.0, dW)) : 0.0;
+    stW = max(st, schwall) * smoothstep(mix(K.walzeAb, 0.1, nach), mix(K.walzeVoll, 0.35, nach), lageF);   // seit WS4d je Ort (flach 0,45–0,7, steil 0,8–0,95)
     // seit WH1c: in der Erzeugungszone bricht nichts – die Relaxation zieht die Fläche dort zum Ziel, das Brechen nach Kennedy
     // ist dort ein Kunstprodukt (WH1b: weiße Rechtecke aus Lippe und Walze am seeseitigen Rand des Fensters in der App)
     float zoneG = K.zoneRand > 0.0 ? smoothstep(K.zoneRand, K.zoneRand + 10.0, float(i) * K.dx) : 1.0;
@@ -184,7 +219,13 @@ void main() {
         // trockengefallen: der Schaum bleibt als Rand liegen und trocknet weg
         if (h <= 2e-3) { g.x *= exp(-K.dt / 1.5); g.y *= exp(-K.dt / 20.0); }
         g.z = h > 2e-3 ? 1.0 : g.z * exp(-K.dt / K.tauNass);
+        // seit WS4f (WSF69 A): Trübe – aufgewirbelter Sand. Entsteht, wo es bricht (Stärke nach Kennedy, Walze im gesättigten
+        // Flachen, Front des Auflaufs), steigt mit truebeQuelle (Vorgabe in rund 1,5 s), sinkt mit truebeTau (60 s, Sand sinkt
+        // rund 1 … 2 cm/s), wandert mit der Strömung wie der Schaum [G]
+        float qT = K.truebeQuelle * max(max(st, weissV), 0.7 * front);
+        g2.z = clamp(g2.z + (1.0 - g2.z) * (1.0 - exp(-K.dt * qT)), 0.0, 1.0) * exp(-K.dt / max(K.truebeTau, 1.0));
     }
+    g2.y = dauer;
     GD[2 * ((1 - K.fach) * K.n + c)] = g;
     GD[2 * ((1 - K.fach) * K.n + c) + 1] = g2;
     // ---- Lippe: Kamm und Tal längs −∇w (rückwärts zum Kamm, vorwärts ins Tal), über rund 6 m
@@ -216,6 +257,6 @@ void main() {
     float nOut = g.z;
     if (K.anfang <= 0.5 && h > 2e-3) nOut = 1.0 + clamp(g.w, 0.0, 1.0);
     FE[4 * c + 1] = vec4(g.x, g.y, nOut, max(stW, weissV) * smoothstep(0.15, 0.5, h) * zoneG);
-    FE[4 * c + 2] = vec4(u, v, h, et);
+    FE[4 * c + 2] = vec4(u, v, h, K.truebeQuelle > 0.0 ? g2.z : 0.0);   // seit WS4f w = Trübe (bis WS4e η_t, von keinem Bild gelesen)
     FE[4 * c + 3] = lip;
 }
