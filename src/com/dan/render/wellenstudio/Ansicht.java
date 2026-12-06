@@ -79,6 +79,16 @@ public record Ansicht(String name, String referenz, double vorUfer, double laeng
     /** Orte der Ansichten (seit WS5c): der gerade Strand mit zwei Sandbänken, der steile Strand mit Shorebreak. */
     public static final String GERADE = "gerade", STEIL = "steil";
 
+    /**
+     * Verlaufsfilter der Kamera (seit WS4h, Werkbuch Wellenstudio 27, WSF75 A): {Blenden, Mitte, Breite} wie
+     * {@code Rahmen.verlaufBlenden} usw., oder null. Wellen 5: Im Foto liegen Himmel und Wasser 2,5 Blenden näher beieinander als
+     * in der Szene (WS4g1, Befund B110) – wie mit einem Grauverlauf über der Kimm (Kimm im Foto auf 0,11 der Höhe), weich bis
+     * 0,36. Die Szene bleibt physikalisch [G].
+     */
+    public double[] verlauf() {
+        return "Wellen5.png".equals(referenz) ? new double[] {2.5, 0.11, 0.25} : null;
+    }
+
     /** Der Ort dieser Ansicht auf einem Gitter (seit WS5c); Lage wie der gerade Strand des Studios. */
     public Ort ortBauen(int nx, int ny, double dx) {
         return STEIL.equals(ort) ? Ort.steil(nx, ny, dx, 0.0, 7.0, 465_400, 6_048_800, 90) : Ort.gerade(nx, ny, dx, 0.0, 7.0, 465_400, 6_048_800, 90);

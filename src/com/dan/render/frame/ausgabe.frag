@@ -10,7 +10,9 @@ layout(set = 0, binding = 0) uniform sampler2D hdr;
 layout(std430, set = 0, binding = 1) readonly buffer Tabelle { vec4 t[]; };
 layout(std430, set = 0, binding = 2) readonly buffer Parameter { float p[24]; };
 // seit Wellenstudio WS4d: Weißabgleich wR, wG, wB (Verstärkung je Kanal vor der Kurve, wie die Kamera; 1 neutral)
-layout(push_constant) uniform Q { float faktor; int kurve; int n; float ohneVorbelichtung; int nacht; float saett; float wR; float wG; float wB; } q;
+// seit WS4h (WSF75 A): Verlaufsfilter vor der Kamera wie histogramm.comp (vBlenden über vMitte, weich über vBreite der Höhe)
+layout(push_constant) uniform Q { float faktor; int kurve; int n; float ohneVorbelichtung; int nacht; float saett; float wR; float wG; float wB;
+                                  float vBlenden; float vMitte; float vBreite; } q;
 layout(location = 0) out vec4 aus;
 
 const float STAEBCHEN_K = 0.04;
@@ -25,6 +27,8 @@ vec3 abzug(vec3 c) { if (q.saett == 1.0) return c; float y = dot(c, LUM); return
 void main() {
     vec3 roh = texelFetch(hdr, ivec2(gl_FragCoord.xy), 0).rgb;
     vec3 c = roh * q.faktor;
+    if (q.vBlenden != 0.0)
+        c *= exp2(-q.vBlenden * (1.0 - smoothstep(q.vMitte, q.vMitte + max(q.vBreite, 1e-6), gl_FragCoord.y / float(textureSize(hdr, 0).y))));
     if (q.nacht != 0) {
         float y = max(0.0, dot(roh, LUM) * q.ohneVorbelichtung);
         float s = STAEBCHEN_K / (STAEBCHEN_K + y);

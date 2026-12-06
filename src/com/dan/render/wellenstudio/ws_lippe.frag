@@ -61,13 +61,13 @@ void main() {
     float rn = fbmF(vLok * 2.5 + vec2(vS * 3.0, 0.0), 3, fuss * 2.5);
     float weiss = clamp(1.3 * schaumF + 0.6 * duenn * p + 0.5 * (rn - 0.45), 0.0, 1.0);
     if (krause) weiss = max(weiss, smoothstep(0.1, 0.5, schaumF + 0.3 * (rn - 0.45)));
-    vec3 Ef = Es * max(0.0, dot(n, l)) * 0.8 + himmelE(n);
+    vec3 Ef = Es * max(0.0, dot(n, l)) * 0.8 * wsAnteil(1) + himmelE(n) * wsAnteil(3);   // Anteile seit WS4h (WSF76 A)
     vec3 Lf = optik.z / 3.14159265 * Ef * (0.9 + 0.2 * rn);
     // seit WS4e: durch den Schaum der Haut von hinten (diffus, nach vorn betont) und einfach nach vorn gestreut [G]
     // seit WS4f mit der Albedo des Schaums (0,75 Vorgabe): ohne Streuung auch kein Durchgang; schwarzer Schaum (Messung) bleibt schwarz
     float aS = optik.z / 0.75;
-    Lf += aS * wsDurchSchaum(dicke) / 3.14159265 * Es * hinten * (0.6 + 1.2 * vorwaerts) + optik.z * Es * 0.5 * wsVorne(n, v, l, 0.8);
-    Lf += aS * wsDurchSchaum(dicke) / 3.14159265 * himmelE(-n0);     // seit WS4e4: auch der Himmel hinter der Haut [G]
+    Lf += (aS * wsDurchSchaum(dicke) / 3.14159265 * Es * hinten * (0.6 + 1.2 * vorwaerts) + optik.z * Es * 0.5 * wsVorne(n, v, l, 0.8)) * wsAnteil(2);
+    Lf += aS * wsDurchSchaum(dicke) / 3.14159265 * himmelE(-n0) * wsAnteil(4);   // seit WS4e4: auch der Himmel hinter der Haut [G]
     L = mix(L, Lf, weiss);
     farbe = vec4(min(L * hw.sonneE.w, vec3(60000.0)), 1.0);
 }

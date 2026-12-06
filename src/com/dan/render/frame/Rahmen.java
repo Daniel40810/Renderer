@@ -69,6 +69,19 @@ public final class Rahmen implements AutoCloseable {
      * lachsrot bei einer goldenen Szene); die Szene selbst bleibt physikalisch. Die Belichtung misst davor.
      */
     public double[] weiss = {1, 1, 1};
+    /**
+     * Verlaufsfilter (seit Wellenstudio WS4h, WSF75 A): ein Grauverlauf vor der Kamera wie der Fotograf ihn über die Kimm setzt.
+     * Über der Zeile {@code verlaufMitte} (0 oben, 1 unten) dunkler um {@code verlaufBlenden}, darunter weich (smoothstep über
+     * {@code verlaufBreite} der Bildhöhe) auf 0. Die Belichtung misst durch den Filter (Histogramm), Ausgabe wie die Kamera; die
+     * Szene (HDR) bleibt ohne. 0 Blenden: kein Filter.
+     */
+    public double verlaufBlenden = 0, verlaufMitte = 0.5, verlaufBreite = 0.25;
+    /** Durchlass des Verlaufsfilters in der Zeile yRel (0 oben, 1 unten); 1 ohne Filter. */
+    public double verlauf(double yRel) {
+        if (verlaufBlenden == 0) return 1;
+        double t = Math.max(0, Math.min(1, (yRel - verlaufMitte) / Math.max(1e-6, verlaufBreite)));
+        return Math.pow(2, -verlaufBlenden * (1 - t * t * (3 - 2 * t)));
+    }
     private Bildziel ziel;
     private final Abtaster punkt;
     private final Kernel histogramm;
@@ -84,7 +97,7 @@ public final class Rahmen implements AutoCloseable {
         this.konto = konto;
         film.grain = film.halation = film.weave = film.flicker = false;
         punkt = new Abtaster(g, false, false);
-        histogramm = Kernel.lade(g, PFAD + "histogramm.comp", 20, null, Kernel.Bindung.TEXTUR, Kernel.Bindung.PUFFER, Kernel.Bindung.TEXTUR);
+        histogramm = Kernel.lade(g, PFAD + "histogramm.comp", 32, null, Kernel.Bindung.TEXTUR, Kernel.Bindung.PUFFER, Kernel.Bindung.TEXTUR);
         for (int i = 0; i < RING; i++) {
             faecher[i] = Puffer.geteilt(g, konto, "Histogramm " + i, 4L * Belichtung.PUFFER);
             faecher[i].nullen();
@@ -165,7 +178,8 @@ public final class Rahmen implements AutoCloseable {
                 c -> vkCmdFillBuffer(c, f.handle, 0, VK_WHOLE_SIZE, 0));
         int gx = (ziel.breite + SCHRITT - 1) / SCHRITT, gy = (ziel.hoehe + SCHRITT - 1) / SCHRITT;
         try (MemoryStack s = stackPush()) {
-            ByteBuffer p = s.malloc(20).putInt(0, ziel.breite).putInt(4, ziel.hoehe).putInt(8, SCHRITT).putFloat(12, (float) Belichtung.LOG_MIN).putFloat(16, (float) Belichtung.LOG_MAX);
+            ByteBuffer p = s.malloc(32).putInt(0, ziel.breite).putInt(4, ziel.hoehe).putInt(8, SCHRITT).putFloat(12, (float) Belichtung.LOG_MIN).putFloat(16, (float) Belichtung.LOG_MAX)
+                    .putFloat(20, (float) verlaufBlenden).putFloat(24, (float) verlaufMitte).putFloat(28, (float) verlaufBreite);   // seit WS4h
             a.rechne("Histogramm", histogramm, histogramm.satz(punkt.an(ziel.hdr), f, punkt.an(ziel.tiefe)), p, Kernel.gruppen(gx, 16), Kernel.gruppen(gy, 16), 1,
                     Ablauf.und(Ablauf.textur(Ablauf.RECHNEN, ziel.hdr, ziel.tiefe), Ablauf.schreibt(f)));
         }
@@ -177,13 +191,14 @@ public final class Rahmen implements AutoCloseable {
         Zeichner z = ausgaben.computeIfAbsent(aus.format, fm -> {
             Zeichner.Art art = new Zeichner.Art().ohneTiefe();
             art.farben = new int[] {fm};
-            return Zeichner.lade(g, PFAD + "voll.vert", PFAD + "ausgabe.frag", 36, null, art, Kernel.Bindung.TEXTUR, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
+            return Zeichner.lade(g, PFAD + "voll.vert", PFAD + "ausgabe.frag", 48, null, art, Kernel.Bindung.TEXTUR, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
         });
         long satz = z.satz(punkt.an(ziel.hdr), tabelle, parameter);
-        byte[] push = new byte[36];
+        byte[] push = new byte[48];
         ByteBuffer.wrap(push).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(0, (float) faktor).putInt(4, kurve ? 1 : 0).putInt(8, Filmkurve.N)
                 .putFloat(12, (float) ohneVorbelichtung).putInt(16, belichtung.nachtsehen ? 1 : 0).putFloat(20, (float) saettigung)
-                .putFloat(24, (float) weiss[0]).putFloat(28, (float) weiss[1]).putFloat(32, (float) weiss[2]);
+                .putFloat(24, (float) weiss[0]).putFloat(28, (float) weiss[1]).putFloat(32, (float) weiss[2])
+                .putFloat(36, (float) verlaufBlenden).putFloat(40, (float) verlaufMitte).putFloat(44, (float) verlaufBreite);   // seit WS4h
         a.zeichne("Ausgabe", new Bild[] {aus}, null, null, null, Ablauf.und(Ablauf.textur(Ablauf.ZEICHNEN, ziel.hdr), Ablauf.liest(Ablauf.ZEICHNEN, tabelle, parameter)), c -> {
             try (MemoryStack s = stackPush()) {
                 z.zeichne(c, satz, s.bytes(push), 3, 1);

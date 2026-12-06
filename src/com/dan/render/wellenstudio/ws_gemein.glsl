@@ -27,7 +27,8 @@ layout(std430, set = 0, binding = 0) readonly buffer Kopf {
     vec4 schaumV;        // Schaum: Körnung (m), Deckung, Glanz, Durchscheinen der Kämme
     vec4 fenster;        // seit WH1: eingebettet in eine Anwendung (1/0); seit WH4 Breite des Übergangs seeseitig, an den Seiten, landwärts (m, 0: keiner)
     vec4 rinfV;          // seit WH1b: Reflexion der Säule je Kanal wie das Wasser der Anwendung, w 1 = gesetzt
-    vec4 brandungV;      // seit WS4f: x Trübe der Brandung im Bild (1 an, 0 aus; WSF69 A); seit WS4g y Walze aus, z Schaumdecke aus (1; WSF72 A); w frei
+    vec4 brandungV;      // seit WS4f: x Trübe der Brandung im Bild (1 an, 0 aus; WSF69 A); seit WS4g y Walze aus, z Schaumdecke aus (1; WSF72 A);
+                         // seit WS4h w Lichtanteil des Schaums (0 alle; 1 Sonne vorn, 2 Sonne hinten/nach vorn, 3 Himmel vorn, 4 Himmel hinten; WSF76 A)
 };
 layout(std430, set = 0, binding = 1) readonly buffer Feld { vec4 FE[]; };
 layout(std430, set = 0, binding = 2) readonly buffer Wellen { vec4 WE[]; };
@@ -274,6 +275,11 @@ vec3 kurz(vec2 lok, float fuss, float daempfung, out float rest) { return kurzA(
 // mit Nachlauf) oder frischer Schaum liegt (B.x), hebt sich die Fläche um 0,08–0,4 m, klumpig; das Rauschen kocht mit der
 // Zeit (zwei Lagen, 1,1 m und 0,45 m) [G]. Der Rand der Walze franst aus (Deckung mit Rauschen). Gibt (Hebung m, Deckung
 // 0..1, Mulde 0..1 für den Schatten zwischen den Klumpen). Netz (ws_netz.vert) und Wasser (ws_wasser.frag) rechnen gleich.
+// seit WS4h (WSF76 A): Gewicht eines Lichtanteils des Schaums (Schaumdecke, Walze, Schaum der Lippe) – alle bei brandungV.w 0,
+// sonst nur der gewählte: 1 Sonne von vorn (diffus), 2 Sonne von hinten (durch den Schaum und nach vorn gestreut), 3 Himmel vorn,
+// 4 Himmel hinten (durch den Schaum). Zur Messung, was den Schaum färbt
+float wsAnteil(int k) { int a = int(brandungV.w + 0.5); return (a == 0 || a == k) ? 1.0 : 0.0; }
+
 vec3 walze(vec4 B, vec2 lok) {
     // seit WH4: frischer Schaum aus Schaumkronen (B.z − 1, ws_feld.comp) hebt keine Walze; er liegt flach auf dem Wasser
     // (WH1g, WH4: auf flacher Dünung schwebten die Schaumkronen als Klumpen bis 0,45 m hoch) [G]
