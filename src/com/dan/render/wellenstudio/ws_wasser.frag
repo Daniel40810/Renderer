@@ -124,7 +124,12 @@ void main() {
     // seit WS4a3 trüb früher oliv (Nordsee: Wellen 2–4 grünlich bis oliv, nicht türkis) [G]
     vec3 tint = mix(vec3(0.20, 0.62, 0.46), vec3(0.46, 0.50, 0.20), smoothstep(0.1, 0.6, sb));
     float vorwaerts = pow(clamp(dot(-v, l) * 0.5 + 0.5, 0.0, 1.0), 3.0);
-    vec3 Lsss = schaumV.w * kamm * zuMir * tint * (0.08 * Es * (0.25 + 2.0 * vorwaerts) * max(0.05, l.y) + 0.12 * himmelE(normalize(vec3(-n.x, 0.6, -n.z))));
+    // seit WS4e (WSF67 B, Befund WS4e): das Licht fällt durch die Rückseite des Kamms ein, nicht auf eine waagerechte Fläche.
+    // Bis WS4b stand hier max(0,05, l.y): bei tiefer Sonne (Wellen 5, 4,5°) war der Kamm im Gegenlicht zwölfmal zu dunkel.
+    // Die Rückseite ist die Front waagerecht gespiegelt (für flaches Wasser oben, wie bisher); es zählt die größere Einstrahlung
+    // von oben (wie bisher) oder durch die Rückseite – bei hoher Sonne bleibt es wie bis WS4b [G]
+    vec3 nHinten = normalize(vec3(-n.x, max(n.y, 0.05), -n.z));
+    vec3 Lsss = schaumV.w * kamm * zuMir * tint * (0.08 * Es * (0.25 + 2.0 * vorwaerts) * max(max(0.05, l.y), dot(nHinten, l)) + 0.12 * himmelE(normalize(vec3(-n.x, 0.6, -n.z))));
     vec3 Lw = FLr + glanz + (1.0 - F) * (Lk + Lsss);
     // seit WH4 (WSF34 A): die Auflage, vormultipliziert (Farbe auflC, Deckung auflA). Die Fläche selbst zeichnet die Anwendung
     // mit ihrer Optik; das Studio legt darüber die überhängende Lippe als Wasser (die kennt die Fläche der Anwendung nicht),
@@ -178,8 +183,14 @@ void main() {
     deck = mix(deck, max(max(0.8 * frisch, 0.2 * alt), 0.6 * tepD * tepD) * schaumV.y, 1.0 - mu);   // weit weg: im Mittel
     vec3 nS = normalize(n + 0.5 * vec3(fbmF(pw * 2.0, 3, fpw * 2.0) - 0.5, 0.0, fbmF(pw * 2.0 + 3.0, 3, fpw * 2.0) - 0.5));
     vec3 Ef = Es * (max(0.0, dot(nS, l)) + 0.25 * max(0.0, dot(-nS, l))) + himmelE(nS);   // durchscheinend seit WS4a3
+    // seit WS4e4 (WSF67 B, Befund WS4e3): auch das Licht des Himmels hinter dem Schaum scheint durch, nicht nur die Sonne. Im
+    // Abendlicht ist der Himmel über der Sonnenseite viel heller als die Sonne auf die Fläche (Wellen 5: Schaum auf der Front
+    // rund 800 cd/m², grau vom Osthimmel, das Wasser daneben 4 000 … 6 000); gleicher Anteil wie die Sonne (0,25) [G]
+    Ef += 0.25 * himmelE(-nS);
     float alb = mix(0.75, 1.0, smoothstep(0.1, 0.6, frisch));
     vec3 Lf = alb * optik.z / L_PI * Ef * (0.9 + 0.2 * fbmF(pw * 3.0, 2, fpw * 3.0));
+    // seit WS4e (WSF67 B): Schaum im Gegenlicht leuchtet – nach vorn gestreut, halb gewichtet zum diffusen Teil [G]
+    Lf += alb * optik.z * Es * 0.5 * wsVorne(nS, v, l, 0.8);
     vec3 L = mix(Lw, Lf, deck);
     auflC = mix(auflC, Lf, deck);
     auflA = mix(auflA, 1.0, deck);
@@ -213,8 +224,11 @@ void main() {
         // seit WS4a3: Schaum lässt Licht durch (Blasen, Gischt); steht die Sonne hinter der Walze, leuchtet ihre dem Auge
         // zugewandte Seite (WS4a2: Schaum im Gegenlicht L 45 statt 79). Rund ein Drittel, durch Mulden weniger [G]
         float durch = 0.35 * max(0.0, dot(-nW, l)) * (1.0 - 0.6 * mulde);
+        durch *= 0.6 + 1.2 * vorwaerts;                                 // seit WS4e: nach vorn mehr (Blasen streuen nach vorn) [G]
         vec3 Ew = Es * (max(0.0, dot(nW, l)) * mix(1.0, 0.55, mulde) + durch) + himmelE(nW) * ao;
+        Ew += himmelE(-nW) * 0.35 * (1.0 - 0.6 * mulde);                 // seit WS4e4: Himmel hinter der Walze scheint durch [G]
         vec3 Lwalze = optik.z / L_PI * Ew * mix(0.62, 1.08, schl) * (0.9 + 0.2 * faser);
+        Lwalze += optik.z * Es * 0.5 * wsVorne(nW, v, l, 0.8) * ao;     // seit WS4e: der beschienene Rand im Gegenlicht [G]
         float deckW = smoothstep(0.0, 0.85, roll) * smoothstep(0.15, 0.55, roll + 0.5 * (schl - 0.5) + 0.3 * (faser - 0.5));
         float duenn = 1.0 - smoothstep(0.25, 0.75, deckW);
         Lwalze = mix(Lwalze, Lwalze * vec3(0.72, 0.92, 0.84), 0.6 * duenn);

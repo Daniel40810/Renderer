@@ -168,6 +168,20 @@ float fresnelW(float ci) {
     return 0.5 * (rs * rs + rp * rp);
 }
 
+// seit WS4e (Werkbuch Wellenstudio 24, WSF67 B): Licht im Gegenlicht. Schaum und Gischt streuen stark nach vorn (Blasen,
+// Henyey–Greenstein g um 0,8). wsHG: Phasenfunktion je Raumwinkel (Integral 1).
+float wsHG(float c, float g) { return (1.0 - g * g) / (4.0 * L_PI * pow(max(1e-4, 1.0 + g * g - 2.0 * g * c), 1.5)); }
+// Einfach gestreutes Sonnenlicht aus einer Schaumschicht, die das Licht durch die beschienene Seite n trifft und zum Auge v
+// verlässt (Chandrasekhar: p(θ) μ0 / (μ0 + μ), Streuwinkel zwischen dem Weg des Lichts −l und v), je Beleuchtungsstärke der
+// Sonne senkrecht zum Strahl. Hinten (Sonne hinter der Schicht vom Auge aus) ist es groß, vorn klein [G].
+float wsVorne(vec3 n, vec3 v, vec3 l, float g) {
+    float mu0 = max(0.0, dot(n, l)), mu = max(0.05, dot(n, v));
+    return wsHG(-dot(l, v), g) * mu0 / (mu0 + mu);
+}
+// Durchgang durch eine Schaumschicht der Dicke d (m), diffus (Zweistrom, g 0,85: 1 / (1 + 0,1125 τ)), Streuung 150 je m
+// (Blasen um 1 mm, Luftanteil rund 0,1) [G]
+float wsDurchSchaum(float d) { return 1.0 / (1.0 + 0.1125 * 150.0 * max(d, 0.0)); }
+
 // ---------------------------------------------------------------- Rauschen
 float hash12(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * 0.1031);

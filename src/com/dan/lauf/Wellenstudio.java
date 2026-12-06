@@ -119,6 +119,7 @@ public final class Wellenstudio implements AutoCloseable {
             vergleich = new Vergleich(g, konto);
             wetterwerte = new Wetterwerte();
             wetter = new Wetterbild(g, konto, wetterwerte);
+            wetter.mittelBilder = 32;                                       // seit WS4e: im Standbild über alle Bilder gemittelt
             teile = List.of(bild, himmel, wetter);                        // seit WS4b: das Wetter nach dem Himmel
         }
         seegang();
@@ -314,13 +315,15 @@ public final class Wellenstudio implements AutoCloseable {
         // höchstens 30 Bilder): Beim ersten Standbild eines Laufs (Belichtung 0, Tageslicht über dem Rand des Histogramms)
         // pendelte sie nach 6 Bildern noch; Wellen 1 war in WS4a, WS4a2 und WS4a3 rund eine Blende zu hell (Befund B27)
         double ev1 = Double.NaN, ev2 = Double.NaN;
+        // seit WS4e (WSF65 B): mit Wolken mindestens 16 Bilder – die Wolken mitteln sich über die Bilder (Wetterbild.mitteln)
+        int mind = wetter != null && wetter.an && wetterwerte.an && wetter.mitteln ? 16 : 6;
         for (int i = 0; i < 30; i++) {
             rahmen.belichtung.sofort();
             Ablauf a = new Ablauf(g, g.grafik);
             bild(a, b, ausgabe, 0.5);
             g.grafik.einmal(c -> a.aufnehmen(c, null));
             double ev = rahmen.belichtung.ev();
-            if (i >= 5 && Math.abs(ev - ev1) < 0.02 && Math.abs(ev1 - ev2) < 0.02) break;
+            if (i >= mind - 1 && Math.abs(ev - ev1) < 0.02 && Math.abs(ev1 - ev2) < 0.02) break;
             ev2 = ev1;
             ev1 = ev;
         }

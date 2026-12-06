@@ -72,6 +72,24 @@ public final class StudioBilder {
                         if (schlecht > 0) System.out.printf("INSTABIL %s: %d Zellen (NaN oder |η| > 4 Hs)%n", an.name(), schlecht);
                         else System.out.printf("stabil %s nach %.0f s%n", an.name(), vor);
                     }
+                    String pfx0 = System.getProperty("studio.praefix", "WS_");
+                    // seit WS4e: das Bild nach dem Vorlauf, vor einer Suche (studio.auchVorher = Liste der Ansichten), zum Vergleich
+                    if (inListe("studio.auchVorher", k)) {
+                        BufferedImage rv = an.referenz() == null ? null : foto(ref, an.referenz());
+                        int hv = rv != null ? (int) Math.round((double) breite * rv.getHeight() / rv.getWidth()) : breite * 9 / 16;
+                        BufferedImage bv = st.standbild(an.blick(ort), breite, hv);
+                        BufferedImage tv = tafel(rv, bv, an, st);
+                        if (rv != null) farbe(tv, rv, bv, k, an.name() + " (vor der Suche)", new File(aus, pfx0 + k + "_vorher_farbe.csv"));
+                        ImageIO.write(tv, "png", new File(aus, pfx0 + k + "_vorher.png"));
+                        System.out.println("  vor der Suche -> " + new File(aus, pfx0 + k + "_vorher.png"));
+                    }
+                    // seit WS4e (WSF66 B, WSF67 B): Stand und Augenblick, in denen im Feld „Wasser“ Wasser vor einer brechenden Welle liegt
+                    Ansicht anB = an;
+                    if (inListe("studio.feld", k)) {
+                        BufferedImage rf = an.referenz() == null ? null : foto(ref, an.referenz());
+                        anB = feldSuche(st, an, ort, k, Double.parseDouble(System.getProperty("studio.feld.bis", "45")), vor,
+                                rf == null ? 16.0 / 9 : (double) rf.getWidth() / rf.getHeight());
+                    }
                     // seit WS5g (WSF18 A): für Ansichten in studio.moment den Augenblick suchen, in dem vor der Kamera (10–32 m
                     // seewärts, ± 12 m quer) eine Welle hoch und steil steht: Kamm über 0,45 Hs und Front steiler als 0,35
                     if (("," + System.getProperty("studio.moment", "") + ",").contains("," + k + ",")) moment(st, an, ort, 40);
@@ -96,13 +114,14 @@ public final class StudioBilder {
                     double tLauf = (System.nanoTime() - t0) * 1e-9;
                     BufferedImage refBild = an.referenz() == null ? null : foto(ref, an.referenz());
                     int h = refBild != null ? (int) Math.round((double) breite * refBild.getHeight() / refBild.getWidth()) : breite * 9 / 16;
-                    Blick b = an.blick(ort);
+                    Blick b = anB.blick(ort);                                     // seit WS4e der Stand der Feldsuche
                     b.richtung += Double.parseDouble(System.getProperty("studio.drehen", "0"));   // seit WS4c2: Blick gedreht (Grad, Versuch)
                     BufferedImage bild = st.standbild(b, breite, h);
                     System.out.printf("  %s, helles Perzentil %.0f cd/m²%n", st.rahmen.belichtung, st.rahmen.belichtung.spitze());   // seit WS5a
                     double tBild = (System.nanoTime() - t0) * 1e-9 - tLauf;
                     BufferedImage tafel = tafel(refBild, bild, an, st);
                     if (refBild != null) farbe(tafel, refBild, bild, k, an.name(), new File(aus, System.getProperty("studio.praefix", "WS_") + "farbe_" + k + ".csv"));
+                    if (an.wolken().an()) rauschenAusgeben(bild, an.name() + (st.wetter.mitteln ? "" : " (ohne Mittel)"), st);   // seit WS4e
                     File f = new File(aus, System.getProperty("studio.praefix", "WS_") + k + ".png");
                     ImageIO.write(tafel, "png", f);
                     // seit WS4c1 (WSF21 A): Licht messen – Kette Szene → Bild je Feld, HDR-Bild und Himmelsbogen zur Sonne als Rohdaten
@@ -160,7 +179,7 @@ public final class StudioBilder {
                         double fk = st.bild.faktorKurz, as = st.bild.albedoSchaum, sk = st.himmel.sichtKm, bl = st.rahmen.belichtung.blenden,
                                 sa = st.rahmen.saettigung;
                         double[] wb = st.rahmen.weiss.clone();
-                        boolean sl = st.rahmen.belichtung.spitzlicht, wo = st.wetter.an;
+                        boolean sl = st.rahmen.belichtung.spitzlicht, wo = st.wetter.an, mi = st.wetter.mitteln;
                         int ww = st.wetter.wegJeSchritt;
                         switch (sch.trim()) {
                             case "gischt" -> st.bild.gischtAn = false;
@@ -172,6 +191,10 @@ public final class StudioBilder {
                             case "wolken" -> {                                            // seit WS4b: ohne das Wetterbild; nur wo die Ansicht Wolken hat
                                 if (!an.wolken().an()) continue;
                                 st.wetter.an = false;
+                            }
+                            case "wolkenmittel" -> {                                      // seit WS4e: je Bild für sich, wie bis WS4b (Sprenkel)
+                                if (!an.wolken().an()) continue;
+                                st.wetter.mitteln = false;
                             }
                             case "wolkenweg" -> {                                         // seit WS4b2: Schritte wie in der App (Sprenkel)
                                 if (!an.wolken().an() || ww == 0) continue;
@@ -192,6 +215,7 @@ public final class StudioBilder {
                         // seit WS4a2 als Tafel mit Farbvergleich
                         BufferedImage t2 = tafel(refBild, b2, an, st);
                         if (refBild != null) farbe(t2, refBild, b2, k, an.name() + " ohne " + sch.trim(), new File(aus, nv + "_farbe.csv"));
+                        if (an.wolken().an()) rauschenAusgeben(b2, an.name() + " ohne " + sch.trim(), st);   // seit WS4e
                         ImageIO.write(t2, "png", f2);
                         if (licht) {                                                      // seit WS4c1: auch je Variante
                             AbendlichtMessung.kette(st, refBild, k < FELD_NAMEN.length ? FELD_NAMEN[k] : null, k < FELDER.length ? FELDER[k] : null);
@@ -216,6 +240,7 @@ public final class StudioBilder {
                         st.rahmen.belichtung.spitzlicht = sl;
                         st.wetter.an = wo;
                         st.wetter.wegJeSchritt = ww;
+                        st.wetter.mitteln = mi;
                     }
                 }
             } finally {
@@ -399,6 +424,182 @@ public final class StudioBilder {
         }
         System.out.printf("  kein Augenblick des Brechens in %.0f s (höchster Kamm %.2f m, steilste Front %.2f, Brechstärke an steiler Front %.2f, längster Treffer %.1f m)%n",
                 bis, bestK, bestS, bestB, bestN * ort.dy);
+    }
+
+    static boolean inListe(String eigenschaft, int k) { return ("," + System.getProperty(eigenschaft, "") + ",").contains("," + k + ","); }
+
+    /**
+     * Rauschen je Bildpunkt (seit WS4e, WSF65 B): Helligkeit (Luma aus sRGB) minus ihr Mittel über 3 × 3, quadratisch gemittelt,
+     * durch das Mittel – im Rechteck r (relativ). Glatte Flächen nahe 0, Sprenkel groß. Die Nachbildung von wolken.comp im
+     * Prozessor (Arbeitsumgebung) gab für Wellen 2: je Bild für sich 0,41, gemittelt über 12 Bilder 0,12, mit 256 Schritten 0,12.
+     */
+    static double rauschen(BufferedImage b, double[] r) {
+        int x0 = (int) (r[0] * b.getWidth()), y0 = (int) (r[1] * b.getHeight()), x1 = (int) (r[2] * b.getWidth()), y1 = (int) (r[3] * b.getHeight());
+        int w = x1 - x0, h = y1 - y0;
+        double[] y = new double[w * h];
+        for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+            int p = b.getRGB(x0 + i, y0 + j);
+            y[j * w + i] = 0.2126 * ((p >> 16) & 255) + 0.7152 * ((p >> 8) & 255) + 0.0722 * (p & 255);
+        }
+        double s = 0, m = 0;
+        long n = 0;
+        for (int j = 1; j < h - 1; j++) for (int i = 1; i < w - 1; i++) {
+            double a = 0;
+            for (int dj = -1; dj <= 1; dj++) for (int di = -1; di <= 1; di++) a += y[(j + dj) * w + i + di];
+            a /= 9;
+            double d = y[j * w + i] - a;
+            s += d * d;
+            m += y[j * w + i];
+            n++;
+        }
+        return n == 0 ? 0 : Math.sqrt(s / n) / Math.max(1e-9, m / n);
+    }
+
+    /** Seit WS4e: Rauschen der Wolken (oberer Himmel) und im Feld des blauen Himmels, dazu die Zahl der Bilder im Mittel. */
+    static void rauschenAusgeben(BufferedImage b, String name, Wellenstudio st) {
+        double rw = rauschen(b, new double[] {0.05, 0.03, 0.95, 0.27}), rh = rauschen(b, FELDER[1][0]);
+        System.out.printf(java.util.Locale.GERMANY, "  Rauschen %s: Wolken oben %.3f, Feld Himmel blau %.3f (Bilder im Mittel %d)%n", name, rw, rh, st.wetter.gemittelt);
+    }
+
+    /**
+     * Zelle des Lösers, die ein Strahl durch den Bildpunkt (x, y relativ, y nach unten) auf dem Ruhewasser trifft, dann noch
+     * {@code weiter} m waagerecht in Blickrichtung (seit WS4e); −1 außerhalb oder über der Kimm.
+     */
+    static int zelle(Ort o, Blick b, double x, double y, double seiten, double ws, double weiter) {
+        double az = Math.toRadians(b.richtung), el = Math.toRadians(b.neigung), t = Math.tan(Math.toRadians(b.bildwinkel) / 2);
+        double[] vorn = {Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)};
+        double[] rechts = {Math.cos(az), -Math.sin(az), 0};
+        double[] oben = {rechts[1] * vorn[2] - rechts[2] * vorn[1], rechts[2] * vorn[0] - rechts[0] * vorn[2], rechts[0] * vorn[1] - rechts[1] * vorn[0]};
+        double nx = 2 * x - 1, ny = 2 * y - 1;
+        double[] d = new double[3];
+        for (int c = 0; c < 3; c++) d[c] = vorn[c] + rechts[c] * nx * t * seiten - oben[c] * ny * t;
+        if (d[2] > -1e-6) return -1;
+        double tt = (ws - b.hoehe) / d[2];
+        double pe = b.ost + tt * d[0], pn = b.nord + tt * d[1];
+        double hl = Math.hypot(d[0], d[1]);
+        pe += d[0] / hl * weiter;
+        pn += d[1] / hl * weiter;
+        double a = Math.toRadians(o.azimut), de = pe - o.ost0, dn = pn - o.nord0;
+        double xi = de * Math.sin(a) + dn * Math.cos(a), zeta = -de * Math.cos(a) + dn * Math.sin(a);
+        int i = (int) Math.floor(xi / o.dx), j = (int) Math.floor(zeta / o.dy);
+        if (i < 1 || i >= o.nx - 1) return -1;
+        if (o.periodischY) j = ((j % o.ny) + o.ny) % o.ny;
+        else if (j < 0 || j >= o.ny) return -1;
+        return j * o.nx + i;
+    }
+
+    /**
+     * Sucht Stand und Augenblick für das Bild (seit WS4e, Werkbuch Wellenstudio 24, WSF66 B, WSF67 B): Im Feld „Wasser“ der
+     * Ansicht (FELDER[k][1]) soll wie im Foto Wasser vor einer brechenden Welle liegen, nicht Weißwasser oder Auflauf auf dem
+     * Sand. Stände: Lage zur Uferlinie von {@code vorUfer} der Ansicht in Schritten von 2 m bis −2 m (im Spülsaum), längs der
+     * Küste 0,10 … 0,90 in Schritten von 0,05. Je Stand fest: 12 × 5 Punkte des Felds auf dem Ruhewasser, dazu fünf Spalten
+     * (0,3 … 0,7 der Breite) von der Oberkante des Felds 0,5 … 12 m weiter seewärts. Je 0,1 s (höchstens {@code bis} s): eine
+     * gebrochene Welle über der Oberkante, wenn in mindestens vier Spalten Weißwasser steht (Walze über 0,3 oder frischer Schaum
+     * über 0,5, Wasser tiefer als die Grenze); dann zählt im Feld der Anteil Wasser (tiefer als die Grenze, Walze unter 0,2,
+     * frischer Schaum unter 0,3, alter unter 0,4). Grenze der Tiefe {@code studio.feld.tiefe} (Zahl oder je Ansicht „k:m“,
+     * Vorgabe 0,3 m). Der beste Anteil gewinnt; ab {@code studio.feld.ziel} (Vorgabe 0,6) sofort, sonst rechnet das Studio vom
+     * Anfang bis zum besten Augenblick neu (der Löser ist bei gleichem Anfang gleich). Bis WS4e1 genügte über der Oberkante eine
+     * Brechstärke über 0,1 (die Welle beginnt zu brechen, noch ohne Weißwasser) und im Feld Wasser über 0,1 m: Wellen 3 und 5 fanden
+     * das schon nach 0,1 s, im Bild Auflauf über Sand mit Schaumspitze, bei Wellen 5 ohne sichtbaren Brecher. Seit WS4e3 zählt
+     * Weißwasser nur auf der Seite zum Auge: vom Feld bis zum Kamm, der höchsten nassen Zelle der Spalte über 0,3 Hs.
+     */
+    static Ansicht feldSuche(Wellenstudio st, Ansicht an, Ort ort, int k, double bis, double vor, double seiten) {
+        if (k >= FELDER.length || FELDER[k].length < 2) return an;
+        double[] r = FELDER[k][1];
+        double ws = st.wasserstand, ziel = Double.parseDouble(System.getProperty("studio.feld.ziel", "0.6")), grenze = 0.3;
+        for (String tv : System.getProperty("studio.feld.tiefe", "").split(",")) {
+            String[] kv = tv.trim().split(":");
+            if (kv.length == 1 && !kv[0].isBlank()) grenze = Double.parseDouble(kv[0]);
+            else if (kv.length == 2 && Integer.parseInt(kv[0].trim()) == k) grenze = Double.parseDouble(kv[1]);
+        }
+        java.util.List<double[]> staende = new java.util.ArrayList<>();
+        for (double vu = an.vorUfer(); vu >= -2.01; vu -= 2) for (int il = 0; il <= 16; il++) staende.add(new double[] {vu, 0.10 + 0.05 * il});
+        int nS = staende.size();
+        int[][] feldZ = new int[nS][];
+        int[][][] kammZ = new int[nS][5][];
+        for (int c = 0; c < nS; c++) {
+            Blick b = an.mitStand(staende.get(c)[0], staende.get(c)[1]).blick(ort);
+            feldZ[c] = new int[60];
+            for (int iy = 0; iy < 5; iy++) for (int ix = 0; ix < 12; ix++)
+                feldZ[c][iy * 12 + ix] = zelle(ort, b, r[0] + (r[2] - r[0]) * (ix + 0.5) / 12, r[1] + (r[3] - r[1]) * (iy + 0.5) / 5, seiten, ws, 0);
+            for (int sp = 0; sp < 5; sp++) {
+                kammZ[c][sp] = new int[24];
+                for (int e = 0; e < 24; e++) kammZ[c][sp][e] = zelle(ort, b, 0.3 + 0.1 * sp, r[1], seiten, ws, 0.5 * (e + 1));
+            }
+        }
+        double t = 0, best = -1, tBest = 0;
+        int cBest = -1;
+        int[] zBest = new int[4];
+        while (t < bis - 1e-9) {
+            st.vorlauf(0.1);
+            t += 0.1;
+            float[] w = st.loeser.feld(4), zb = st.loeser.feld(0), sb = st.feld.schaum();
+            boolean[] mitKamm = new boolean[nS];
+            boolean irgend = false;
+            for (int c = 0; c < nS; c++) {
+                int treffer = 0;
+                for (int sp = 0; sp < 5; sp++) {
+                    // seit WS4e3: der Kamm (höchste nasse Zelle der Spalte, über 0,3 Hs) und Weißwasser auf der Seite zum Auge, vom
+                    // Feld bis zum Kamm (WS4e2: das Weißwasser hinter dem Kamm zählte mit, im Bild verdeckt; Wellen 5 ohne Weiß)
+                    int[] zs = kammZ[c][sp];
+                    int eK = -1;
+                    double hK = 0.3 * an.hs();
+                    for (int e = 0; e < zs.length; e++) {
+                        int z = zs[e];
+                        if (z < 0 || w[z] - zb[z] < 0.05) continue;
+                        if (w[z] - ws > hK) { hK = w[z] - ws; eK = e; }
+                    }
+                    if (eK < 0) continue;
+                    for (int e = 0; e <= eK; e++) {
+                        int z = zs[e];
+                        if (z < 0 || w[z] - zb[z] < 0.05) continue;
+                        if (sb[4 * z + 3] > 0.3 || sb[4 * z] > 0.5) { treffer++; break; }
+                    }
+                }
+                mitKamm[c] = treffer >= 4;
+                irgend |= mitKamm[c];
+            }
+            if (!irgend) continue;
+            for (int c = 0; c < nS; c++) {
+                if (!mitKamm[c]) continue;
+                int wasser = 0, weiss = 0, trocken = 0, film = 0, gesamt = 0;
+                for (int z : feldZ[c]) {
+                    if (z < 0) continue;
+                    gesamt++;
+                    double tief = w[z] - zb[z];
+                    if (tief < 0.02) { trocken++; continue; }
+                    boolean ws2 = sb[4 * z + 3] > 0.2 || sb[4 * z] > 0.3 || sb[4 * z + 1] > 0.4;   // seit WS4e2 strenger
+                    if (ws2) weiss++;
+                    else if (tief > grenze) wasser++;
+                    else film++;
+                }
+                if (gesamt < 40) continue;
+                double anteil = (double) wasser / gesamt;
+                if (anteil > best) {
+                    best = anteil;
+                    tBest = t;
+                    cBest = c;
+                    zBest = new int[] {wasser, weiss, trocken, film};
+                }
+            }
+            if (best >= ziel) break;
+        }
+        if (cBest < 0) {
+            System.out.printf("  Feldsuche: in %.0f s kein Stand mit brechender Welle über dem Feld; Bild wie es ist%n", bis);
+            return an;
+        }
+        double[] sb2 = staende.get(cBest);
+        int g = zBest[0] + zBest[1] + zBest[2] + zBest[3];
+        System.out.printf(java.util.Locale.GERMANY, "  Feldsuche: Stand %.0f m %s der Uferlinie, längs %.2f, nach %.1f s: im Feld Wasser %.2f, weiß %.2f, trocken %.2f, Film %.2f (%d Punkte)%n",
+                Math.abs(sb2[0]), sb2[0] >= 0 ? "landwärts" : "seewärts", sb2[1], tBest, (double) zBest[0] / g, (double) zBest[1] / g, (double) zBest[2] / g, (double) zBest[3] / g, g);
+        if (best < ziel && tBest < t - 1e-6) {
+            System.out.printf(java.util.Locale.GERMANY, "  Feldsuche: Ziel %.2f nicht erreicht, rechne vom Anfang bis %.1f s nach dem Vorlauf neu%n", ziel, tBest);
+            st.loeser.anfang();
+            st.feld.neu();
+            st.seegang();
+            st.vorlauf(vor + tBest);
+        }
+        return an.mitStand(sb2[0], sb2[1]);
     }
 
     static void profil(Wellenstudio st, Ort ort, double sekunden, File datei, String name) throws java.io.IOException {
