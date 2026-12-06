@@ -71,3 +71,17 @@ Sichtweiten außer 30 und 80 km rechnen ihre Streutafeln beim ersten Mal rund 13
 | `studio.brechen` | Augenblick, in dem die Welle im Blickfeld bricht (WS4c1); `studio.brechen.max`, `studio.brechen.kamm` |
 | `studio.licht` | Licht messen (WS4c1, `AbendlichtMessung`): Kette Szene → Belichtung → Kurve → Abzug je Feld, rückwärts die Szene fürs Foto; HDR-Bild und Himmelsbogen zur Sonne als Rohdaten nach `studio.roh` (nicht ins Repository) |
 | `studio.stunde`, `studio.wind`, `studio.drehen` | Versuch ohne neue Ansicht: Stunde, Wind, Blick gedreht (Grad) |
+
+## Gegenlicht und Feldsuche (WS4e, Werkbuch Wellenstudio 24)
+
+- WSF67 B: Durchscheinen von Kamm und Lippe nach der Einstrahlung auf ihre Rückseite (die Front waagerecht gespiegelt; bei der
+  Lippe −n zum Auge), mindestens wie bisher von oben (`l.y`); bis WS4b galt nur `l.y`, bei 4,5° Sonne zwölfmal zu dunkel. Schaum,
+  Walze und der Schaum der Lippe streuen nach vorn (`wsVorne` in `ws_gemein.glsl`: Henyey–Greenstein g 0,8, Chandrasekhar
+  μ0 / (μ0 + μ), halb gewichtet); der Schaum der Lippe lässt Licht durch (`wsDurchSchaum`: Zweistrom, 150 je m); die Walze nach
+  vorn mehr (0,6 + 1,2 · vorwärts) [G]. Seit WS4e4 scheint auch der Himmel hinter Schaum, Walze und Schaum der Lippe durch
+  (`himmelE(−n)`, Anteile wie die Sonne): im Abendlicht ist der Himmel über der Sonnenseite viel heller als die tiefe Sonne auf
+  der Fläche; WS4e3 maß den Schaum auf der Front von Wellen 5 grau vom Osthimmel (rund 800 cd/m²).
+- WSF66 B: `StudioBilder` mit `studio.feld` sucht Stand (Lage zur Uferlinie, längs) und Augenblick, in denen im Feld „Wasser“ Wasser
+  vor einer brechenden Welle liegt (`feldSuche`); `studio.auchVorher` legt das Bild vor der Suche ab; `Ansicht.mitStand`.
+- WSF65 B: Rauschen je Bildpunkt (`StudioBilder.rauschen`) für Ansichten mit Wolken; `studio.ohne=wolkenmittel` wie bis WS4b.
+

@@ -89,7 +89,9 @@ void main() {
     }
     // (3) ferne Vorhänge unter den Schauerzellen
     float sch = ww.nieder.w;
-    if (sch > 0.0 && ww.wolken.x > 0.01) {
+    // seit WS4e2 (Werkbuch Wellenstudio 24): am Himmel rechnet wolken.comp die Vorhänge (in halber Auflösung, im Mittel über die
+    // Bilder), hier nur noch vor dem Gelände
+    if (sch > 0.0 && ww.wolken.x > 0.01 && !himmel) {
         float S = min(D, 20000.0), s0 = 150.0;
         // seit Wetter W5a: nur bis zur Basis der Wolken abtasten – darüber gibt es keinen Vorhang; vorher lagen bei steilem
         // Blick nur ein, zwei der zwölf Proben unter der Basis, und welche, entschied das Zittern (Befund W4d: Schraffur)

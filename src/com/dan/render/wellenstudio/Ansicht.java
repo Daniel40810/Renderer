@@ -93,6 +93,15 @@ public record Ansicht(String name, String referenz, double vorUfer, double laeng
             new Ansicht("Wellen 5 – Abendlicht", "Wellen5.png", 8, 0.55, 1.6, -20, -12.6, 32, 1.0, 7, 6, 18.05, 0.4, 50, java.time.LocalDate.of(2026, 10, 10), 30, 0, 1.3, 0, STEIL, 1.45, 1.9, Wolken.KEINE),
             new Ansicht("Überblick", null, 40, 0.5, 18, 0, -12, 60, 1.6, 7, 12, 14.0, 0.5, 40, java.time.LocalDate.of(2026, 7, 20), 30, 0, 1.0, 0, GERADE, 1, 1, Wolken.KEINE));
 
+    /**
+     * Dieselbe Ansicht von einem anderen Stand (seit WS4e, Werkbuch Wellenstudio 24, WSF66 B): Lage zur Uferlinie
+     * ({@code vorUfer}, m, positiv landwärts) und längs der Küste ({@code laengs}); alles andere bleibt.
+     */
+    public Ansicht mitStand(double vorUfer, double laengs) {
+        return new Ansicht(name, referenz, vorUfer, laengs, augenhoehe, seitlich, neigung, bildwinkel, hs, tp, wind, stunde, schwebstoff, spreizung,
+                datum, sichtKm, blenden, saettigung, wasserstand, ort, wbRot, wbBlau, wolken);
+    }
+
     /** Der Blick dieser Ansicht über einem Ort (UTM 32), beim Wasserstand der Ansicht. */
     public Blick blick(Ort o) { return blick(o, wasserstand); }
 
