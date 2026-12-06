@@ -147,7 +147,21 @@ public final class StudioFensterCheck {
             Blick nah = nah(sf, breite, hoehe);
             if (nah != null) A.info("Rand im Bild (weit, nah)", randSprung(speichere(b, nah, c.zt[0] - DT, fa[3] + "_2_weit_nah.png", "weit, am Ufer im Fenster"), nah, sf));
             Blick hoch = ueberblick(sf, breite, hoehe);
-            if (hoch != null) A.info("Rand im Bild (weit, oben)", randSprung(speichere(b, hoch, c.zt[0] - DT, fa[3] + "_3_weit_oben.png", "weit, von oben auf das Fenster"), hoch, sf));
+            if (hoch != null) {
+                A.info("Rand im Bild (weit, oben)", randSprung(speichere(b, hoch, c.zt[0] - DT, fa[3] + "_3_weit_oben.png", "weit, von oben auf das Fenster"), hoch, sf));
+                // seit WH4c: dasselbe ohne die Auflage des Studios (Schaum, Walze, Lippe) – nur die Fläche des Lösers in der Optik
+                // der Anwendung; zeigt, ob die geraden Linien von oben (B54) im Schaum liegen oder in der Fläche
+                Wellenstudio ws = sf.studio();
+                if (ws != null) {
+                    ws.bild.wasserAn = false;
+                    try {
+                        speichere(b, hoch, c.zt[0] - DT, fa[3] + "_3b_weit_oben_ohne_auflage.png", "weit, von oben, ohne die Auflage des Studios");
+                    } finally {
+                        ws.bild.wasserAn = true;
+                    }
+                }
+            }
+            A.info("Schaum im Fenster (weit)", schaumText(sf));
             A.info("Wellenhöhe im Fenster (weit, nach 47 s, B49)", hsProfil(sf));
         }
         // ---- fein
@@ -164,6 +178,7 @@ public final class StudioFensterCheck {
             Messung fein = messe(b, c, true);
             A.info("Kosten mit Studio (fein)", fein.text() + f("; mehr gegen ohne: %+.1f ms je Bild (Bild %+.1f ms, Löser %.1f ms)", fein.karte + fein.loeser - ohne.karte, fein.karte - ohne.karte, fein.loeser));
             A.info("Anteil brechend (fein)", f("%.2f %% (davon nach der Tiefe im Löser %.2f %%)", 100 * brechend(sf), 100 * brechend(sf, false)));
+            A.info("Schaum im Fenster (fein)", schaumText(sf));
         }
         A.pruefe(endlich, "Löser endlich (Prüfstein 2)", endlich ? "ja" : "NaN oder unendlich im Wasserspiegel", "ja");
         A.pruefe(true, "Bildrate gemessen (Prüfstein 3, nur gemessen)", "siehe Kosten", "gemessen");
@@ -264,6 +279,30 @@ public final class StudioFensterCheck {
         int n = bf.length / 4, br = 0;
         for (int i = 0; i < n; i++) if (bf[4 * i + 3] > 0.3f || mitKronen && bf[4 * i] > 0.5f) br++;
         return (double) br / n;
+    }
+
+    /**
+     * Seit WH4c (WSF38 A): Schaum in den nassen Zellen – Anteil mit frischem Schaum über 0,3, mit altem über 0,1 und über 0,3,
+     * und das Mittel des alten. Streifen alten Schaums hinter den Schaumkronen heben die Anteile des alten.
+     */
+    static String schaumText(Studiofenster sf) {
+        Wellenstudio s = sf.studio();
+        if (s == null) return "kein Fenster";
+        s.g.ruhe();
+        float[] bf = s.feld.schaum();
+        int n = bf.length / 4, nass = 0, fr = 0, a1 = 0, a3 = 0;
+        double summe = 0;
+        for (int i = 0; i < n; i++) {
+            if (bf[4 * i + 2] < 1f) continue;                                    // seit WH4: im Wasser ist die Nässe 1 … 2
+            nass++;
+            if (bf[4 * i] > 0.3f) fr++;
+            if (bf[4 * i + 1] > 0.1f) a1++;
+            if (bf[4 * i + 1] > 0.3f) a3++;
+            summe += bf[4 * i + 1];
+        }
+        if (nass == 0) return "keine nassen Zellen";
+        return f("frisch über 0,3: %.1f %%; alt über 0,1: %.1f %%, über 0,3: %.1f %%; alt im Mittel %.3f (%d nasse Zellen)",
+                100.0 * fr / nass, 100.0 * a1 / nass, 100.0 * a3 / nass, summe / nass, nass);
     }
 
     /**

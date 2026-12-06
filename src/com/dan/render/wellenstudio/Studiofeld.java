@@ -41,14 +41,20 @@ public final class Studiofeld implements AutoCloseable {
     public double zoneRand = 0;
     /** Seit WH1d: Lebensdauer einer Schaumkrone (s; lauf.Studiofenster: rund eine Periode) [G]. */
     public double tauKappe = 5;
+    /**
+     * Seit WH4c (WSF38 A): Zeit des alten Schaums aus Schaumkronen (s) – nach 5 s bleibt ein Zwölftel. Der Schaum der Brandung
+     * vergeht weiter mit {@link #tauAlt} [G].
+     */
+    public double tauAltKappe = 2.0;
 
     /**
-     * Seit WH1d: Anteil der Werte von {@code kappeWert} (ws_feld.comp) über t = 0,4, 0,425, … 1,0, ausgezählt über
-     * 3 Millionen Orte und Zeiten. Daraus die Schwelle der Flecken für einen gewünschten Anteil.
+     * Seit WH4c: mittlere Deckung der Flecken, smoothstep(t − 0,06, t + 0,02, {@code kappeWert}) aus ws_feld.comp, für die Mitte
+     * t = 0,4, 0,425, … 1,0, ausgezählt über 3 Millionen Orte und Zeiten (Nachbildung in Python, die die Tafel von WH1d auf 1 %
+     * trifft). Daraus die Mitte der Flanke für einen gewünschten Anteil. WH1d–WH4b: Anteil über t bei zwei Lagen des Rauschens.
      */
-    static final double[] KAPPE_UEBER = {0.72968, 0.67602, 0.61892, 0.55963, 0.49924, 0.43863, 0.37952, 0.3229, 0.26923, 0.21975,
-            0.17539, 0.13669, 0.10351, 0.07588, 0.05376, 0.03657, 0.02369, 0.01454, 0.00833, 0.00439, 0.00209, 0.00085, 0.00034,
-            0.00012, 0.00004};
+    static final double[] KAPPE_UEBER = {0.80318, 0.74860, 0.68796, 0.62251, 0.55381, 0.48359, 0.41371, 0.34616, 0.28276, 0.22496,
+            0.17379, 0.12993, 0.09371, 0.06498, 0.04306, 0.02708, 0.01605, 0.00890, 0.00456, 0.00213, 0.00090, 0.00034, 0.00012,
+            0.00004, 0.00001};
 
     /**
      * Anteil der Flecken für den Anteil W der Schaumkronen an der Fläche [G]. Seit WH1g 0,3 W, 0,3 … 15 %: frischer Schaum
@@ -58,8 +64,8 @@ public final class Studiofeld implements AutoCloseable {
     public static double fleckAnteil(double w) { return Math.max(0.003, Math.min(0.15, 0.3 * w)); }
 
     /**
-     * Seit WH1d: die Schwelle, über der der Anteil p der Werte liegt (die Flanke des Übergangs, 0,06 breit, zur Hälfte
-     * mitgerechnet); 2 (nie) ohne Schaumkronen.
+     * Seit WH1d: die Schwelle für den Anteil p der Fläche; seit WH4c die Mitte der Flanke (−0,06 … +0,02), bis WH4b ihr Fuß
+     * (0 … +0,06); 2 (nie) ohne Schaumkronen.
      */
     public static double schwelle(double p) {
         if (p <= 0) return 2;
@@ -71,7 +77,7 @@ public final class Studiofeld implements AutoCloseable {
                 t = 0.4 + 0.025 * (i + (u[i] - p) / Math.max(1e-9, u[i] - u[i + 1]));
                 break;
             }
-        return t - 0.03;
+        return t;
     }
     private double zeitK;
 
@@ -85,7 +91,7 @@ public final class Studiofeld implements AutoCloseable {
         this.dy = dy;
         this.periodisch = periodisch;
         feld = Puffer.speicher(g, konto, "Studio, Feld", 64L * n);
-        gedaechtnis = Puffer.speicher(g, konto, "Studio, Gedächtnis", 32L * n);
+        gedaechtnis = Puffer.speicher(g, konto, "Studio, Gedächtnis", 64L * n);                     // seit WH4c zwei vec4 je Zelle und Fach
         k = Kernel.lade(g, "/com/dan/render/wellenstudio/ws_feld.comp", 112, null, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER, Kernel.Bindung.PUFFER);
         satz = k.satz(zustand, feld, gedaechtnis);
     }
@@ -101,7 +107,7 @@ public final class Studiofeld implements AutoCloseable {
             double rk = Math.toRadians(kappenRichtung);
             p.putFloat(64, (float) kappe).putFloat(68, (float) hsKappe).putFloat(72, (float) wasserstand).putFloat(76, (float) zeitK);
             p.putFloat(80, (float) Math.cos(rk)).putFloat(84, (float) Math.sin(rk)).putFloat(88, (float) kappenTempo).putFloat(92, (float) zoneRand);
-            p.putFloat(96, (float) (kappe > 1e-4 ? schwelle(fleckAnteil(kappe)) : 2)).putFloat(100, (float) tauKappe).putFloat(104, 0f).putFloat(108, 0f);   // seit WH1d
+            p.putFloat(96, (float) (kappe > 1e-4 ? schwelle(fleckAnteil(kappe)) : 2)).putFloat(100, (float) tauKappe).putFloat(104, (float) tauAltKappe).putFloat(108, 0f);   // seit WH1d, WH4c
             p.putInt(0, nx).putInt(4, ny).putInt(8, n).putInt(12, fach);
             p.putFloat(16, (float) dt).putFloat(20, (float) dx).putFloat(24, (float) dy).putFloat(28, periodisch ? 1f : 0f);
             p.putFloat(32, (float) tauFrisch).putFloat(36, (float) tauAlt).putFloat(40, (float) tauNass).putFloat(44, (float) quelle);
