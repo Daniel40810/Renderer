@@ -768,7 +768,16 @@ public final class StudioBilder {
         int[][] feldZ = new int[nS][], feldV = new int[nS][];
         // seit WS4j (WSF80 A): die Punkte der Felder je Schritt über den Sehstrahl gegen die Wasseroberfläche (studio.feld.strahl=aus:
         // wie bis WS4i fest auf der Ruhefläche)
-        boolean strahl = !"aus".equals(System.getProperty("studio.feld.strahl"));
+        // seit WS4k (Werkbuch Wellenstudio 30, WSF82 A): Ziel „front“ je Ansicht (studio.feld.art = k:front): im Feld 1 nicht Wasser vor
+        // der Welle, sondern ihre steile, ungebrochene Front – Treffer des Sehstrahls über 0,25 Hs über dem Ruhewasser, Gefälle
+        // landwärts über 0,35, keine Walze und kein Schaum; dazu bricht der Kamm (Walze über 0,1 bis 3 m seewärts) an mindestens
+        // einem Punkt. Wellen 4: das Feld „Front (grün)“ auf der Front unter der Lippe wie im Foto (B116)
+        boolean front = false;
+        for (String tv : System.getProperty("studio.feld.art", "").split(",")) {
+            String[] kv = tv.trim().split(":");
+            if (kv.length == 2 && Integer.parseInt(kv[0].trim()) == k && kv[1].trim().equals("front")) front = true;
+        }
+        boolean strahl = front || !"aus".equals(System.getProperty("studio.feld.strahl"));
         Blick[] blicke = new Blick[nS];
         int[][][] kammZ = new int[nS][5][];
         for (int c = 0; c < nS; c++) {
@@ -816,7 +825,7 @@ public final class StudioBilder {
                         if (sb[4 * z + 3] > 0.3 || sb[4 * z] > 0.5) { treffer++; break; }
                     }
                 }
-                mitKamm[c] = treffer >= 4;
+                mitKamm[c] = treffer >= 4 || front;                                  // Ziel „front“: der Kamm zählt im Feld selbst
                 irgend |= mitKamm[c];
             }
             if (!irgend) continue;
@@ -839,7 +848,7 @@ public final class StudioBilder {
                     vornA = gv == 0 ? 0 : (double) wv / gv;
                     if (gv < 20 || vornA < vornMin) continue;
                 }
-                int wasser = 0, weiss = 0, trocken = 0, film = 0, gesamt = 0;
+                int wasser = 0, weiss = 0, trocken = 0, film = 0, gesamt = 0, brechend = 0;
                 for (int z : feldZ[c]) {
                     if (z < 0) continue;
                     gesamt++;
@@ -847,10 +856,21 @@ public final class StudioBilder {
                     if (tief < 0.02) { trocken++; continue; }
                     boolean ws2 = sb[4 * z + 3] > 0.2 || sb[4 * z] > 0.3 || sb[4 * z + 1] > 0.4;   // seit WS4e2 strenger
                     if (ws2) weiss++;
+                    else if (front) {                                                 // seit WS4k: steile Front statt Wasser
+                        int i = z % ort.nx;
+                        boolean steil = i >= 1 && i < ort.nx - 1 && (w[z - 1] - w[z + 1]) / (2 * ort.dx) > 0.35 && w[z] - ws > 0.25 * an.hs()
+                                && tief > grenze;
+                        if (steil) {
+                            wasser++;
+                            for (int kk = 1; kk <= (int) Math.ceil(3 / ort.dx) && i - kk >= 0; kk++)
+                                if (sb[4 * (z - kk) + 3] > 0.1) { brechend++; break; }
+                        } else film++;
+                    }
                     else if (tief > grenze) wasser++;
                     else film++;
                 }
                 if (gesamt < 40) continue;
+                if (front && brechend == 0) continue;
                 double anteil = (double) wasser / gesamt;
                 if (anteil > best) {
                     best = anteil;
@@ -868,6 +888,7 @@ public final class StudioBilder {
         }
         double[] sb2 = staende.get(cBest);
         int g = zBest[0] + zBest[1] + zBest[2] + zBest[3];
+        if (front) System.out.println("  Feldsuche mit Ziel „front“: „Wasser“ heißt im Feld steile, ungebrochene Front, „Film“ übriges Wasser");
         System.out.printf(java.util.Locale.GERMANY, "  Feldsuche: Stand %.0f m %s der Uferlinie, längs %.2f, nach %.1f s: im Feld Wasser %.2f, weiß %.2f, trocken %.2f, Film %.2f (%d Punkte)%s%n",
                 Math.abs(sb2[0]), sb2[0] >= 0 ? "landwärts" : "seewärts", sb2[1], tBest, (double) zBest[0] / g, (double) zBest[1] / g, (double) zBest[2] / g, (double) zBest[3] / g, g,
                 Double.isNaN(vornBest) ? "" : String.format(java.util.Locale.GERMANY, ", vorn weiß %.2f", vornBest));

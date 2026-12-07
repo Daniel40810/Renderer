@@ -129,3 +129,5 @@ Sichtweiten außer 30 und 80 km rechnen ihre Streutafeln beim ersten Mal rund 13
   Lösers (`StudioBilder.zelleStrahl`, erster Treffer); `studio.feld.strahl=aus` wie bis WS4i auf der Ruhefläche.
 - Seit WS4j (WSF81 A): `lauf.demo.Weissabgleich` sucht aus einem abgelegten HDR-Bild und dem Foto den Weißabgleich mit dem
   kleinsten mittleren ΔE über die Felder (Kette wie `ausgabe.frag`); Wellen 5 R ×1,90, B ×1,88.
+- Seit WS4k (WSF82 A): Ziel der Feldsuche je Ansicht `studio.feld.art=k:front` – im Feld 1 die steile, ungebrochene Front
+  (Sehstrahl trifft über 0,25 Hs, Gefälle landwärts über 0,35, ohne Walze und Schaum; der Kamm bricht bis 3 m seewärts).
