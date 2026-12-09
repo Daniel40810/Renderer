@@ -718,7 +718,9 @@ public final class SoundscapeCheck {
         }
         int co = 0;
         for (Soundscape.Kind k : Soundscape.Kind.values()) if (k.coast()) co++;
-        check(co == 7 && Math.abs(worst) < 2.5, f("7 Klänge der Küste in 10 m: lauteste 100 ms wie angegeben (größte Abweichung %+.1f dB, %s)", worst, worstK));
+        // seit S10d (HalligHooge) zählt die Küste 9: Klatschen und Glucksen sind dazugekommen;
+        // die Zahl stand bis Sylt 2, U1 noch auf 7, die Prüfung fiel seitdem durch (Sylt Werkbuch 2, Abschnitt 9, U0)
+        check(co == 9 && Math.abs(worst) < 2.5, f("7 Klänge der Küste in 10 m: lauteste 100 ms wie angegeben (größte Abweichung %+.1f dB, %s); die Küste zählt 9", worst, worstK));
         check(low[1] > low[0] * 1.5 && cen[1] < cen[0], f("Sturzbrecher dumpfer als Schwallbrecher: Anteil unter 150 Hz %.0f %% gegen %.0f %%, Schwerpunkt %.0f gegen %.0f Hz",
                 low[1] * 100, low[0] * 100, cen[1], cen[0]));
         check(late[2] > 2500, f("Rücklauf über Sand zischt hell (Schwerpunkt nach 2,4 s %.0f Hz)", late[2]));
@@ -1063,7 +1065,7 @@ public final class SoundscapeCheck {
         for (Soundscape.Kind k : Soundscape.Kind.values()) if (k.bay()) bays++;
         int coasts = 0;
         for (Soundscape.Kind k : Soundscape.Kind.values()) if (k.coast()) coasts++;
-        check(bays == 9 && coasts == 7 && Math.abs(worst) < 2.5, f("9 Klänge der Bucht in 10 m: lauteste 100 ms wie angegeben (größte Abweichung %+.1f dB, %s); die Küste zählt weiter 7", worst, worstK));
+        check(bays == 9 && coasts == 9 && Math.abs(worst) < 2.5, f("9 Klänge der Bucht in 10 m: lauteste 100 ms wie angegeben (größte Abweichung %+.1f dB, %s); die Küste zählt 9 (seit S10d)", worst, worstK));
         check(cen[0] > 1.6 * cen[1] && cen[0] > 1000, f("Fall am Aluminiummast hell (Schwerpunkt %.0f Hz), am Holzmast dumpf (%.0f Hz)", cen[0], cen[1]));
         // Segel: Schläge im Takt; ein großes Segel schlägt langsamer und tiefer
         Soundscape g1 = quiet();
