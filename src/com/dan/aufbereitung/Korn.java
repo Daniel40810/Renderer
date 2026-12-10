@@ -207,6 +207,21 @@ public final class Korn {
      * Lahnung [G]. Gibt {Pixel mit festem Boden über der Hälfte, Pixel mit etwas festem Boden, Punkte ohne Klasse} zurück.
      */
     public static long[] fest(Kornfeld k, Gelaende.Stufe r1, Gelaende.Stufe r10) {
+        return fest(k, r1, r10, FEST_HALLIG);
+    }
+
+    /** Die festen Klassen der Hallig (ohne {@code sediment.fest} im Rezept). */
+    public static final int[] FEST_HALLIG = {Rauheit.FENNE, Rauheit.SALZWIESE, Rauheit.DEICH, Rauheit.WARFT, Rauheit.DECKWERK};
+
+    /**
+     * Wie {@link #fest(Kornfeld, Gelaende.Stufe, Gelaende.Stufe)}, die festen Klassen aber als Liste (Sylt Werkbuch 2, U2c,
+     * F37 A: {@code sediment.fest} im Rezept, etwa mit Heide, Wiese und Gehölz).
+     */
+    public static long[] fest(Kornfeld k, Gelaende.Stufe r1, Gelaende.Stufe r10, int[] festeKlassen) {
+        int max = 0;
+        for (int c : festeKlassen) max = Math.max(max, c);
+        final boolean[] istFest = new boolean[max + 1];
+        for (int c : festeKlassen) if (c > 0) istFest[c] = true;
         final int n = 10;
         long[] zahl = new long[3];
         long[][] je = new long[k.ny][3];
@@ -220,7 +235,7 @@ public final class Korn {
                     if (Float.isNaN(q) && l10 != null) q = l10.imPixel(x, y);
                     if (Float.isNaN(q)) { ohne++; continue; }
                     int c = Math.round(q);
-                    if (c == Rauheit.FENNE || c == Rauheit.SALZWIESE || c == Rauheit.DEICH || c == Rauheit.WARFT || c == Rauheit.DECKWERK) f++;
+                    if (c > 0 && c < istFest.length && istFest[c]) f++;
                 }
                 float w = f / (float) (n * n);
                 k.werte[Kornfeld.FEST][i + k.nx * j] = w;

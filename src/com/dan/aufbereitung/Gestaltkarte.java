@@ -17,7 +17,8 @@ import java.util.Map;
  * 0,5 m ({@code core.szene.Gestalt}) und die Körper im Watt und am Anleger ({@code bau/koerper.bin}).
  * <ol>
  * <li><b>Grund:</b> je Bildpunkt die Rauheitsklasse aus {@code rauheit/1m}: Fenne, Salzwiese, Deich, Warft, Deckwerk.
- * Kacheln zu 500 m nur dort, wo eine dieser Klassen vorkommt.</li>
+ * Kacheln zu 500 m nur dort, wo eine dieser Klassen vorkommt. Weitere Klassen eines Rezepts ({@link #klasse}, seit Sylt
+ * Werkbuch 2, U2b2) sind Land mit einer dieser Arten oder ohne eigene Art.</li>
  * <li><b>Wasser</b> (F134 A): Fethinge ({@code natural=water} ohne Art, Teich, Becken) ganz; Gräben und kleine Priele
  * ({@code waterway=ditch}, {@code stream}) in ihrer Breite (OSM {@code width}, sonst {@link #grabenBreite},
  * {@link #prielBreite} [G]). Wasserstand fest {@link #unterUfer} m unter dem Ufer (Median des Geländes am Ring bzw.
@@ -66,6 +67,26 @@ public final class Gestaltkarte {
 
     /** Vorläufige Art für Klasse 7 der Rauheit (nur während des Baus). */
     static final int WASSER_KLASSE = 9;
+    /** Vorläufige Art für Land ohne eigene Art (nur während des Baus; am Ende 0): Die Kachel entsteht, Wege und Wasser liegen darin. */
+    static final int LAND_OHNE_ART = 99;
+    /**
+     * Art der Gestalt je Rauheitsklasse (Index = Klasse). Die acht Klassen der Hallig stehen fest; weitere Klassen eines
+     * Rezepts kommen über {@link #klasse} dazu (seit Sylt Werkbuch 2, U2b2).
+     */
+    private int[] code = {0, 0, 0, Gestalt.FENNE, Gestalt.SALZWIESE, Gestalt.DEICH, Gestalt.WARFT, WASSER_KLASSE, Gestalt.DECKWERK};
+
+    /**
+     * Eine weitere Rauheitsklasse (ab 9) ist Land: Wo sie vorkommt, entsteht eine Kachel. {@code art} ist ihre Art in der
+     * Gestalt ({@link Gestalt#FENNE} …) oder 0, wenn sie keine eigene hat – dort bleibt das Gelände, wie es ist, und trägt
+     * nur Wege und Wasser.
+     */
+    public void klasse(int rauheitsklasse, int art) {
+        if (rauheitsklasse < 9) throw new IllegalArgumentException("Gestaltkarte: die Klassen 1 bis 8 stehen fest, nicht " + rauheitsklasse);
+        if (art != 0 && art != Gestalt.FENNE && art != Gestalt.SALZWIESE && art != Gestalt.DEICH && art != Gestalt.WARFT && art != Gestalt.DECKWERK)
+            throw new IllegalArgumentException("Gestaltkarte: Art " + art + " ist keine Art des Grunds (0, Fenne, Salzwiese, Deich, Warft, Deckwerk)");
+        if (rauheitsklasse >= code.length) code = java.util.Arrays.copyOf(code, rauheitsklasse + 1);
+        code[rauheitsklasse] = art == 0 ? LAND_OHNE_ART : art;
+    }
 
     private final List<Kach> kacheln = new ArrayList<>();
     private double gx0, gy0;
@@ -85,7 +106,6 @@ public final class Gestaltkarte {
         // ---- 1 Grund aus den Klassen
         // Klasse 7 (Wasser) trägt in der Rauheit auch die Gräben und kleinen Priele: vorläufig als WASSER_KLASSE, damit das
         // Wasser der OSM dort liegen darf; was davon übrig bleibt, wird am Ende 0 (das große Wasser ist hydro)
-        int[] code = {0, 0, 0, Gestalt.FENNE, Gestalt.SALZWIESE, Gestalt.DEICH, Gestalt.WARFT, WASSER_KLASSE, Gestalt.DECKWERK};
         for (int ty = 0; ty < ny; ty++)
             for (int tx = 0; tx < nx; tx++) {
                 double ko = gx0 + tx * s, kn = gy0 + ty * s;
@@ -156,6 +176,8 @@ public final class Gestaltkarte {
         // ---- 4 Körper (seit K5 mit den Decks der Brücken)
         bruecken = bruecken(osm, ab, gebiet);
         koerper(osm, ab, gebiet, e0, n0);
+        for (Kach k : kacheln)                               // Land ohne eigene Art: jetzt 0 (das Gelände, wie es ist)
+            for (int o = 0; o < k.d.length; o += 2) if ((k.d[o] & 0xFF) == LAND_OHNE_ART) k.d[o] = 0;
         bericht.append(String.format(Locale.ROOT, "%d Kacheln zu %.0f m (%.1f MB), %d Fethinge, %d Gräben, %d Priele, %d Wege; Körper: %d Lahnungen (%d Pfähle), %d Steinbuhnen, "
                         + "%d Anleger und Stege, %d Brücken mit Deck (von %d in OSM), %d Dreiecke; Prüfstein 7: Mittellinie der Gräben im Wasser %.1f %%; Prüfstein 11: Fethinge zu %.1f %% Wasser (unter 90 %%: %d); "
                         + "Prüfstein 14: Fuß der Pfähle %.2f m unter dem Gelände", kacheln.size(), s, kacheln.size() * 2.0 * n * n / 1e6, fethinge, graeben, priele, wege, lahnungen, pfaehle,
