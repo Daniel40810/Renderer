@@ -262,7 +262,8 @@ public final class Aufbereitung {
         Osm osm = osm("rauheit.osm", rezept.text("bauwerke.osm"));
         Path dtk = rezept.hat("rauheit.dtk5") ? pfad(rezept.text("rauheit.dtk5")) : null;
         Rauheit r = new Rauheit(gel, rezept.text("grund.stufe", "10m"), land, bauwerke, osm, dtk);
-        if (rezept.hat("rauheit.n")) {
+        if (rezept.hat("rauheit.klassen")) rauheitKlassen(r);   // weitere Klassen (Sylt Werkbuch 2, U2b1, F26 A, F27 A)
+        else if (rezept.hat("rauheit.n")) {
             double[] n = rezept.zahlen("rauheit.n", 8);
             System.arraycopy(n, 0, r.manning, 1, 8);
         }
@@ -272,7 +273,80 @@ public final class Aufbereitung {
         r.bauen(ziel.resolve("rauheit").toFile());
         log(f("  %d Kacheln 1 m (davon %d mit DTK5), %d Kacheln 10 m (über der Stufe %s)", r.kacheln1, r.kachelnDtk5, r.kacheln10, rezept.text("grund.stufe", "10m")));
         log("  Fläche je Klasse (1 m / 10 m): " + r.bericht());
+        if (rezept.hat("rauheit.klassen")) log(f("  weitere Klassen: %d Pixel aus der Karte, %d aus Bändern", r.zahlKarte, r.zahlBand));
         log(f("  Schritt rauheit in %.1f s.", (System.nanoTime() - t0) / 1e9));
+    }
+
+    /**
+     * Weitere Rauheitsklassen aus dem Rezept (seit Sylt Werkbuch 2, U2b1; F26 A, F27 A). Ohne {@code rauheit.klassen}
+     * läuft nichts davon.
+     * <ul>
+     * <li>{@code rauheit.klassen = 9 Düne; 10 Heide; …}: Nummer (fortlaufend ab 9) und Name; {@code rauheit.n} nennt dann
+     * das Manning-n aller Klassen, die acht festen zuerst.</li>
+     * <li>{@code rauheit.osm.<Nummer> = <Filter>}: Flächen aus OSM für die Klasse (nach Bebauung und Wasser, vor Sand,
+     * Watt und Grünland).</li>
+     * <li>{@code rauheit.land.sonst = <Nummer>}: gemessenes Land ohne Angabe (sonst Grünland: Fenne oder Salzwiese).</li>
+     * <li>{@code rauheit.nass.sonst = <Nummer>}: Pixel der 1-m-Stufe ohne Land und ohne Angabe zwischen den Höhengrenzen
+     * (sonst Watt).</li>
+     * <li>{@code rauheit.deich.ueber = <Nummern>}: weitere Klassen, über denen eine Deichlinie zum Deich wird.</li>
+     * <li>{@code rauheit.karte = <Datei>}, ein Byte je Bildpunkt, Zeilen von Nord nach Süd; {@code rauheit.karte.lage =
+     * West Nord Zelle Spalten Zeilen}; {@code rauheit.karte.klassen = Code:Nummer …}. Gilt über gemessenem Land vor OSM.</li>
+     * <li>{@code rauheit.band.<Nummer> = <CSV>; <Spalte Nord>; <Spalte Ost von>; <Spalte Ost bis>}: je Zeile der Datei
+     * (Trenner ;, # Kommentar, erste Zeile Namen) ein Streifen der Klasse im Meter um Nord. Gilt zuletzt.</li>
+     * </ul>
+     */
+    private void rauheitKlassen(Rauheit r) throws IOException {
+        List<Integer> nr = new ArrayList<>();
+        List<String> namen = new ArrayList<>();
+        for (String t : rezept.text("rauheit.klassen").split(";")) {
+            String[] p = t.strip().split("\\s+", 2);
+            if (p.length < 2) throw new IllegalArgumentException(rezept.datei + ": 'rauheit.klassen' braucht je Klasse 'Nummer Name', nicht '" + t.strip() + "'");
+            nr.add(Integer.parseInt(p[0]));
+            namen.add(p[1].strip());
+        }
+        double[] n = rezept.zahlen("rauheit.n", 8 + nr.size());
+        System.arraycopy(n, 0, r.manning, 1, 8);
+        r.klassen(nr.stream().mapToInt(Integer::intValue).toArray(), namen.toArray(new String[0]), java.util.Arrays.copyOfRange(n, 8, n.length));
+        for (int q : nr) if (rezept.hat("rauheit.osm." + q)) r.osmKlasse(q, rezept.text("rauheit.osm." + q));
+        if (rezept.hat("rauheit.land.sonst")) r.landSonst = (int) rezept.zahl("rauheit.land.sonst");
+        if (rezept.hat("rauheit.nass.sonst")) r.nassSonst = (int) rezept.zahl("rauheit.nass.sonst");
+        for (int q : rezept.ganze("rauheit.deich.ueber")) r.deichUeber(q);
+        if (rezept.hat("rauheit.karte")) {
+            double[] lage = rezept.zahlen("rauheit.karte.lage", 5);
+            int[] nach = new int[256];
+            for (String t : rezept.text("rauheit.karte.klassen").split("[\\s,;]+")) {
+                String[] p = t.split(":");
+                nach[Integer.parseInt(p[0])] = Integer.parseInt(p[1]);
+            }
+            Path datei = pfad(rezept.text("rauheit.karte"));
+            r.karte(Files.readAllBytes(datei), (int) lage[3], (int) lage[4], lage[0], lage[1], lage[2], nach);
+            log(f("  Karte %s: %.0f × %.0f zu %.1f m, Nordwestecke O %.0f N %.0f", datei.getFileName(), lage[3], lage[4], lage[2], lage[0], lage[1]));
+        }
+        for (int q : nr) {
+            if (!rezept.hat("rauheit.band." + q)) continue;
+            String[] p = rezept.text("rauheit.band." + q).split(";");
+            if (p.length != 4) throw new IllegalArgumentException(rezept.datei + ": 'rauheit.band." + q + "' braucht 'Datei; Spalte Nord; Spalte von; Spalte bis'");
+            List<String> zeilen = new ArrayList<>();   // nur Zahlen und Spaltennamen zählen: Latin-1 liest jede Datei; # Kommentar
+            for (String z : new String(Files.readAllBytes(pfad(p[0].strip())), StandardCharsets.ISO_8859_1).split("\\R"))
+                if (!z.isBlank() && !z.strip().startsWith("#")) zeilen.add(z);
+            if (zeilen.isEmpty()) throw new IllegalArgumentException(rezept.datei + ": 'rauheit.band." + q + "': " + p[0].strip() + " ist leer");
+            List<String> kopf = new ArrayList<>();
+            for (String t : zeilen.get(0).split(";")) kopf.add(t.strip());
+            int cn = kopf.indexOf(p[1].strip()), ca = kopf.indexOf(p[2].strip()), cb = kopf.indexOf(p[3].strip());
+            if (cn < 0 || ca < 0 || cb < 0) throw new IllegalArgumentException(rezept.datei + ": 'rauheit.band." + q + "': Spalte fehlt in " + p[0].strip() + " (" + kopf + ")");
+            List<double[]> b = new ArrayList<>();
+            for (String z : zeilen.subList(1, zeilen.size())) {
+                String[] t = z.split(";");
+                if (t.length <= Math.max(cn, Math.max(ca, cb))) continue;
+                try {
+                    b.add(new double[] {Double.parseDouble(t[cn].strip()), Double.parseDouble(t[ca].strip()), Double.parseDouble(t[cb].strip())});
+                } catch (NumberFormatException e) {
+                    // Zeile ohne die drei Zahlen
+                }
+            }
+            r.band(q, b.stream().mapToDouble(x -> x[0]).toArray(), b.stream().mapToDouble(x -> x[1]).toArray(), b.stream().mapToDouble(x -> x[2]).toArray());
+            log(f("  Band der Klasse %d aus %s: %d Zeilen", q, Path.of(p[0].strip()).getFileName(), b.size()));
+        }
     }
 
     // ------------------------------------------------------------------ P3d: Gitterkette
@@ -716,6 +790,8 @@ public final class Aufbereitung {
      * Schritt luftbild (seit P6b, F41): Albedo je Rauheitsklasse und Struktur aus DOP20, geeicht gegen Sentinel-2
      * ({@link Luftbild}). Rezept: {@code luftbild.dop} (Ordner, Vorgabe {@code luftbild\dop20}), {@code luftbild.s2}
      * (Ordner mit {@code TCI.tif} und {@code SCL.tif}), {@code luftbild.ziel} (unter dem Ziel, Vorgabe {@code luftbild}).
+     * Seit Sylt U2b2: {@code luftbild.gebiet} (Ost0 Nord0 Ost1 Nord1: nur die Kacheln darin) und {@code luftbild.eichklassen}
+     * (Nummern der beständigen Klassen; Vorgabe Fenne, Salzwiese, Deich).
      * Nicht in {@link #SCHRITTE}: er läuft nur, wenn er genannt ist.
      */
     public void luftbild() throws IOException {
@@ -723,8 +799,23 @@ public final class Aufbereitung {
         log("Schritt luftbild");
         Path dopOrdner = pfad(rezept.text("luftbild.dop", "luftbild\\dop20")), s2 = pfad(rezept.text("luftbild.s2", "luftbild\\sentinel2\\S2B_32UMF_20260501_0_L2A"));
         List<Path> dop = Luftbild.kacheln(dopOrdner);
+        if (rezept.hat("luftbild.gebiet")) {                 // seit Sylt U2b2: nur die Kacheln im Gebiet (der Ordner kann mehr tragen)
+            double[] geb = rezept.zahlen("luftbild.gebiet", 4);
+            int alle = dop.size();
+            dop.removeIf(p -> {
+                java.util.regex.Matcher m = Luftbild.NAME.matcher(p.getFileName().toString());
+                if (!m.matches()) return true;
+                double o = Integer.parseInt(m.group(1)) * 1000.0, n = Integer.parseInt(m.group(2)) * 1000.0;
+                return o + 1000 <= geb[0] || o >= geb[2] || n + 1000 <= geb[1] || n >= geb[3];
+            });
+            log(f("  DOP20: %d von %d Kacheln im Gebiet %.0f %.0f %.0f %.0f", dop.size(), alle, geb[0], geb[1], geb[2], geb[3]));
+        }
         Gelaende.Stufe kl = Gelaende.Stufe.lies(ziel.resolve("rauheit").resolve("1m").toFile());
         Luftbild l = new Luftbild(dop, s2.resolve("TCI.tif"), s2.resolve("SCL.tif"), kl, Luftbild.namen(ziel.resolve("rauheit").resolve("klassen.txt")));
+        if (rezept.hat("luftbild.eichklassen")) {            // seit Sylt U2b2: beständige Klassen eines Rezepts mit weiteren Klassen
+            l.bestaendig = rezept.ganze("luftbild.eichklassen").stream().mapToInt(Integer::intValue).toArray();
+            log("  Eichklassen: " + rezept.text("luftbild.eichklassen"));
+        }
         if (rezept.hat("luftbild.saettigung")) l.saettigung = rezept.zahl("luftbild.saettigung");
         if (rezept.hat("luftbild.nass")) l.nassFlug = rezept.zahl("luftbild.nass");
         // F44 A: gegen die Bänder eichen, wenn sie da sind (Kartenwerkzeug: --quellen sentinel2 --baender B02,B03,B04)
@@ -920,8 +1011,17 @@ public final class Aufbereitung {
         String festText;
         if (new File(ro, "10m").isDirectory()) {
             Gelaende.Stufe r1 = new File(ro, "1m").isDirectory() ? Gelaende.Stufe.lies(new File(ro, "1m")) : null, r10 = Gelaende.Stufe.lies(new File(ro, "10m"));
-            long[] fz = Korn.fest(k, r1, r10);
-            festText = f("fest: aus den Rauheitsklassen (Fenne, Salzwiese, Deich, Warft, Deckwerk); %d von %d Pixeln über die Hälfte fest, %d mit festem Anteil, %.2f %% der Punkte ohne Klasse",
+            // Sylt Werkbuch 2, U2c (F37 A): sediment.fest nennt die festen Klassen; ohne den Schlüssel die fünf der Hallig wie bisher
+            int[] festeKlassen = Korn.FEST_HALLIG;
+            String festNamen = "Fenne, Salzwiese, Deich, Warft, Deckwerk";
+            if (rezept.hat("sediment.fest")) {
+                String[] w = rezept.text("sediment.fest").trim().split("[\\s,;]+");
+                festeKlassen = new int[w.length];
+                for (int q = 0; q < w.length; q++) festeKlassen[q] = Integer.parseInt(w[q]);
+                festNamen = "Klassen " + String.join(" ", w) + " aus sediment.fest";
+            }
+            long[] fz = Korn.fest(k, r1, r10, festeKlassen);
+            festText = f("fest: aus den Rauheitsklassen (" + festNamen + "); %d von %d Pixeln über die Hälfte fest, %d mit festem Anteil, %.2f %% der Punkte ohne Klasse",
                     fz[0], k.nx * k.ny, fz[1], 100.0 * fz[2] / (100.0 * k.nx * k.ny));
         } else festText = "fest: keine Rauheitsklassen unter " + ro + " (Schritt rauheit) – aller Boden gilt als lose";
         z.add("quelle " + zip.getFileName() + " (EasyGSH-DB, BAW)");
@@ -961,6 +1061,11 @@ public final class Aufbereitung {
         Gestaltkarte g = new Gestaltkarte();
         if (rezept.hat("gestalt.unter_ufer")) g.unterUfer = rezept.zahl("gestalt.unter_ufer");
         if (rezept.hat("gestalt.anleger")) g.anlegerHoehe = rezept.zahl("gestalt.anleger");
+        if (rezept.hat("gestalt.klassen"))                   // seit Sylt U2b2: weitere Rauheitsklassen als Land, "Klasse:Art" (Art 0: ohne eigene)
+            for (String t : rezept.text("gestalt.klassen").split("[\\s,;]+")) {
+                String[] p = t.split(":");
+                g.klasse(Integer.parseInt(p[0]), Integer.parseInt(p[1]));
+            }
         g.bauen(kl, gel, osm, geb, e0, n0);
         g.schreibe(ziel.resolve(rezept.text("gestalt.ziel", "gestalt")).toFile(), ziel.resolve(rezept.text("gebaeude.ziel", "bau")).toFile(),
                 f("Gebiet %.0f %.0f %.0f %.0f; OSM %s", geb[0], geb[1], geb[2], geb[3], osmPfad.getFileName()));

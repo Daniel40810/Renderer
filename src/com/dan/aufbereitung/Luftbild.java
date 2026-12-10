@@ -43,6 +43,8 @@ public final class Luftbild {
     static final Pattern NAME = Pattern.compile("dop\\d+\\w*?_32_(\\d+)_(\\d+)_.*\\.tif", Pattern.CASE_INSENSITIVE);
     /** Beständige Klassen für die Eichung: Fenne, Salzwiese, Deich. */
     static final int[] BESTAENDIG = {3, 4, 5};
+    /** Die Klassen, gegen die geeicht wird; ein Rezept mit weiteren Klassen nennt seine eigenen (Sylt Werkbuch 2, U2b2). */
+    public int[] bestaendig = BESTAENDIG;
     static final double[] Y = {0.2126, 0.7152, 0.0722};
 
     public double saettigung = 0.25, nassFlug = 0.5, dunkel = 0.45, anteil = 0.9, sMin = 0.2, sMax = 5;
@@ -161,10 +163,14 @@ public final class Luftbild {
                         int i0 = (int) Math.round(px - e0), j0 = (int) Math.round(n1 - py);
                         int n10 = (int) Math.round(t.dx);
                         if (i0 < 0 || j0 < 0 || i0 + n10 > M || j0 + n10 > M) continue;
-                        int[] zahl = new int[9];
-                        for (int b = 0; b < n10; b++) for (int a = 0; a < n10; a++) zahl[klasse(kl, k.ostKm, k.nordKm, i0 + a, j0 + b)]++;
+                        int[] zahl = new int[Math.max(9, namen.length)];
+                        for (int b = 0; b < n10; b++)
+                            for (int a = 0; a < n10; a++) {
+                                int q = klasse(kl, k.ostKm, k.nordKm, i0 + a, j0 + b);
+                                if (q < zahl.length) zahl[q]++;
+                            }
                         int best = 0;
-                        for (int q : BESTAENDIG) if (zahl[q] > zahl[best]) best = q;
+                        for (int q : bestaendig) if (q < zahl.length && zahl[q] > zahl[best]) best = q;
                         if (best == 0 || zahl[best] < anteil * n10 * n10) continue;
                         int sx = (int) Math.floor((px + t.dx / 2 - s.x0) / s.dx) - sc0, sy = (int) Math.floor((py + t.dy / 2 - s.y0) / s.dy) - sr0;
                         float sc = sx >= 0 && sy >= 0 && sx < sw && sy < sh ? sv0[sy * sw + sx] : Float.NaN;
@@ -280,7 +286,12 @@ public final class Luftbild {
             if (s.isEmpty() || s.startsWith("#")) continue;
             String[] t = s.split("\\s+", 3);
             int q = Integer.parseInt(t[0]);
-            if (q > 0 && q < n.length) n[q] = t.length > 2 ? t[2] : "";
+            if (q >= n.length) {                       // weitere Klassen aus dem Rezept (Sylt Werkbuch 2, U2b)
+                int alt = n.length;
+                n = java.util.Arrays.copyOf(n, q + 1);
+                java.util.Arrays.fill(n, alt, n.length, "");
+            }
+            if (q > 0) n[q] = t.length > 2 ? t[2] : "";
         }
         return n;
     }
@@ -294,6 +305,14 @@ public final class Luftbild {
             if (s.isEmpty() || s.startsWith("#")) continue;
             String[] t = s.split("\\s+");
             int q = Integer.parseInt(t[0]);
+            if (q >= a.length) {                       // weitere Klassen aus dem Rezept (Sylt Werkbuch 2, U2b)
+                int alt = a.length;
+                a = java.util.Arrays.copyOf(a, q + 1);
+                for (int i = alt; i < a.length; i++) {
+                    a[i] = new double[3];
+                    java.util.Arrays.fill(a[i], Double.NaN);
+                }
+            }
             for (int c = 0; c < 3; c++) a[q][c] = Double.parseDouble(t[1 + c]);
         }
         return a;

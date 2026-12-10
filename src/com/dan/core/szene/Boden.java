@@ -66,6 +66,14 @@ public final class Boden {
             if (s.isEmpty() || s.startsWith("#")) continue;
             String[] t = s.split("\\s+");
             int q = Integer.parseInt(t[0]);
+            if (q >= a.length) {                       // weitere Klassen aus dem Rezept (Sylt Werkbuch 2, U2b)
+                int alt = a.length;
+                a = Arrays.copyOf(a, q + 1);
+                for (int i = alt; i < a.length; i++) {
+                    a[i] = new double[3];
+                    Arrays.fill(a[i], Double.NaN);
+                }
+            }
             for (int c = 0; c < 3; c++) a[q][c] = Double.parseDouble(t[1 + c]);
         }
         if (Double.isNaN(a[OHNE][0])) throw new IOException(datei + ": keine Albedo für Klasse " + OHNE);

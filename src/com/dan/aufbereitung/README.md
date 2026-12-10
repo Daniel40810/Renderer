@@ -42,7 +42,7 @@ com.dan.aufbereitung   core (ohne gpu) + java.*   Werkzeug: Quellen lesen, Stape
 
 **Schritt `wind` (P5e, F36 A).** Wind an Stationen des DWD (`Dwd`, Quelle `dwd_wind` des Kartenwerkzeugs): je `wind.station.<Name> = <Kennung>` im Rezept die ZIP `10minutenwerte_wind_<Kennung>_akt.zip` aus `wind.ordner`; gelesen werden `produkt_zehn_min_ff_*` (Spalten über ihre Namen: `MESS_DATUM`, `FF_10`, `DD_10`, −999 fehlt), `Metadaten_Geographie_*` (Lage) und, wenn vorhanden, `Metadaten_Geraete_Windgeschwindigkeit_*` (Höhe des Gebers; sonst `wind.geber.<Name>` im Rezept). Abgelegt als `wind/wind.txt` und `wind/<Name>.csv` (`core.pruef.Windstation`). Ohne `wind.ordner` im Rezept tut der Schritt nichts. Ablage `antrieb/era5.txt` und `antrieb/era5.f32` (Format in `core.gitter.Wetterfeld`). Die Dateien lädt das Kartenwerkzeug: `python tools\kartenmaterial\kartenmaterial.py laden --quellen era5_cds --monate 202610 --ziel <daten>` (Konto, Schlüssel in `%USERPROFILE%\.cdsapirc`).
 
-**Schritt `sediment` (P9b).** Der Boden am Anfang für `physics.sediment` (`Korn`, Quelle `easygsh_sediment` des Kartenwerkzeugs: `sediment\easygsh_sediment\EasyGSH_DB_Sedimentologie_2016.zip`, EasyGSH-DB der BAW, Stand 2016, Raster 100 m): d50 und Porosität aus den GeoTIFF, der Schlickanteil (Anteil feiner als 63 µm, φ = 4) aus der Summenkurve der CSV, die im Strom durch die geschachtelten ZIP gelesen wird (4,8 GB, nichts wird entpackt außer den beiden GeoTIFF nach `ziel\quellen\sediment`); dazu der Anteil festen Bodens je Pixel aus den Rauheitsklassen (Fenne, Salzwiese, Deich, Warft, Deckwerk; Schritt `rauheit` muss gelaufen sein, sonst gilt aller Boden als lose). Pixel ohne Wert füllt der Schritt aus den Nachbarn (`sediment.reichweite`, Vorgabe 10 Pixel), sonst mit `sediment.vorgabe` (d50 in m, Porosität, Schlickanteil; Vorgabe `2e-4 0.40 0`) [G]. Über die Hülle von G3 (`g3.gebiet`), abgelegt als `ziel\sediment\sediment.txt` und je Feld eine `.f32` (`core.gitter.Kornfeld`). Der Schritt prüft die Lage: d50 der CSV gegen das GeoTIFF am selben Pixel, Median der Abweichung höchstens 5 %. Er läuft nur auf Wunsch: `--schritte sediment`.
+**Schritt `sediment` (P9b).** Der Boden am Anfang für `physics.sediment` (`Korn`, Quelle `easygsh_sediment` des Kartenwerkzeugs: `sediment\easygsh_sediment\EasyGSH_DB_Sedimentologie_2016.zip`, EasyGSH-DB der BAW, Stand 2016, Raster 100 m): d50 und Porosität aus den GeoTIFF, der Schlickanteil (Anteil feiner als 63 µm, φ = 4) aus der Summenkurve der CSV, die im Strom durch die geschachtelten ZIP gelesen wird (4,8 GB, nichts wird entpackt außer den beiden GeoTIFF nach `ziel\quellen\sediment`); dazu der Anteil festen Bodens je Pixel aus den Rauheitsklassen (Fenne, Salzwiese, Deich, Warft, Deckwerk; Schritt `rauheit` muss gelaufen sein, sonst gilt aller Boden als lose). Seit Sylt U2c (Sylt Werkbuch 2, F37 A) nennt `sediment.fest` im Rezept die festen Klassen als Liste von Nummern (Sylt: `3 4 5 6 8 10 12 13`); ohne den Schlüssel gelten die fünf der Hallig wie bisher, `sediment.txt` bleibt dann unverändert. Pixel ohne Wert füllt der Schritt aus den Nachbarn (`sediment.reichweite`, Vorgabe 10 Pixel), sonst mit `sediment.vorgabe` (d50 in m, Porosität, Schlickanteil; Vorgabe `2e-4 0.40 0`) [G]. Über die Hülle von G3 (`g3.gebiet`), abgelegt als `ziel\sediment\sediment.txt` und je Feld eine `.f32` (`core.gitter.Kornfeld`). Der Schritt prüft die Lage: d50 der CSV gegen das GeoTIFF am selben Pixel, Median der Abweichung höchstens 5 %. Er läuft nur auf Wunsch: `--schritte sediment`.
 
 **Schritt `sentinel` (P9b).** Schwebstoff an der Oberfläche aus einer Szene von Sentinel-2 L2A für die Prüfung des Sediments (`sentinel.szene`, Vorgabe `luftbild\sentinel2\S2B_32UMF_20260501_0_L2A`): Band B04 (665 nm) über die Hülle von G3 auf 20 m (Mittel der vier Pixel zu 10 m), nur wo die Szene Wasser sieht (SCL 6); Reflexion = Wert · Maßstab + Versatz aus dem JSON der Szene (steht dort `earthsearch:boa_offset_applied: true`, ist der Versatz in den Werten schon abgezogen); Schwebstoff nach Nechad u. a. (2010): 355,85 ρ / (1 − ρ / 0,1728) g/m³. Legt `ziel\pruef\sentinel_spm.txt` und `.f32` ab (`core.gitter.Rasterfeld`). Nur auf Wunsch: `--schritte sentinel`. Gelesen wird mit `GeoTiff`; der TIFF-Leser von Java kann 16 Bit mit Prädiktor nicht.
 
@@ -142,6 +142,32 @@ Ablage `bau/gehoelz.bin` (`core.szene.Gehoelz`), `bau/gehoelz.txt`, `bau/gehoelz
 `demo.GehoelzCheck --gebiet <ordner>` (Prüfstein 17, Teil der Daten).
 
 **Schritt `zonen` (P13b, F151–F153 A).** Die Zonen der Salzwiese (`Zonenkarte`) aus der Statistik der Überflutung des Laufs B1 (`zonen.ueberflutung`, Vorgabe `_p13\ueberflutung`; `com.dan.lauf.demo.VegetationLaufCheck --teil statistik`), dem DGM1 und der Gestalt: auf Fenne und Salzwiese je Meter Höhe minus MThw (bilinear aus G2), Zone nach `zonen.pionier` (−0,40) und `zonen.oben` (+0,35); die Fenne ohne Tidezone als Zone 4 (F155 A, `zonen.fenne = ohne_tide`; `tide` zoniert sie nach der Höhe wie die Salzwiese); läuft nur, wenn er genannt ist (`--schritte zonen`). Ablage `vegetation/ueberflutung.*` (Kopie der Statistik) und `vegetation/zonen/` (`core.szene.Zonen`). Prüfung: `demo.ZonenCheck` (Prüfstein 11 MThw gegen den Median der Hochwasser der EasyGSH-DB 2015 ± 0,10 m; 12 Überflutungsdauer der EasyGSH je Zone zur Auskunft; 5 NDVI des DOP20 auf dem Vorland Pionier < unten ≤ oben; der Anteil je Klasse ist seit F155 A Auskunft), Attest `docs/status/P13b_Zonen.md`.
+
+## Seit Sylt U2b1: weitere Rauheitsklassen aus dem Rezept
+
+Die acht Klassen der Hallig stehen fest in `Rauheit`. Ein Rezept kann weitere anhängen (Sylt Werkbuch 2, Abschnitt 9, U2b1; F26 A, F27 A). Ohne den Schlüssel `rauheit.klassen` läuft nichts davon: Hooges Rezept nennt ihn nicht, sein Gebiet backt Byte für Byte wie vorher.
+
+| Schlüssel | Bedeutung |
+|---|---|
+| `rauheit.klassen = 9 Düne; 10 Heide; …` | Nummer (fortlaufend ab 9) und Name. `rauheit.n` nennt dann das Manning-n aller Klassen, die acht festen zuerst |
+| `rauheit.osm.<Nummer> = <Filter>` | Flächen aus OSM für die Klasse; sie gelten nach Bebauung und Wasser und vor Sand, Watt und Grünland |
+| `rauheit.land.sonst = <Nummer>` | gemessenes Land ohne Angabe (sonst Grünland: Fenne im Deichring, Salzwiese davor) |
+| `rauheit.nass.sonst = <Nummer>` | Pixel der Stufe 1 m ohne Land und ohne Angabe zwischen `rauheit.wasser.unter` und `rauheit.sand.ueber` (sonst Watt); die Stufe 10 m außerhalb bleibt bei Watt |
+| `rauheit.deich.ueber = <Nummern>` | weitere Klassen, über denen eine Deichlinie zum Deich wird |
+| `rauheit.karte = <Datei>` mit `rauheit.karte.lage = West Nord Zelle Spalten Zeilen` und `rauheit.karte.klassen = Code:Nummer …` | eine Karte von Codes, ein Byte je Bildpunkt, Zeilen von Nord nach Süd; gilt über gemessenem Land vor OSM. Codes ohne Eintrag lassen den Bildpunkt, wie er ist |
+| `rauheit.band.<Nummer> = <CSV>; <Spalte Nord>; <Spalte Ost von>; <Spalte Ost bis>` | je Zeile der Datei (Trenner `;`, `#` Kommentar, erste Zeile Namen) ein Streifen der Klasse im Meter um Nord; gilt zuletzt, über gemessenem Land |
+
+`klassen.txt` trägt dann alle Klassen; `core.gitter.Gebiet` (Manning-n) liest die Liste aus der Datei.
+
+**Seit Sylt U2b2** kennen auch die folgenden Schritte weitere Klassen; ohne die neuen Schlüssel rechnen sie wie vorher.
+
+| Schlüssel | Bedeutung |
+|---|---|
+| `luftbild.gebiet = Ost0 Nord0 Ost1 Nord1` | nur die DOP20-Kacheln in diesem Rechteck (der Ordner kann mehr tragen; jede Kachel kostet 24 MB Speicher) |
+| `luftbild.eichklassen = <Nummern>` | die beständigen Klassen für die Eichung gegen Sentinel-2 (Vorgabe 3 4 5: Fenne, Salzwiese, Deich) |
+| `gestalt.klassen = Klasse:Art …` | weitere Rauheitsklassen (ab 9) sind Land der Gestalt: Art 1 Fenne, 2 Salzwiese, 3 Deich, 4 Warft, 5 Deckwerk oder 0 ohne eigene Art (dort bleibt das Gelände, wie es ist, und trägt nur Wege und Wasser) |
+
+`luftbild/albedo.txt` trägt dann eine Zeile je Klasse; `core.szene.Boden` liest beliebig viele. `Korn` (Schritt `sediment`) und was Gras zeichnet (`physics.vegetation`, `render.bewuchs`, `core.szene.Zonen`), kennen weiter nur die Arten der Hallig.
 
 ## Seit P13c: Schritt brandung
 
