@@ -297,6 +297,29 @@ public final class Buehne implements AutoCloseable {
                 // seit S9f (SF197 A): bis die erste Fläche steht, gilt ihr künftiger Bereich für die Brandung als Netz
                 brandung.netzErwartet = this::brandungNetzErwartet;
             }
+            // seit Sylt 2 U9b: die Leuchtfeuer des Gebiets (bau/feuer.txt) als Lichter; aus mit -Dlauf.feuer=aus
+            try {
+                leuchtfeuer = "aus".equals(System.getProperty("lauf.feuer")) ? null : com.dan.core.szene.Leuchtfeuer.lies(gb);
+            } catch (java.io.IOException e) {
+                System.out.println("Leuchtfeuer: nicht lesbar: " + e.getMessage());
+            }
+            // seit Sylt 2 U9d: Möwen im Aufwind an der Kante (bau/moewen.txt) als Schwimmer; aus mit -Dlauf.moewen=aus
+            try {
+                moewen = "aus".equals(System.getProperty("lauf.moewen")) ? null : com.dan.core.szene.Moewen.lies(gb);
+            } catch (java.io.IOException | RuntimeException e) {
+                System.out.println("Möwen: nicht lesbar: " + e.getMessage());
+            }
+            if (moewen != null) {
+                moewenbild = halte(new com.dan.render.schwimmer.Schwimmerbild(g, konto, moewen.netz(), com.dan.core.szene.Moewen.material(), moewen.zahl()));
+                moewenbild.kruemmung = gelaendebild.hoehe.curvatureRadius;
+                System.out.println("Möwen: " + moewen.zahl());
+            }
+            if (leuchtfeuer != null) {
+                feuerbild = halte(new com.dan.render.schwimmer.Lichterbild(g, konto));
+                feuerbild.kruemmung = gelaendebild.hoehe.curvatureRadius;
+                feuerbild.hof = 0.0001;                                       // [G] ein Feuer ist 10⁵ cd stark: der Hof der Bootslichter wäre eine Scheibe
+                System.out.println("Leuchtfeuer: " + leuchtfeuer.beschreibe());
+            }
             // seit S3c-5 (SF29 A): die Steuerung hält das Auge über dem Wasser
             steuerung.wasser = (o, n) -> wasserUndSeegang(o, n);
             laden.schritt(SCHRITTE[10], ANTEILE[9]);
@@ -656,6 +679,7 @@ public final class Buehne implements AutoCloseable {
                 wart().zeitraffer(lauf != null ? Double.NaN : uhr.zeitraffer);
                 if (brandung != null) brandung.kammgischt = wart().kammgischt();   // seit S5b-2: Gischt aus den Walzen
                 if (brandung != null) brandung.fuesse = wart().fusswellen();       // seit S5b-4: Kämme am Fuß der Kanten
+                long nWart = System.nanoTime();
                 wart().vorBild(bk, ts, n);                                      // seit S3d: Bau, Anlass, Überblenden
                 studioVorBild(bk, ts, dt);                                      // seit WH1: das Fenster des Wellenstudios
                 uferTon(bk, ts, lauf != null ? gewollt : uhr.zeitraffer);        // seit S10d: der Ton am Ufer
@@ -679,6 +703,8 @@ public final class Buehne implements AutoCloseable {
                 long nFertig = System.nanoTime();
                 if (nFertig - n >= LANG * 1e9) gcBild = gcMs() - gc0;
                 langesBild(n, nZu, nAuf, nKarte, nFertig, ts);
+                if (BILDPROTOKOLL_MS > 0) bildProtokoll(n, nZu, nAuf, nWart, nKarte, nFertig, gc0);   // seit Sylt U5b-2
+                if (Flaechenwart.PROTOKOLL) netzProtokoll(bk, nFertig);              // seit Sylt U5b-2
                 bildzeitMerken(nFertig, (nFertig - n) / 1e6f);
                 bilder++;
                 fpsN++;
@@ -1047,8 +1073,24 @@ public final class Buehne implements AutoCloseable {
         wetterStand(zeit, blick);                                           // seit Wetter W2: das Wetter zur Zeit des Bilds
         // seit P12c: der Bewuchs nach den Häusern (zeichnet sich in ihre Karte des Schattens) und vor dem Gelände
         List<com.dan.core.gpu.Bildteil> l = new ArrayList<>();
+        if (haeuser != null) haeuser.koerbeAn = koerbeStehen(zeit);         // seit Sylt 2 U9c: Saison und Sturmwarnung
         if (haeuser != null) l.add(haeuser);
         if (bewuchs != null) l.add(bewuchs);
+        // seit Sylt 2 U9d: die Möwen wie die Schwimmer; ihre Bahn läuft in Echtzeit (nicht im Zeitraffer)
+        com.dan.render.schwimmer.Schwimmerbild mb = moewenbild;
+        com.dan.core.szene.Moewen mw = moewen;
+        if (mb != null && mw != null) {
+            double sonne = 30;
+            try {
+                if (zeit != null && utm != null) {
+                    double[] ll = utm.grad(blick.ost, blick.nord);
+                    sonne = com.dan.core.astro.Gestirne.bei(zeit).sonne(ll[0], ll[1]).hoeheGrad();
+                }
+            } catch (RuntimeException e) { /* ohne Sonne: Tag */ }
+            Bild bi = bild;
+            mb.lagen(mw.lagen(feuerZeit(), sonne, bi != null ? Math.hypot(bi.windU, bi.windV) : 0));
+            l.add(mb);
+        }
         // seit S7b-3: die Schwimmer nach Häusern und Bewuchs (zeichnen sich in die Karte des Schattens), vor dem Wasser
         com.dan.render.schwimmer.Schwimmerbild sb = schwimmerbild;
         if (sb != null) l.add(sb);
@@ -1056,8 +1098,8 @@ public final class Buehne implements AutoCloseable {
         com.dan.render.gespann.Gespannbild gsb = gespannbild;
         if (gsb != null && gespannAn) l.add(gsb);                            // seit L8m: abschaltbar zum Messen
         // seit P13c: die Brandung nach dem Wasser (dessen Tiefe verdeckt die Brecher unter der Fläche), vor dem Himmel
-        if (uferbild != null) l.add(uferbild);                              // seit S10b: legt das Uferband für Gelände und Wasser ab
-        if (naessebild != null) l.add(naessebild);                          // seit S10c: legt die Nässe für das Gelände ab
+        if (uferbild != null && UFER) l.add(uferbild);                              // seit S10b: legt das Uferband für Gelände und Wasser ab
+        if (naessebild != null && NAESSE) l.add(naessebild);                          // seit S10c: legt die Nässe für das Gelände ab
         // seit WH1: das Fenster des Wellenstudios legt sein Bild für Gelände, Wasser und Brandung ab (nimmt es auch wieder weg)
         Studiofenster sf = studiofenster;
         if (sf != null) l.add(sf.ablage);
@@ -1078,6 +1120,14 @@ public final class Buehne implements AutoCloseable {
         if (lb != null) {
             lb.sicht = 1000 * sichtMitWetter();
             l.add(lb);
+        }
+        // seit Sylt 2 U9b: die Leuchtfeuer wie die Lichter der Schwimmer; die Kennung läuft in Echtzeit (nicht im Zeitraffer)
+        com.dan.render.schwimmer.Lichterbild fb = feuerbild;
+        com.dan.core.szene.Leuchtfeuer lf = leuchtfeuer;
+        if (fb != null && lf != null) {
+            fb.sicht = 1000 * sichtMitWetter();
+            fb.lichter(lf.lichter(feuerZeit(), blick.ost, blick.nord, blick.hoehe));
+            l.add(fb);
         }
         // seit S8a (Seegang Werkbuch 104): die Gischt am Bug nach den Lichtern (testet die Tiefe, schreibt keine)
         com.dan.render.schwimmer.Gischtbild gb = gischtbild;
@@ -1705,6 +1755,45 @@ public final class Buehne implements AutoCloseable {
         wart().wasserpunkte(f.wasserpunkte, f.kielwasser);                 // seit S7d mit dem Kielwasser
         wart().koerpermitte(s.koerper != null ? s.koerper : f.koerpermitte());   // seit S7d4 (SF121 A): die Körperfläche
         if (bordAnsicht != null) bordKamera(bordAnsicht);                   // seit S7c: an Bord bleiben (neue Flotte)
+    }
+
+    /** Seit Sylt 2 U9b: die Leuchtfeuer des Gebiets (null: keine) und ihr Bildteil. */
+    private volatile com.dan.core.szene.Leuchtfeuer leuchtfeuer;
+    private volatile com.dan.render.schwimmer.Lichterbild feuerbild;
+
+    /** Seit Sylt 2 U5b: Uferband und Nässe abschaltbar (Gegenproben), {@code -Dlauf.ufer=aus}, {@code -Dlauf.naesse=aus}. */
+    static final boolean UFER = !"aus".equals(System.getProperty("lauf.ufer")), NAESSE = !"aus".equals(System.getProperty("lauf.naesse"));
+
+    /** Seit U9d: die Möwen (null: keine) und ihr Bildteil. */
+    private volatile com.dan.core.szene.Moewen moewen;
+    private volatile com.dan.render.schwimmer.Schwimmerbild moewenbild;
+
+    /** Seit U9d: die Möwen (null: das Gebiet hat keine, {@code bau/moewen.txt}); {@code an} schaltet sie. */
+    public com.dan.core.szene.Moewen moewen() { return moewen; }
+
+    /** Seit U9b: die Leuchtfeuer (null: das Gebiet hat keine, {@code bau/feuer.txt}); {@code an} schaltet sie. */
+    public com.dan.core.szene.Leuchtfeuer leuchtfeuer() { return leuchtfeuer; }
+
+    /**
+     * Seit Sylt 2 U9c: stehen die Strandkörbe? Saison 1. Mai bis 30. September (wie Sylt v1.0, F20 A; die halbe Saison im
+     * April und Oktober zeigt keine), weggeräumt ab Windstärke 8 (17,2 m/s, Sturmwarnung) [G]. {@code -Dlauf.koerbe=an|aus}
+     * hält sie fest.
+     */
+    private boolean koerbeStehen(Instant zeit) {
+        String p = System.getProperty("lauf.koerbe");
+        if (p != null) return !"aus".equalsIgnoreCase(p);
+        if (zeit == null) return true;
+        int m = zeit.atZone(java.time.ZoneOffset.UTC).getMonthValue();
+        if (m < 5 || m > 9) return false;
+        Bild bi = bild;
+        return bi == null || Math.hypot(bi.windU, bi.windV) < 17.2;
+    }
+
+    /** Seit U9b: Zeit der Kennung (s): Echtzeit, oder fest mit {@code -Dlauf.feuer.phase=s} (Standbilder). */
+    private static double feuerZeit() {
+        String p = System.getProperty("lauf.feuer.phase");
+        if (p != null) try { return Double.parseDouble(p); } catch (NumberFormatException e) { /* Echtzeit */ }
+        return System.nanoTime() * 1e-9;
     }
 
     private volatile Stromort stromort;
@@ -2849,6 +2938,97 @@ public final class Buehne implements AutoCloseable {
     public static final double LANG = 0.5;
     private volatile String langesBild;
     private volatile double langesBildS;
+
+    /**
+     * Seit Sylt U5b-2 (Sylt Werkbuch 2, Einbrüche der Bildrate): Bilder ab dieser Dauer (ms) meldet die Bildschleife in der
+     * Ausgabe mit ihren Teilen, dem Stand des Flächenwarts und den längsten Abschnitten der Stoppuhr
+     * ({@code -Dlauf.bildprotokoll=ms}; 0, die Vorgabe: aus), höchstens {@link #BILDPROTOKOLL_JE_S} Zeilen je Sekunde.
+     */
+    public static final double BILDPROTOKOLL_MS = Double.parseDouble(System.getProperty("lauf.bildprotokoll", "0"));
+    public static final int BILDPROTOKOLL_JE_S = 3;
+    private long protokollSekunde;
+    private int protokollZeilen, protokollMehr;
+
+    /**
+     * Seit Sylt U5b-2 ({@code -Dseegang.protokoll=an}): 20 s nach dem Einsetzen einer Fläche einmal die Höhen der Karte
+     * ({@link Flaechenwart#hoehen}) und daneben die Scheitel des Netzes, wie {@code netz.comp} sie zuletzt gerechnet hat: je
+     * Stufe 4σ, Kamm und Tal der Welle am Scheitel (m, nach Auflauf und Tiefe), der mittlere Faktor der Tiefe und der Anteil
+     * nasser Scheitel. Zeigt, ob die Wellen der Fläche im Netz ankommen.
+     */
+    private int netzZaehlBild;
+
+    private void netzProtokoll(Blick b, long n) {
+        // drei Bilder nach den Höhen: die Zähler je Bildpunkt (Wasserbild.zaehlung) – zeichnet das Netz oder der alte Weg?
+        if (netzZaehlBild > 0 && --netzZaehlBild == 0 && wasser != null) {
+            try {
+                long[] r = wasser.zaehlung();
+                wasser.zaehlen = false;
+                if (r != null) System.out.println(String.format(Locale.GERMAN, "Seegangsfläche: Zähler eines Bilds: Netz %d Bildpunkte bis zur Optik (%d Aufrufe in netz.frag, %d mit Fuß, %d Bildpunkte mit B47); alter Weg %d Bildpunkte bis zur Optik (%d Aufrufe, %d im Netz nach der Suche verworfen)",
+                        r[0], r[4], r[5], r[8], r[11], r[10], r[9]));
+            } catch (RuntimeException e) { System.out.println("Seegangsfläche: Zähler nicht lesbar: " + e); }
+        }
+        String s = wart().hoehen(b, n);
+        if (s == null) return;
+        if (wasser != null) { wasser.zaehlen = true; netzZaehlBild = 3; }
+        System.out.println("Seegangsfläche: " + s);
+        try {
+            com.dan.core.gpu.Puffer sc = wasser != null ? wasser.scheitel() : null;
+            int st = Seegangsflaeche.STUFEN, nn = Seegangsflaeche.N;
+            if (sc == null || sc.groesse < 32L * st * nn * nn) { System.out.println("Seegangsfläche: Netz: keine Scheitel"); return; }
+            float[] f = sc.floats(8 * st * nn * nn);
+            StringBuilder sb = new StringBuilder("Seegangsfläche: Scheitel des Netzes; je Stufe 4σ Welle (Kamm, Tal) in m, Faktor der Tiefe, Anteil nass:");
+            for (int l = 0; l < st; l++) {
+                double su = 0, q = 0, mx = -1e9, mn = 1e9, tief = 0, hy = 0, hq = 0;
+                int nass = 0;
+                for (int i = 0; i < nn * nn; i++) {
+                    int o = 8 * (l * nn * nn + i);
+                    double e = f[o + 6], w = f[o + 7], qt = Math.floor(0.5 * w + 1e-3);
+                    su += e; q += e * e; mx = Math.max(mx, e); mn = Math.min(mn, e);
+                    hy += f[o + 1]; hq += (double) f[o + 1] * f[o + 1];
+                    tief += qt / 1000;
+                    if (w - 2 * qt > 0.75) nass++;
+                }
+                double m = su / (nn * nn);
+                double my = hy / (nn * nn);
+                sb.append(String.format(Locale.GERMAN, "  %d: %.2f (%+.2f, %+.2f) %.2f %.0f %%, Höhe zum Auge %.2f ± %.2f", l, 4 * Math.sqrt(Math.max(0, q / (nn * nn) - m * m)), mx, mn, tief / (nn * nn), 100.0 * nass / (nn * nn),
+                        my, Math.sqrt(Math.max(0, hq / (nn * nn) - my * my))));
+            }
+            System.out.println(sb);
+        } catch (RuntimeException e) { System.out.println("Seegangsfläche: Netz nicht lesbar: " + e); }
+    }
+
+    private void bildProtokoll(long n, long nZu, long nAuf, long nWart, long nKarte, long nEnde, long gc0) {
+        double ms = (nEnde - n) / 1e6;
+        if (ms < BILDPROTOKOLL_MS) return;
+        long sek = nEnde / 1_000_000_000L;
+        if (sek != protokollSekunde) {
+            if (protokollMehr > 0) System.out.println("Bühne:  … und " + protokollMehr + " weitere lange Bilder in derselben Sekunde");
+            protokollSekunde = sek;
+            protokollZeilen = 0;
+            protokollMehr = 0;
+        }
+        if (protokollZeilen >= BILDPROTOKOLL_JE_S) { protokollMehr++; return; }
+        protokollZeilen++;
+        StringBuilder sb = new StringBuilder(String.format(java.util.Locale.GERMAN,
+                "Bühne:  [%7.1f s] Bild %.0f ms: vorher %.0f, zu %.0f (%s), Auflagen %.0f, Wart %.0f, Karte %.0f, Speicherbereinigung %d ms",
+                java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime() / 1e3, ms, (nZu - n) / 1e6, (nAuf - nZu) / 1e6,
+                bild != null ? Bild.teileText(bild.zuTeile) : "–", (nWart - nAuf) / 1e6, (nKarte - nWart) / 1e6, (nEnde - nKarte) / 1e6, gcMs() - gc0));
+        Flaechenwart fw = flaechenwart;
+        if (fw != null) sb.append("; Wart: ").append(fw.stand());
+        Auflauf au = fw != null ? fw.auflauf : null;
+        if (au != null && nKarte - nWart > 20_000_000L)
+            sb.append("; Auflauf: ").append(au.aktiv() ? String.format(java.util.Locale.GERMAN, "aktiv, Spiegel am Rand %+.2f m NHN, Ruhewasser %+.2f m NHN", au.wasserstand(), au.lage()[4]) : au.bericht);
+        if (stoppuhr != null) {
+            List<String> ab = stoppuhr.abschnitte();
+            double summe = 0;
+            for (String a : ab) summe += stoppuhr.letzte(a);
+            ab.sort((x, y) -> Double.compare(stoppuhr.letzte(y), stoppuhr.letzte(x)));
+            sb.append(String.format(java.util.Locale.GERMAN, "; Stoppuhr der Karte zuletzt %.0f ms: ", summe));
+            for (int i = 0; i < Math.min(6, ab.size()); i++)
+                sb.append(i > 0 ? ", " : "").append(ab.get(i)).append(String.format(java.util.Locale.GERMAN, " %.1f", stoppuhr.letzte(ab.get(i))));
+        }
+        System.out.println(sb);
+    }
     private int gpuNach = -1;
     private String langText;
 

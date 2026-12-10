@@ -451,7 +451,12 @@ public final class NahfeldKarte implements AutoCloseable {
     }
 
     @Override public void close() {
-        g.ruhe();
+        // Seit Sylt U5b-2 (Sylt Werkbuch 2, Läufe U5d–U5f): auf dem Gerät der Anwendung kein g.ruhe() mehr. Jede Arbeit dieser
+        // Karte geht über g.rechnen.einmal und ist beim Schließen fertig; Puffer und Kernel gehören nur ihr. vkDeviceWaitIdle
+        // wartete dagegen auf das ganze Gerät, während die Bildschleife weiter abschickt: in Echtzeit stand der Bau der
+        // Seegangsfläche nach jedem Anlauf bis über 100 s (Oktober-Sturm vor Kampen, 25 Bilder/s), die Fläche kam nach
+        // 3 min noch nicht ins Bild.
+        if (eigenesGeraet) g.ruhe();
         for (Kernel k : new Kernel[] {kVor, kBeugA, kGlatt, kBeugS, kTempo, kAus, kQuell, kBind, kVersch, kEins}) k.close();
         for (Puffer p : new Puffer[] {werte, zelle, band, winkel, bin, tempo, beug, glatt, eA, eB, rand, aus, rate, neue, ziel, nachQ}) p.close();
         if (eigenesGeraet) g.close();

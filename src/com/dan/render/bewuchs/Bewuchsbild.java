@@ -276,7 +276,7 @@ public final class Bewuchsbild implements Bildteil {
     public final int[] bueschelJeArt = new int[32];
 
     static boolean grasArt(int art) {
-        return art == Gestalt.FENNE || art == Gestalt.SALZWIESE || art == Gestalt.DEICH || art == Gestalt.WARFT || art == Gestalt.GRASWEG
+        return art == Gestalt.FENNE || art == Gestalt.DUENE || art == Gestalt.SALZWIESE || art == Gestalt.DEICH || art == Gestalt.WARFT || art == Gestalt.GRASWEG
                 || art >= com.dan.core.szene.Zonen.ART_PIONIER && art <= com.dan.core.szene.Zonen.ART_FENNE_UNTEN;
     }
 
@@ -310,6 +310,7 @@ public final class Bewuchsbild implements Bildteil {
                     if (w == null) continue;
                     int art = zonenAn ? w[0] : com.dan.core.szene.Zonen.ohneZone(w[0]);
                     if (!grasArt(art)) continue;
+                    if (art == Gestalt.DUENE && zufall((int) h, 14) < 0.4) continue;   // seit Sylt U6a: Strandhafer in Horsten, Sand dazwischen [G]
                     float y = halmGelaende.hoehe(ost, nord, 1);
                     if (Float.isNaN(y)) continue;
                     double[] alb = halmBoden.pixel(ost, nord);

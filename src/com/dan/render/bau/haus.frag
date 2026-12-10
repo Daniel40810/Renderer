@@ -95,7 +95,10 @@ void main() {
     float h = max(0.5, vRel.y + augeLo.w);
     vec3 a, Le = vec3(0.0);
     float glas = 0.0;
-    if (vArt.x == 0) {
+    if (vArt.x == 6) {
+        // ---- seit Sylt U7a: die Wand eines Kliffs; Albedo je Scheitel (Schritt kliff der Aufbereitung, wie com.dan.cliff)
+        a = max(vUv.xyz, vec3(0.0));
+    } else if (vArt.x == 0) {
         // ---- Wand: Backstein im Läuferverband (NF 240 × 71 mm, Fuge 10 mm [G]); Mittel = Albedo der Wand
         vec3 mittel = hs.wand.rgb, fuge = vec3(0.20, 0.19, 0.17);
         const float FUGE = 1.0 - (0.24 * 0.073) / (0.25 * 0.0833);

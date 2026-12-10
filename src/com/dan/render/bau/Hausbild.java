@@ -52,6 +52,8 @@ public final class Hausbild implements Bildteil {
     /** Seit K1 der Kosten (Seegang Werkbuch 129): die Abbildungen der Schattenkarten als double (je Karte 16, Spalten, Raum relativ zum Auge) – für Teile, die vor dem Zeichnen prüfen, ob sie in einer Karte liegen. */
     public static final String KASKADEN_WERTE = "Bau/Kaskaden";
     public static final int KASKADEN = 3;
+    /** Seit Sylt U7a: Ablage der Wand eines Kliffs im Ordner bau (Schritt kliff der Aufbereitung). */
+    public static final String KLIFF_DATEI = "kliff.bin";
     /** Kopf (Byte) und Schattenwerte (Byte), wie bau.glsl und bauschatten.glsl. */
     static final int KOPF = 64 + 3 * 16, WERTE = KASKADEN * 64 + 4 * 16;
 
@@ -92,6 +94,11 @@ public final class Hausbild implements Bildteil {
     public volatile double pfahlWeite = 400;
     /** Gruppen der Pfähle im letzten Bild (für Prüfungen). */
     public volatile int pfahlGezeichnet;
+    /** Seit Sylt U9c: die Strandkörbe (Gruppe „Strandkörbe“ aus bau/kliff.bin) zeigen; die Bühne schaltet nach Saison und Wind. */
+    public volatile boolean koerbeAn = true;
+    /** Seit U9c: Scheitel der Strandkörbe [korbVon, korbBis) (beide 0: keine). */
+    private int korbVon, korbBis;
+
     /** Seit P12b: die Körper der Gestalt (Lahnungen, Buhnen, Anleger) zeigen. */
     /** Seit P12b: in so vielen Kaskaden des Schattens (von der nächsten an) werfen die Körper Schatten. */
     public static final int KOERPER_KASKADEN = 2;
@@ -104,9 +111,13 @@ public final class Hausbild implements Bildteil {
      */
     public static Hausbild aus(Geraet g, Konto konto, File gebiet) throws IOException {
         Bauten b = Bauten.lies(new File(gebiet, "bau")), k = Bauten.lies(new File(gebiet, "bau"), Bauten.KOERPER);
-        Bauten alle = Bauten.zusammen(b, k);
+        // seit Sylt U7a: die Wand eines Kliffs (bau/kliff.bin) gleich hinter den Häusern – sie zählt zu ihnen (Schalter,
+        // Schatten in allen Karten); die Körper der Gestalt mit den Pfählen bleiben am Ende
+        Bauten kl = "aus".equals(System.getProperty("lauf.kliff")) ? null : Bauten.lies(new File(gebiet, "bau"), KLIFF_DATEI);
+        Bauten vorn = Bauten.zusammen(b, kl);
+        Bauten alle = Bauten.zusammen(vorn, k);
         if (alle == null || alle.scheitelZahl() == 0) return null;
-        return new Hausbild(g, konto, alle, 2048, b == null ? 0 : b.scheitelZahl());
+        return new Hausbild(g, konto, alle, 2048, vorn == null ? 0 : vorn.scheitelZahl());
     }
 
     public Hausbild(Geraet g, Konto konto, Bauten bauten, int n) { this(g, konto, bauten, n, bauten.scheitelZahl()); }
@@ -128,6 +139,8 @@ public final class Hausbild implements Bildteil {
             }
         this.pfahlErster = pe;
         this.pfahlGruppen = pg.toArray(new float[0][]);
+        for (Bauten.Gebaeude b : bauten.gebaeude)
+            if ("Strandkörbe".equals(b.kennung) && b.erster + b.scheitel <= nHaeuser) { korbVon = b.erster; korbBis = b.erster + b.scheitel; }
         scheitel = Puffer.speicher(g, konto, "Häuser, Scheitel", 4L * bauten.scheitel.length);
         scheitel.schreibe(bauten.scheitel);
         float[] h = new float[12 * bauten.gebaeude.size()];
@@ -193,7 +206,7 @@ public final class Hausbild implements Bildteil {
         int von = an ? 0 : zahlHaeuser, bis = koerperAn ? zahl : zahlHaeuser;
         if (bis <= von) return l;
         int ende = Math.min(bis, pfahlErster);
-        if (ende > von) l.add(new int[] {von, ende - von});
+        l.addAll(ohneKoerbe(von, ende));
         if (koerperAn) {
             double[] auge = auge(b);
             for (float[] q : pfahlGruppen) {
@@ -209,6 +222,16 @@ public final class Hausbild implements Bildteil {
         float[] z = new float[bauten.gebaeude.size()];
         for (int i = 0; i < z.length; i++) z[i] = (float) zufall(bauten.gebaeude.get(i).kennung + "#" + i);
         return z;
+    }
+
+    /** Seit U9c: [von, ende) ohne die Strandkörbe, wenn sie aus sind – ein oder zwei Bereiche {erster, Zahl}. */
+    private List<int[]> ohneKoerbe(int von, int ende) {
+        List<int[]> l = new ArrayList<>(2);
+        if (ende <= von) return l;
+        if (koerbeAn || korbBis <= korbVon || korbBis <= von || korbVon >= ende) { l.add(new int[] {von, ende - von}); return l; }
+        if (korbVon > von) l.add(new int[] {von, korbVon - von});
+        if (ende > korbBis) l.add(new int[] {korbBis, ende - korbBis});
+        return l;
     }
 
     /** Lage des Auges im Raum der Bauten (x = Ost − e0, y = Höhe, z = n0 − Nord), in double. */
@@ -297,7 +320,7 @@ public final class Hausbild implements Bildteil {
                         // Pfähle von 12 cm und ihre Schatten nicht aufzulösen
                         ByteBuffer pk = push.slice(64 * k, 64).order(ByteOrder.nativeOrder());
                         int ende = k < KOERPER_KASKADEN ? Math.min(bis, pfahlErster) : Math.min(bis, zahlHaeuser);
-                        if (ende > von) zSchatten.zeichne(c, satzS, pk, ende - von, 1, von);
+                        for (int[] r : ohneKoerbe(von, ende)) zSchatten.zeichne(c, satzS, pk, r[1], 1, r[0]);
                         if (k == 0) for (int[] r : nah) zSchatten.zeichne(c, satzS, pk, r[1], 1, r[0]);   // Pfähle nur in der nächsten Kaskade
                     }
                 }
@@ -312,7 +335,7 @@ public final class Hausbild implements Bildteil {
                 Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, scheitel, haeuser, kopf, hw, licht, werte, wetW), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, schatten, wetK)),
                 c -> {
                     int ende = Math.min(bis, pfahlErster);
-                    if (ende > von) zHaus.zeichne(c, satz, null, ende - von, 1, von);
+                    for (int[] r : ohneKoerbe(von, ende)) zHaus.zeichne(c, satz, null, r[1], 1, r[0]);
                     for (int[] r : nah) zHaus.zeichne(c, satz, null, r[1], 1, r[0]);
                 });
         if (l != null) {

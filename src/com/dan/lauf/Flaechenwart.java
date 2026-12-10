@@ -114,6 +114,66 @@ public final class Flaechenwart implements AutoCloseable {
     private boolean gefuehrt;
     private volatile int rundenJeStueck = RUNDEN_JE_BILD;
 
+    /**
+     * Seit Sylt U5b-2 (Sylt Werkbuch 2, Einbrüche der Bildrate): mit {@code -Dseegang.protokoll=an} meldet der Wart Beginn und
+     * Ende jedes Baus und jeden Wechsel in der Ausgabe (mit der Zeit seit dem Start der JVM). Vorgabe aus.
+     */
+    public static final boolean PROTOKOLL = "an".equalsIgnoreCase(System.getProperty("seegang.protokoll", "aus"));
+    // seit Sylt U5b-2: wo der Bau steht (0 keiner, 1 Bau, 2 Anlauf grob, 3 Anlauf fein, 4 Phasenfelder und Clipmap), für stand()
+    private volatile int bauStufe, anlaufNr, anlaufRunden;
+    private volatile double letztStueckMs, letztKarteMs, bauMsMax;
+    private int bauStuecke0, bauRunden0;
+    private double bauMs0;
+
+    /** Seit Sylt U5b-2 (Protokoll): ab dieser Uhrzeit (ns) meldet {@link #hoehen} einmal die Höhen der gezeigten Fläche; 0: nichts fällig. */
+    private long hoehenAb;
+
+    /**
+     * Seit Sylt U5b-2 ({@code -Dseegang.protokoll=an}): 20 s nach dem Einsetzen einer Fläche einmal ihre Höhen, wie die Karte
+     * sie dem Netz gibt – je Stufe 4σ, höchster Kamm und tiefstes Tal von η (m), dazu das Gewicht des Nahfelds und das
+     * Fernfeld am Auge. Liest die Clipmap von der Karte zurück (einmal je Fläche). null: nichts fällig.
+     */
+    public synchronized String hoehen(Blick b, long jetztNs) {
+        if (!PROTOKOLL || hoehenAb == 0 || jetztNs < hoehenAb || aktiv == null) return null;
+        hoehenAb = 0;
+        com.dan.render.seegang.SeegangKarte k = aktiv.karte;
+        StringBuilder sb = new StringBuilder(String.format(java.util.Locale.GERMAN, "Höhen der Karte bei t = %.0f s, Gewicht des Nahfelds %.2f", tJetzt, k.nahGewicht));
+        try {
+            if (aktiv.oberflaeche.fernfeld != null) {
+                double[] w = aktiv.oberflaeche.fernfeld.werte(b.ost, b.nord);
+                sb.append(String.format(java.util.Locale.GERMAN, ", Fernfeld am Auge Hs %.2f m, Tp %.1f s", w[0], w[1]));
+            }
+            sb.append("; je Stufe 4σ η (Kamm, Tal) in m:");
+            int n = k.n;
+            for (int l = 0; l < k.stufen; l++) {
+                float[] v = k.verschiebung(l);
+                double su = 0, q = 0, mx = -1e9, mn = 1e9;
+                for (int i = 0; i < n * n; i++) { double e = v[4 * i + 2]; su += e; q += e * e; mx = Math.max(mx, e); mn = Math.min(mn, e); }
+                double m = su / (n * n);
+                sb.append(String.format(java.util.Locale.GERMAN, "  %d: %.2f (%+.2f, %+.2f)", l, 4 * Math.sqrt(Math.max(0, q / (n * n) - m * m)), mx, mn));
+            }
+        } catch (RuntimeException e) { sb.append(" – nicht lesbar: ").append(e); }
+        return sb.toString();
+    }
+
+    private static void melde(String text) {
+        System.out.printf(java.util.Locale.GERMAN, "Seegangsfläche: [%7.1f s] %s%n", java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime() / 1e3, text);
+    }
+
+    /**
+     * Seit Sylt U5b-2: der Stand des Warts in einer Zeile, für das Bildprotokoll der Bühne ({@code -Dlauf.bildprotokoll}) – ob
+     * eine Fläche steht, ob sie wechselt, und wo der Bau gerade ist (im Anlauf mit Runde, Dauer des letzten Stücks im Faden des
+     * Baus und davon die Zeit vom Abschicken bis fertig auf der Karte).
+     */
+    public synchronized String stand() {
+        final String[] st = {"kein Bau", "Bau (Nahfeld lesen, Karte anlegen)", "Anlauf grob", "Anlauf fein, daneben Phasenfeld grob", "Phasenfelder, Reflexion, Clipmap"};
+        final String[] ph = {"", ", blendet aus", ", blendet ein", ", Wechsel steht an"};
+        int s = Math.max(0, Math.min(4, bauStufe));
+        StringBuilder sb = new StringBuilder(aktiv != null ? "Fläche steht" : "keine Fläche").append(ph[Math.max(0, Math.min(3, phase))]).append("; ").append(st[s]);
+        if (s == 2 || s == 3) sb.append(String.format(java.util.Locale.GERMAN, ", Runde %d, letztes Stück %.0f ms, davon Karte %.0f ms", anlaufRunden, letztStueckMs, letztKarteMs));
+        return sb.toString();
+    }
+
     // seit S3d-2 (SF39 A): Zeitraffer und Dauer der Baue auf der Uhr der Bildschleife
     private double tVor = Double.NaN, raffer;
     private long nsVor, bauStartUhr;
@@ -436,6 +496,11 @@ public final class Flaechenwart implements AutoCloseable {
             phase = 3;
             double d = (jetztNs - bauStartUhr) * 1e-9;                      // seit S3d-2: Dauer auf der Uhr der Bildschleife
             if (bauOhneFlaeche) dauerOhne = d; else dauerMit = d;
+            if (PROTOKOLL) {
+                int bs = stuecke - bauStuecke0;
+                melde(String.format(java.util.Locale.GERMAN, "Bau %d fertig nach %.1f s auf der Uhr der Bildschleife, Zeitraffer gemessen %.1f; %d Stücke mit %d Runden, im Mittel %.0f ms, längstes %.0f ms; %s",
+                        baue, d, raffer, bs, runden - bauRunden0, bs > 0 ? (stueckMsSumme - bauMs0) / bs : 0, bauMsMax, bericht));
+            }
         }
         else if (phase == 3) {
             if (n == null) phase = 0;
@@ -497,9 +562,11 @@ public final class Flaechenwart implements AutoCloseable {
 
     private void einsetzen(Seegangsflaeche n, long jetztNs) {
         aktiv = n;
+        hoehenAb = jetztNs + 20_000_000_000L;                             // seit Sylt U5b-2: Protokoll der Höhen
         aktivOst = neuOst; aktivNord = neuNord; aktivRichtung = neuRichtung; aktivZeit = neuZeit;
         neu = null;
         n.karte.nahGewicht = 0f;
+        if (PROTOKOLL) melde(String.format(java.util.Locale.GERMAN, "neue Fläche eingesetzt (gebaut für t = %.0f s, Bild bei t = %.0f s), blendet ein", neuZeit, tJetzt));
         n.bild.zeitQuelle = () -> tJetzt;
         n.bild.schaum = schaumfeld();                                     // seit S4a: der Schaum bleibt über den Wechsel
         n.bild.suche = gischtsuche();                                     // seit S5b-2: die Gischt aus den Walzen
@@ -559,6 +626,11 @@ public final class Flaechenwart implements AutoCloseable {
         final List<Seegangsnetz> nz = netze;
         final double[] km = koerperMitte != null && (!auge || koerperAnlass(t)) ? koerperMitte.clone() : null;   // seit S7d4: die Körperfläche im selben Faden
         if (auge) bauStart = System.nanoTime();
+        if (PROTOKOLL) melde(String.format(java.util.Locale.GERMAN, "Bau beginnt %s, Bild bei t = %.0f s, Ziel t = %.0f s (%+.0f s), erwartete Dauer %.1f s, Zeitraffer %.1f",
+                bauOhneFlaeche ? "ohne Fläche" : "mit Fläche", ts, t, t - ts, dDieser, raffer));
+        anlaufNr = 0;
+        bauStuecke0 = stuecke; bauRunden0 = runden; bauMs0 = stueckMsSumme; bauMsMax = 0;   // seit Sylt U5b-2: für die Meldung je Bau
+        bauStufe = 1;
         Thread th = new Thread(() -> {
             try {
                 if (auge) {
@@ -590,6 +662,9 @@ public final class Flaechenwart implements AutoCloseable {
                 // abgebrochen
             } catch (Throwable e) {
                 if (!abbrechen) fehler = "Seegangsfläche: " + e;              // seit S3d-3: ein verworfener Bau ist kein Fehler
+                if (PROTOKOLL && !abbrechen) melde("Bau gescheitert: " + e);
+            } finally {
+                bauStufe = 0;
             }
         }, "Seegangsfläche");
         th.setDaemon(true);
@@ -632,6 +707,8 @@ public final class Flaechenwart implements AutoCloseable {
     /** Der Takt des Anlaufs im Faden des Baus: je Bild ein Stück zu {@link #rundenJeStueck} Runden (seit S3d-2 fest, SF38 A). */
     private void anlauf(NahfeldKarte.Anlauf an) throws InterruptedException {
         final int z = rundenJeStueck;
+        final int nr = ++anlaufNr;                                           // seit Sylt U5b-2: grob, dann fein (Körperfläche ebenso)
+        bauStufe = nr % 2 == 1 ? 2 : 3;
         while (true) {
             takt.acquire();
             if (abbrechen) throw new InterruptedException();
@@ -644,7 +721,11 @@ public final class Flaechenwart implements AutoCloseable {
             runden += r;
             stueckMsSumme += ms;
             stueckMsMax = Math.max(stueckMsMax, ms);
-            if (fertig) return;
+            anlaufRunden = an.runden();
+            letztStueckMs = ms;
+            bauMsMax = Math.max(bauMsMax, ms);
+            letztKarteMs = an.zeitNs() / 1e6;
+            if (fertig) { bauStufe = nr % 2 == 1 ? 1 : 4; return; }
         }
     }
 

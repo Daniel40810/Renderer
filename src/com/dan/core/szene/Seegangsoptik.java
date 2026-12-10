@@ -213,6 +213,8 @@ public final class Seegangsoptik {
      * Zeitpunkt 18,7–26,2 W/m², Median 22,7. Bis P13b galt {@link #D_VOLL} = 20 [G].
      */
     public static final double D_KAL = 22.7;
+    /** Seit Sylt 2 U5b: größte Bedeckung der Schaumköpfe [G: Monahan und Callaghan, im Sturm 0,2–0,4]; wie seegang.glsl. */
+    public static final double W_MAX = 0.35;
     /** Brechen nach McCowan: H &gt; γ h [Literatur]. */
     public static final double GAMMA = 0.78;
     /** Weißwasser hinter dem Kamm: Proben eine halbe und anderthalb Perioden zurück, Abklingen 1/e nach zwei Perioden [G]. */

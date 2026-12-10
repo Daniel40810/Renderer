@@ -303,10 +303,13 @@ float seeRauschN(vec2 q) {
 
 // Schaumköpfe (F161 A, Seegangsoptik.schaum): Bedeckung W = diss / D_KAL; Lage über der Schwelle von X = ζ/√m0 + Muster;
 // was der Bildpunkt nicht auflöst, als Wahrscheinlichkeit (im Mittel W, auch in der Ferne: A35). zLin: lineare Höhe am Ort.
+// Seit Sylt 2 U5b: größte Bedeckung der Schaumköpfe [G: Monahan und Callaghan, im Sturm 0,2–0,4]; wie Seegangsoptik.W_MAX.
+const float W_MAX = 0.35;
 float schaumKoepfe(vec2 p, float fuss, float w[6], float zLin, vec3 m) {
-    float W = clamp(w[5] / see.z, 0.0, 1.0);
+    // seit Sylt 2 U5b: höchstens W_MAX bedeckt. In der Brandungszone steigt diss über D_KAL (Brechen am Grund, nicht
+    // Schaumköpfe); die Bedeckung lief dort auf 1 und das Flachwasser lag als weiße Fläche. Die Walzen zeigt seeBrechen.
+    float W = clamp(w[5] / see.z, 0.0, W_MAX);
     if (W <= 0.0) return 0.0;
-    if (W >= 1.0) return 1.0;
     // A35 (Lauf C4, Datei 103): das Muster treibt mit 1 m/s in EINER Richtung für das ganze Bild (Wind). Bis P13b trieb es
     // mit der örtlichen Laufrichtung d über die Zeit mod 4096 s: q = Ort − d · t. Ändert sich d über 100 m um 1°, schiebt das
     // bei t ≈ 4 000 s das Muster um rund 70 m – es wird gestreckt und geschert, daraus die langen, harten Streifen.

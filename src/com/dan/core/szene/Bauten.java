@@ -38,6 +38,8 @@ public final class Bauten {
     public static final int VERSION = 1, FLOATS = 12;
     /** Art eines Dreiecks. Seit P12b dazu die Körper der Gestalt (F133 A): Holz (Pfähle, Stege), Stein (Buhnen), Beton (Anleger), Buschwerk (Lahnungen). */
     public static final int WAND = 0, DACH = 1, HOLZ = 2, STEIN = 3, BETON = 4, BUSCH = 5;
+    /** Seit Sylt U7a: die Wand eines Kliffs ({@code bau/kliff.bin}); u, v, w sind die Albedo (linear) je Scheitel. */
+    public static final int KLIFF = 6;
     /** Dachart (F126 A, Daniel 19.11.: „grundsätzlich rote Backsteinbauten mit Reetdach“). */
     public static final int REET = 0, ZIEGEL = 1, FLACH = 2;
     public static final String[] DACHART = {"Reet", "Ziegel", "flach"};

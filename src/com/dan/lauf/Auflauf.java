@@ -169,6 +169,13 @@ public final class Auflauf implements Seegangbild.Anhang, AutoCloseable {
     private Swash swash;
     /** Lage des Rechtecks: Wasserlinie (UTM), Richtung landwärts, Ruhewasser, Neigung, Auflauf (m), landwärts (m). */
     private double pOst = Double.NaN, pNord, xOst, xNord, bezug, neigung, rSchaetzung, land;
+    /**
+     * Seit Sylt U5b-2 (Sylt Werkbuch 2, Lauf U5d): der Spiegel am seeseitigen Rand ({@link #wasserstand}) beim Setzen. Neu
+     * gesetzt wird nach der Tide, wenn er sich davon um {@link #NEU_PEGEL} entfernt. Bis dahin galt der Abstand zum Ruhewasser
+     * neben der Wasserlinie ({@code bezug}): Liegt der Spiegel dort im Sturm durch den Brandungsstau schon beim Setzen um mehr
+     * als {@link #NEU_PEGEL} über dem am seeseitigen Rand, setzte jedes Bild neu.
+     */
+    private double pegelSetz = Double.NaN;
     private double setzOst = Double.NaN, setzNord, setzRichtung, setzZeit;
     private double tVor = Double.NaN, vSchaetzung, drehung, landAb;
     private boolean abP, kroneHinter;
@@ -224,7 +231,7 @@ public final class Auflauf implements Seegangbild.Anhang, AutoCloseable {
         boolean neu = Double.isNaN(setzOst) || Math.hypot(b.ost - setzOst, b.nord - setzNord) > WEG_M
                 || Math.abs(Math.IEEEremainder(b.richtung - setzRichtung, 360)) > DREHUNG_GRAD
                 || swash == null && Math.abs(t - setzZeit) > NEU_VERSUCH_S
-                || swash != null && !watt && Math.abs(wasserstand() - bezug) > NEU_PEGEL
+                || swash != null && !watt && Math.abs(wasserstand() - pegelSetz) > NEU_PEGEL   // seit Sylt U5b-2: gegen den Spiegel beim Setzen
                 || swash != null && watt && frontRaus();                           // seit 0.11: Flutkante
         if (neu)
             try {
@@ -462,6 +469,7 @@ public final class Auflauf implements Seegangbild.Anhang, AutoCloseable {
         bildGilt = false;
         karte.hoch();
         swash = s;
+        pegelSetz = wasserstand();                                                // seit Sylt U5b-2 (s. pegelSetz)
         if (randwelle == null) randwelle = new Randwelle(g, konto, 1024, ZIELE);
         // Punkte der Synthese: W über die ganze Länge (0 … npW − 1, wie bisher), dann S und N über ihren Seeteil (seit 0.4)
         int npW = (int) Math.ceil(NY * dx / PUNKT_ABSTAND) + 1;
