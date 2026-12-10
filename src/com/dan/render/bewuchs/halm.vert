@@ -35,6 +35,8 @@ void main() {
     if (art == 7) { hoch = mix(0.08, 0.15, s); breit = 0.005; }
     if (art == 8) { hoch = mix(0.15, 0.30, s); breit = 0.006; }
     if (art == 9) { hoch = mix(0.04, 0.08, s) * 1.5; breit = 0.005; }
+    // seit Sylt 2 U6a: Strandhafer der Weißdüne (Art 14), Horste 0,6–1 m, schmale eingerollte Blätter [G]
+    if (art == 14) { hoch = 0.85; breit = 0.004; }
     hoch *= 0.6 + 0.8 * h1(sd + 1.0);
     // Übergang: weit weg kürzer, bis 0
     vec3 r0 = rel(b.p.xyz);
@@ -71,6 +73,8 @@ void main() {
     if (art == 6 && tag > 240.0 && tag < 335.0) alb = mix(alb, vec3(0.20, 0.05, 0.04), smoothstep(240.0, 270.0, tag) * (1.0 - smoothstep(320.0, 335.0, tag)));
     if (art == 7 && fleck > 0.75 && t > 0.6) alb = mix(alb, vec3(0.20, 0.12, 0.30), smoothstep(185.0, 200.0, tag) * (1.0 - smoothstep(240.0, 255.0, tag)));
     if (art >= 6 && art <= 9) alb = mix(alb, alb * vec3(1.15, 1.05, 0.75), 1.0 - s);
+    // Strandhafer graugrün, die Spitzen strohig; im Winter mehr Stroh [G]
+    if (art == 14) alb = mix(mix(vec3(0.16, 0.20, 0.13), vec3(0.32, 0.29, 0.19), t * t), vec3(0.30, 0.27, 0.18), 0.35 * (1.0 - s));
     vec3 ton = mix(vec3(0.75), vec3(1.2, 1.15, 0.95), t);
     vCol = alb * ton;
     vTeil = 1.0;

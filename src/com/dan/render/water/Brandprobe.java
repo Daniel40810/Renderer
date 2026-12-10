@@ -66,7 +66,7 @@ public final class Brandprobe {
             r[8 * i + 3] = q[2];
             r[8 * i + 4] = a[Seegangsoptik.LANG];
             r[8 * i + 5] = a[Seegangsoptik.LANG + 1];
-            r[8 * i + 6] = Math.min(1, Math.max(0, v[5] / Seegangsoptik.D_KAL));
+            r[8 * i + 6] = Math.min(Seegangsoptik.W_MAX, Math.max(0, v[5] / Seegangsoptik.D_KAL));   // seit Sylt 2 U5b
             r[8 * i + 7] = 1;
         }
         return r;

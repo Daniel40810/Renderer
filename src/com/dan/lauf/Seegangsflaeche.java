@@ -57,6 +57,58 @@ public final class Seegangsflaeche implements AutoCloseable {
      */
     public static volatile boolean REFLEXION = !"aus".equalsIgnoreCase(System.getProperty("seegang.reflexion", "an"));
 
+    /**
+     * Seit Sylt U5b-2 (Sylt Werkbuch 2, Lauf U5d): so viele Fäden rechnen einen Bau im Takt der Anwendung auf dem Prozessor
+     * (Nahfelder aus dem Archiv, Phasenfelder, Wände der Reflexion) – ein eigenes Becken mit der niedrigsten Priorität statt
+     * des gemeinsamen [G]. Im gemeinsamen Becken belegten die Phasenfelder alle Kerne: im Oktober-Sturm vor Kampen fiel die
+     * Bildschleife dabei zweimal je Bau für 4 bis 7 s von 23 auf 6–7 Bilder/s (das grobe Phasenfeld 6,8–8,8 s neben dem feinen
+     * Anlauf, das feine 5,7–6,8 s danach). Vorgabe: die Hälfte der Kerne weniger einen, mindestens 2;
+     * {@code -Dseegang.bau.faeden=0}: wie vorher. Ohne Takt (Standbild, Prüfungen) rechnet der Bau wie vorher im gemeinsamen
+     * Becken. Die Rechnung ist dieselbe, nur die Zahl der Fäden ist anders.
+     */
+    public static final int BAU_FAEDEN = Integer.getInteger("seegang.bau.faeden", Math.max(2, Runtime.getRuntime().availableProcessors() / 2 - 1));
+    private static java.util.concurrent.ForkJoinPool becken;
+
+    private static synchronized java.util.concurrent.ForkJoinPool becken() {
+        if (becken == null)
+            becken = new java.util.concurrent.ForkJoinPool(BAU_FAEDEN, pool -> {
+                java.util.concurrent.ForkJoinWorkerThread th = java.util.concurrent.ForkJoinPool.defaultForkJoinWorkerThreadFactory.newThread(pool);
+                th.setName("Seegangsfläche, Rechnen " + th.getPoolIndex());
+                th.setPriority(Thread.MIN_PRIORITY);
+                return th;
+            }, null, false);
+        return becken;
+    }
+
+    /** Seit Sylt U5b-2: eine Rechnung des Baus; mit {@code eigen} im eigenen Becken ({@link #BAU_FAEDEN}), sonst hier. */
+    private interface Rechnung<T> { T rechne() throws Exception; }
+
+    private static <T> T rechne(boolean eigen, Rechnung<T> r) throws IOException, InterruptedException {
+        try {
+            if (!eigen || BAU_FAEDEN <= 0) return r.rechne();
+            return becken().submit((java.util.concurrent.Callable<T>) r::rechne).get();
+        } catch (java.util.concurrent.ExecutionException e) {
+            Throwable c = e.getCause();
+            if (c instanceof IOException io) throw io;
+            if (c instanceof RuntimeException re) throw re;
+            if (c instanceof Error er) throw er;
+            throw new IllegalStateException(c);
+        } catch (IOException | InterruptedException | RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Seit Sylt U5b-2 (Lauf U5d): der Anfang des Anlaufs. {@code ziel} (Vorgabe): das grobe Nahfeld beginnt mit dem Spektrum
+     * von G3w je Zelle ({@link Nahfeld#setze}, dasselbe Ziel wie Rand und Bindung), das feine mit dem angelaufenen groben
+     * ({@link Nahfeld#varianzBei}); {@code -Dseegang.anlauf.start=null}: beide leer wie bis dahin. Der Anlauf endet an
+     * derselben Toleranz; im Oktober-Sturm vor Kampen (Software-Vulkan, Am Kliff) nach 128 und 128 statt 176 und 176 Runden,
+     * Hs im Mittel der groben Stufe gleich (1,832 m).
+     */
+    public static volatile boolean ANLAUF_AUS_ZIEL = !"null".equalsIgnoreCase(System.getProperty("seegang.anlauf.start", "ziel"));
+
     /** Der Bildteil; seit S7d4 null für die Körperfläche ({@link #baueKoerper}). */
     public final Seegangbild bild;
     public final SeegangKarte karte;
@@ -141,20 +193,31 @@ public final class Seegangsflaeche implements AutoCloseable {
         int[] runden = new int[2];
         float[][] senkenF = new float[1][], senkenG = new float[1][];
         double tBau, tAnlauf, tPhase;
-        java.util.concurrent.FutureTask<Object[]> grobPhase;
+        java.util.concurrent.Future<Object[]> grobPhase;
+        final boolean eigen = takt != null;                                  // seit Sylt U5b-2: im Takt der Anwendung im eigenen Becken
         double ox, oy;
         double[] om, ri;
         Reflexion rf;
         try (Nahfeldquelle q = new Nahfeldquelle(gebiet, archiv)) {
             long a0 = System.nanoTime();
-            grob = q.baue(Nahfeldquelle.GROB, b.ost + VOR_GROB * ex, b.nord + VOR_GROB * ey, t);
-            Nahfeld.Ziel zg = q.ziel(grob, t);
-            // das feine Gitter ganz im groben, mit Abstand für dessen Rand
-            Nahfeldquelle.Stufe sf = Nahfeldquelle.FEIN;
-            double halb = 0.5 * sf.n() * sf.zelle(), rand = 10 * Nahfeldquelle.GROB.zelle();
-            fo = Math.max(grob.x0 + rand + halb, Math.min(grob.x0 + grob.nx * grob.dx - rand - halb, fo));
-            fn = Math.max(grob.y0 + rand + halb, Math.min(grob.y0 + grob.ny * grob.dx - rand - halb, fn));
-            nf = q.baue(sf, fo, fn, t);
+            final double foVor = fo, fnVor = fn;
+            final Nahfeldquelle.Stufe sf = Nahfeldquelle.FEIN;
+            // seit Sylt U5b-2: die Nahfelder (Lesen aus dem Archiv, Zellen und Stützstellen) im Becken des Baus
+            Object[] nahfelder = rechne(eigen, () -> {
+                Nahfeld gb = q.baue(Nahfeldquelle.GROB, b.ost + VOR_GROB * ex, b.nord + VOR_GROB * ey, t);
+                Nahfeld.Ziel z = q.ziel(gb, t);
+                if (ANLAUF_AUS_ZIEL) gb.setze(z);                             // seit Sylt U5b-2: der Anlauf beginnt mit dem Spektrum von G3w
+                // das feine Gitter ganz im groben, mit Abstand für dessen Rand
+                double halb = 0.5 * sf.n() * sf.zelle(), rand = 10 * Nahfeldquelle.GROB.zelle();
+                double o1 = Math.max(gb.x0 + rand + halb, Math.min(gb.x0 + gb.nx * gb.dx - rand - halb, foVor));
+                double n1 = Math.max(gb.y0 + rand + halb, Math.min(gb.y0 + gb.ny * gb.dx - rand - halb, fnVor));
+                return new Object[] {gb, z, q.baue(sf, o1, n1, t), o1, n1};
+            });
+            grob = (Nahfeld) nahfelder[0];
+            Nahfeld.Ziel zg = (Nahfeld.Ziel) nahfelder[1];
+            nf = (Nahfeld) nahfelder[2];
+            fo = (double) nahfelder[3];
+            fn = (double) nahfelder[4];
             tBau = (System.nanoTime() - a0) * 1e-9;
             long a1 = System.nanoTime();
             try (NahfeldKarte k = new NahfeldKarte(g, konto, grob, false)) {
@@ -180,17 +243,29 @@ public final class Seegangsflaeche implements AutoCloseable {
             oy = Math.floor((grob.y0 + 0.5 * grob.ny * grob.dx) / 100) * 100;
             final double[] omF = om, riF = ri;
             final double oxF = ox, oyF = oy;
-            grobPhase = new java.util.concurrent.FutureTask<>(() -> {
+            final java.util.concurrent.Callable<Object[]> grobRechnung = () -> {
                 long q0 = System.nanoTime();
                 Oberflaeche.Stufe sg = sgVor;
                 Phasenfeld pg = Phasenfeld.rechne(sg.nx, sg.ny, sg.dx, sg.x0, sg.y0, sg.h, gr.u, gr.v, omF, riF, gr.nd, oxF, oyF, null, t, sg.e);
                 rfF.wand(sg, pg, false);                                     // seit S5b-6b: Bauch an den geraden Wandstücken der groben Stufe
                 sg.phasen(pg, pg);
                 return new Object[] {sg, pg, (System.nanoTime() - q0) * 1e-9};
+            };
+            // seit Sylt U5b-2: das feine Nahfeld beginnt mit dem angelaufenen groben (vor dem groben Phasenfeld, das die Fäden
+            // des Beckens danach belegt)
+            final Nahfeld nfF = nf;
+            if (ANLAUF_AUS_ZIEL) rechne(eigen, () -> {
+                nfF.setze((x, y, e) -> { double[] v = gr.varianzBei(x, y); System.arraycopy(v, 0, e, 0, e.length); });
+                return null;
             });
-            Thread pt = new Thread(grobPhase, "Phasenfeld grob");
-            pt.setDaemon(true);
-            pt.start();
+            if (eigen && BAU_FAEDEN > 0) grobPhase = becken().submit(grobRechnung);
+            else {
+                java.util.concurrent.FutureTask<Object[]> ft = new java.util.concurrent.FutureTask<>(grobRechnung);
+                Thread pt = new Thread(ft, "Phasenfeld grob");
+                pt.setDaemon(true);
+                pt.start();
+                grobPhase = ft;
+            }
             nf.rand = Nahfeld.schachtel(grob, nf);
             try (NahfeldKarte k = new NahfeldKarte(g, konto, nf, false)) {
                 k.rand(nf.randVarianz());
@@ -218,10 +293,19 @@ public final class Seegangsflaeche implements AutoCloseable {
         Oberflaeche.Stufe sg = (Oberflaeche.Stufe) gp[0], sfz = stufe("fein", nf);
         Phasenfeld pg = (Phasenfeld) gp[1];
         double tGrob = (double) gp[2];
-        Phasenfeld pf = Phasenfeld.rechne(sfz.nx, sfz.ny, sfz.dx, sfz.x0, sfz.y0, sfz.h, nf.u, nf.v, om, ri, nd, ox, oy, pg, t, sfz.e);
-        long w0 = System.nanoTime();
-        rf.wand(sfz, pf, true);                                              // seit S5b-6b: im feinen der Rest (der Rand kommt vom groben)
-        double tWand = (System.nanoTime() - w0) * 1e-9;
+        final Nahfeld nfP = nf;
+        final double[] omP = om, riP = ri;
+        final double oxP = ox, oyP = oy;
+        final Reflexion rfP = rf;
+        final double[] tWandH = new double[1];
+        Phasenfeld pf = rechne(eigen, () -> {                                // seit Sylt U5b-2: im Becken des Baus
+            Phasenfeld p = Phasenfeld.rechne(sfz.nx, sfz.ny, sfz.dx, sfz.x0, sfz.y0, sfz.h, nfP.u, nfP.v, omP, riP, nd, oxP, oyP, pg, t, sfz.e);
+            long w0 = System.nanoTime();
+            rfP.wand(sfz, p, true);                                          // seit S5b-6b: im feinen der Rest (der Rand kommt vom groben)
+            tWandH[0] = (System.nanoTime() - w0) * 1e-9;
+            return p;
+        });
+        double tWand = tWandH[0];
         sfz.phasen(pf, pf);
         Oberflaeche o = new Oberflaeche(pp, nd);
         o.grob = sg;

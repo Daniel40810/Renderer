@@ -23,6 +23,8 @@ public final class Gestalt {
     /** Arten (Byte 0). 0: keine Gestalt (das Gelände wie bisher). */
     public static final int KEINE = 0, FENNE = 1, SALZWIESE = 2, DEICH = 3, WARFT = 4, DECKWERK = 5,
             GRABEN = 10, PRIEL = 11, FETHING = 12,
+            /** Seit Sylt 2 U6a: Weißdüne mit Strandhafer (Land, Halme bis 1 m). */
+            DUENE = 14,
             ASPHALT = 20, KLINKER = 21, SCHOTTER = 22, BETON = 23, GRASWEG = 24, HOLZ = 25;
 
     public static boolean wasser(int art) { return art >= GRABEN && art <= FETHING; }
@@ -31,7 +33,7 @@ public final class Gestalt {
 
     public static String name(int art) {
         return switch (art) {
-            case FENNE -> "Fenne"; case SALZWIESE -> "Salzwiese"; case DEICH -> "Deich"; case WARFT -> "Warft"; case DECKWERK -> "Deckwerk";
+            case FENNE -> "Fenne"; case SALZWIESE -> "Salzwiese"; case DEICH -> "Deich"; case WARFT -> "Warft"; case DECKWERK -> "Deckwerk"; case DUENE -> "Düne";
             case GRABEN -> "Graben"; case PRIEL -> "Priel"; case FETHING -> "Fething";
             case ASPHALT -> "Asphalt"; case KLINKER -> "Klinker"; case SCHOTTER -> "Schotter"; case BETON -> "Beton"; case GRASWEG -> "Grasweg"; case HOLZ -> "Holz";
             default -> "keine";

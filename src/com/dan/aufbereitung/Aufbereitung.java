@@ -132,6 +132,7 @@ public final class Aufbereitung {
                 case "gehoelz" -> gehoelz();
                 case "zonen" -> zonen();
                 case "brandung" -> brandung();
+                case "kliff" -> kliff();
                 default -> throw new IllegalArgumentException("unbekannter Schritt: " + s);
             }
         }
@@ -1047,6 +1048,24 @@ public final class Aufbereitung {
      * Anleger ({@link Gestaltkarte}); läuft nur, wenn er genannt ist ({@code --schritte gestalt}). Braucht
      * {@code gelaende/} und {@code rauheit/1m}. Ablage {@code gestalt/} und {@code bau/koerper.bin}.
      */
+    /**
+     * Schritt kliff (seit Sylt U7a): die Wand eines Kliffs als Netz ({@link Kliffkoerper}); läuft nur, wenn er genannt ist.
+     * Braucht {@code gelaende/} und {@code kliff.kante} (kante.csv). Ablage {@code bau/kliff.bin}.
+     */
+    public void kliff() throws IOException {
+        long t0 = System.nanoTime();
+        log("Schritt kliff");
+        Gelaende gel = Gelaende.ordner(ziel.resolve("gelaende").toFile());
+        Gelaende.Stufe fein = gel.stufen()[0];
+        double e0 = fein.suedwestOst, n0 = fein.suedwestNord + fein.kachelnNord * fein.kachel();
+        Gelaende.Abfrage ab = gel.abfrage();
+        Kliffkoerper k = new Kliffkoerper();
+        k.bauen(pfad(rezept.text("kliff.kante")).toFile(), (o, n) -> { float h = ab.hoehe(o, n, 1); return Float.isNaN(h) ? 0 : h; }, e0, n0);
+        k.schreibe(ziel.resolve(rezept.text("gebaeude.ziel", "bau")).toFile());
+        log("  " + k.bericht);
+        log(f("  Schritt kliff in %.1f s.", (System.nanoTime() - t0) / 1e9));
+    }
+
     public void gestalt() throws IOException {
         long t0 = System.nanoTime();
         log("Schritt gestalt");
@@ -1061,6 +1080,7 @@ public final class Aufbereitung {
         Gestaltkarte g = new Gestaltkarte();
         if (rezept.hat("gestalt.unter_ufer")) g.unterUfer = rezept.zahl("gestalt.unter_ufer");
         if (rezept.hat("gestalt.anleger")) g.anlegerHoehe = rezept.zahl("gestalt.anleger");
+        if (rezept.hat("gestalt.buhne")) g.pfahlbuhne = rezept.text("gestalt.buhne").trim().equals("pfahl");   // seit Sylt U5
         if (rezept.hat("gestalt.klassen"))                   // seit Sylt U2b2: weitere Rauheitsklassen als Land, "Klasse:Art" (Art 0: ohne eigene)
             for (String t : rezept.text("gestalt.klassen").split("[\\s,;]+")) {
                 String[] p = t.split(":");

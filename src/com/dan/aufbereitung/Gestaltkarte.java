@@ -43,6 +43,10 @@ public final class Gestaltkarte {
     public double grabenBreite = 2.0, prielBreite = 3.0, unterUfer = 0.3;
     public double anlegerHoehe = 2.6, stegHoehe = 2.2;
     public double pfahlAbstand = 0.8, pfahlUeber = 0.8, pfahlIn = 0.3, pfahl = 0.12, reihe = 0.25;
+    /** Seit Sylt U5 ({@code gestalt.buhne = pfahl}): {@code groyne} ohne Material oder aus Holz als Pfahlbuhne des offenen
+     * Strands – eine Reihe dicht gesetzter Pfähle ohne Buschwerk, Maße in {@code buhne*} [G]. Vorgabe aus: Lahnung wie bisher. */
+    public boolean pfahlbuhne = false;
+    public double buhneAbstand = 0.45, buhneUeber = 0.8, buhneIn = 1.5, buhnePfahl = 0.18;   // seit U5b: niedriger und lichter [G]
     /**
      * Seit K5: Brücken. Ein Deck nur über einer Senke ab {@code brueckeSenke} m unter der Linie [G]; der Rand der Rampe ist
      * die erste Stelle bis {@code brueckeRampe} m vom Ende der Brücke, die höchstens {@code brueckeRand} m unter der
@@ -82,8 +86,9 @@ public final class Gestaltkarte {
      */
     public void klasse(int rauheitsklasse, int art) {
         if (rauheitsklasse < 9) throw new IllegalArgumentException("Gestaltkarte: die Klassen 1 bis 8 stehen fest, nicht " + rauheitsklasse);
-        if (art != 0 && art != Gestalt.FENNE && art != Gestalt.SALZWIESE && art != Gestalt.DEICH && art != Gestalt.WARFT && art != Gestalt.DECKWERK)
-            throw new IllegalArgumentException("Gestaltkarte: Art " + art + " ist keine Art des Grunds (0, Fenne, Salzwiese, Deich, Warft, Deckwerk)");
+        if (art != 0 && art != Gestalt.FENNE && art != Gestalt.SALZWIESE && art != Gestalt.DEICH && art != Gestalt.WARFT && art != Gestalt.DECKWERK
+                && art != Gestalt.DUENE)
+            throw new IllegalArgumentException("Gestaltkarte: Art " + art + " ist keine Art des Grunds (0, Fenne, Salzwiese, Deich, Warft, Deckwerk, Düne)");
         if (rauheitsklasse >= code.length) code = java.util.Arrays.copyOf(code, rauheitsklasse + 1);
         code[rauheitsklasse] = art == 0 ? LAND_OHNE_ART : art;
     }
@@ -588,6 +593,15 @@ public final class Gestaltkarte {
                 // Lahnung“): unter der Lahnung liegt aber Schlick, keine Steine – dort kein Deckwerk in der Karte
                 for (int i = 0; i + 1 < x.length; i++) loesche(x[i], y[i], x[i + 1], y[i + 1], 4.0, Gestalt.DECKWERK);
                 // Die Pfähle kommen als eigene Gruppe ans Ende der Körper (render.bau zeichnet sie nur in der Nähe)
+                if (pfahlbuhne) {
+                    // seit Sylt U5: Pfahlbuhne – eine Reihe Pfähle auf der Linie, ohne Buschwerk; nur die Gruppe
+                    // „Pfähle …“ am Ende der Körper (kein eigener Körper ohne Scheitel)
+                    List<double[]> pf = new ArrayList<>();
+                    laengs(x, y, buhneAbstand, (px, py, dx, dy) -> pf.add(new double[] {px, py, dx, dy, gel(ab, px, py)}));
+                    pfahlGruppen.add(new Object[] {w.name(), pf});
+                    lahnungen++;
+                    continue;
+                }
                 Bauten.Gebaeude g = neu(b, "Lahnung " + w.name(), Bauten.BUSCH);
                 double[] lohi = {Double.MAX_VALUE, -Double.MAX_VALUE};
                 List<double[]> pf = new ArrayList<>();
@@ -655,10 +669,11 @@ public final class Gestaltkarte {
             Bauten.Gebaeude g = neu(b, "Pfähle " + o[0], Bauten.HOLZ);
             double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
             for (double[] q : pf) {
-                b.quader(Bauten.HOLZ, q[0] - e0, n0 - q[1], q[2], -q[3], pfahl / 2, pfahl / 2, q[4] - pfahlIn, q[4] + pfahlUeber);
-                lo = Math.min(lo, q[4] - pfahlIn);
-                hi = Math.max(hi, q[4] + pfahlUeber);
-                fussSumme += pfahlIn;
+                double dk = pfahlbuhne ? buhnePfahl : pfahl, in = pfahlbuhne ? buhneIn : pfahlIn, ue = pfahlbuhne ? buhneUeber : pfahlUeber;
+                b.quader(Bauten.HOLZ, q[0] - e0, n0 - q[1], q[2], -q[3], dk / 2, dk / 2, q[4] - in, q[4] + ue);
+                lo = Math.min(lo, q[4] - in);
+                hi = Math.max(hi, q[4] + ue);
+                fussSumme += in;
                 fussZahl++;
                 pfaehle++;
             }
