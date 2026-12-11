@@ -209,6 +209,68 @@ public final class Gelaendebild implements Bildteil {
      * Bauwerke, wo das Gebiet eine hat (Deiche so hoch, wie hydro sie rechnet; {@link Gebiet#mindesthoehe}); seit L8i nur
      * noch mit {@link #MINDEST}.
      */
+    /**
+     * Seit Sylt 2 U8c (Kliffabbruch): eine Änderung der Höhe in einem Rechteck in UTM, die die Quelle der Clipmap auf das
+     * Gelände legt (Abbruch, Sturzkegel, Abtrag). Wird aus dem Ladefaden gerufen; muss also ohne Sperre lesbar sein.
+     */
+    public interface Korrektur {
+        /** {Ost min, Nord min, Ost max, Nord max} des Rechtecks, außerhalb ist die Änderung 0. */
+        double[] rechteck();
+        /** Änderung (m) am Ort; 0 außerhalb. */
+        float delta(double ost, double nord);
+        /** Seit U8c: Albedo (linear) des Stoffs, der aufgeschüttet ist (Sturzkegel), wo die Änderung positiv ist; null: keine. */
+        default float[] albedo() { return null; }
+    }
+
+    private volatile Korrektur korrektur;
+
+    /** Seit Sylt 2 U8c: setzt die Änderung (null: keine) und lädt die Clipmap der Höhe neu (im Ladefaden). */
+    public void korrektur(Korrektur k) {
+        Korrektur alt = korrektur;
+        korrektur = k;
+        hoehe.neuLaden();
+        if ((k != null && k.albedo() != null) || (alt != null && alt.albedo() != null)) for (int c = 0; c < 3; c++) mat[c].neuLaden();
+    }
+
+    /**
+     * Seit U8c: die Albedo eines Kanals mit dem Stoff der Kegel gemischt (Anteil mit der Höhe, voll ab 0,3 m) [G]; wrapt die
+     * Quelle des Materials.
+     */
+    private Source mitKegel(Source q, int kanal) {
+        return new Source() {
+            @Override public float height(double x, double z, double cell) {
+                float a = q.height(x, z, cell);
+                Korrektur k = korrektur;
+                float[] al = k == null ? null : k.albedo();
+                if (al == null) return a;
+                float d = k.delta(e0 + x, n0 - z);
+                if (!(d > 0)) return a;
+                float w = Math.min(1f, d / 0.3f);
+                return a + w * (al[kanal] - a);
+            }
+            @Override public void fill(double x0, double z0, double cell, int w, int h, float[] out) {
+                q.fill(x0, z0, cell, w, h, out);
+                Korrektur k = korrektur;
+                float[] al = k == null ? null : k.albedo();
+                if (al == null) return;
+                double[] r = k.rechteck();
+                for (int j = 0; j < h; j++) {
+                    double nord = n0 - (z0 + j * cell);
+                    if (nord < r[1] || nord > r[3]) continue;
+                    int i0 = Math.max(0, (int) Math.floor((r[0] - e0 - x0) / cell)), i1 = Math.min(w - 1, (int) Math.ceil((r[2] - e0 - x0) / cell));
+                    for (int i = i0; i <= i1; i++) {
+                        float d = k.delta(e0 + x0 + i * cell, nord);
+                        if (!(d > 0)) continue;
+                        float f = Math.min(1f, d / 0.3f);
+                        out[j * w + i] += f * (al[kanal] - out[j * w + i]);
+                    }
+                }
+            }
+            @Override public double finestCell() { return q.finestCell(); }
+            @Override public String describe() { return q.describe() + " mit Kegeln"; }
+        };
+    }
+
     public static Gelaendebild aus(Geraet g, Konto konto, File gebiet) throws IOException {
         Gelaende gel = Gelaende.ordner(new File(gebiet, "gelaende"));
         Gelaende.Stufe m = MINDEST ? Gebiet.mindesthoehe(gebiet) : null;
@@ -237,11 +299,23 @@ public final class Gelaendebild implements Bildteil {
         this.n0 = n0;
         double c0 = gelaende.stufen()[0].zelle;
         Source hq = new Source() {
-            @Override public float height(double x, double z, double cell) { return gelaende.hoehe(e0 + x, n0 - z, cell); }
+            @Override public float height(double x, double z, double cell) {
+                float y = gelaende.hoehe(e0 + x, n0 - z, cell);
+                Korrektur k = korrektur;
+                return k == null ? y : y + k.delta(e0 + x, n0 - z);
+            }
             @Override public void fill(double x0, double z0, double cell, int w, int h, float[] out) {
                 float[] zeile = new float[w];
+                Korrektur k = korrektur;
+                double[] r = k == null ? null : k.rechteck();
                 for (int j = 0; j < h; j++) {
-                    gelaende.fuelle(e0 + x0, n0 - (z0 + j * cell), cell, w, 1, zeile);
+                    double nord = n0 - (z0 + j * cell);
+                    gelaende.fuelle(e0 + x0, nord, cell, w, 1, zeile);
+                    // seit Sylt 2 U8c: die Änderung des Kliffs, nur in ihrem Rechteck
+                    if (r != null && nord >= r[1] && nord <= r[3]) {
+                        int i0 = Math.max(0, (int) Math.floor((r[0] - e0 - x0) / cell)), i1 = Math.min(w - 1, (int) Math.ceil((r[2] - e0 - x0) / cell));
+                        for (int i = i0; i <= i1; i++) zeile[i] += k.delta(e0 + x0 + i * cell, nord);
+                    }
                     System.arraycopy(zeile, 0, out, j * w, w);
                 }
             }
@@ -252,7 +326,7 @@ public final class Gelaendebild implements Bildteil {
         hoehe.noData = -30;          // außerhalb aller Stufen: Meeresgrund [G]
         alle[0] = hoehe;
         for (int k = 0; k < 4; k++) {
-            mat[k] = new Clipmap(material.kanal(k), GITTER, c0, 0.5 * c0, 0.5 * c0, reichweite);
+            mat[k] = new Clipmap(k < 3 ? mitKegel(material.kanal(k), k) : material.kanal(k), GITTER, c0, 0.5 * c0, 0.5 * c0, reichweite);
             alle[1 + k] = mat[k];
         }
         stufen = hoehe.levels();

@@ -181,6 +181,24 @@ public final class Hausbild implements Bildteil {
         wiederholt = new Abtaster(g, true, true);
     }
 
+    /**
+     * Seit Sylt 2 U8c (Kliffabbruch): ersetzt die Scheitel ab Nummer {@code erster} (je {@code Bauten.FLOATS} float wie in
+     * {@link #bauten}) auf der Karte; die Daten in {@link #bauten} bleiben, wie sie gelesen wurden. Lädt sofort hoch (wie
+     * beim Anlegen); aus dem Bildlauf zwischen zwei Bildern rufen.
+     */
+    public void scheitelErsetzen(int erster, float[] werte) {
+        if (erster < 0 || (long) erster * Bauten.FLOATS + werte.length > bauten.scheitel.length) throw new IndexOutOfBoundsException("Häuser: Scheitel " + erster + " + " + werte.length);
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocateDirect(4 * werte.length).order(java.nio.ByteOrder.nativeOrder());
+        b.asFloatBuffer().put(werte);
+        scheitel.schreibe(b, 4L * erster * Bauten.FLOATS);
+    }
+
+    /** Seit Sylt 2 U8c: die Gruppe mit dieser Kennung {erster Scheitel, Zahl} oder null. */
+    public int[] gruppe(String kennung) {
+        for (Bauten.Gebaeude g : bauten.gebaeude) if (kennung.equals(g.kennung)) return new int[] {g.erster, g.scheitel};
+        return null;
+    }
+
     @Override public String name() { return "Häuser"; }
 
     public Bild schatten() { return schatten; }

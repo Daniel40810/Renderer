@@ -424,6 +424,7 @@ public final class Buehne implements AutoCloseable {
         Flaechenwart fw = flaechenwart;
         if (fw != null) fw.szenario(null, null);                           // seit S3d: die Fläche des Seegangs weg
         flotteWeg();                                                        // seit S7b-2: die Schwimmer weg
+        kliffWeg();                                                         // seit Sylt 2 U8c: die Kliffgeschichte weg
         kutschenWeg();                                                      // seit K3: die Pferdebusse weg
         Foto f = foto;
         if (f != null) f.abbrechen();
@@ -524,6 +525,7 @@ public final class Buehne implements AutoCloseable {
         // seit S3d: die neue Fläche des Seegangs in der Anwendung (nur aus einem Archiv; die Bildschleife baut sie)
         wart().szenario(s.live() ? null : s.archiv.toPath(), bild.seegangAusQuelle(), raffer);   // seit S3d-2 mit dem Zeitraffer (SF39 A); seit S10a ohne die Windsee
         flotteNeu(s);                                                       // seit S7b-2: die Schwimmer des Szenarios
+        kliffNeu(s);                                                        // seit Sylt 2 U8c: die Kliffgeschichte des Archivs
         kutschenNeu(s);                                                     // seit K3: die Pferdebusse (nach den Fähren)
         if (lauf != null) lauf.takt.laufen(uhr);
     }
@@ -660,6 +662,7 @@ public final class Buehne implements AutoCloseable {
                 }
                 // seit S7c: die Schwimmer vor der Kamera (eine Bordkamera sitzt am Rumpf, wie er in diesem Bild gezeichnet wird)
                 flotteBild(ts, lauf != null ? gewollt : uhr.zeitraffer, dt);   // seit S7b-2: die Schwimmer
+                kliffBild(ts, lauf != null ? gewollt : uhr.zeitraffer, System.nanoTime() * 1e-9);   // seit Sylt 2 U8c
                 kutschenBild(ts, lauf != null ? gewollt : uhr.zeitraffer, dt);  // seit K3: die Pferdebusse (vor der Kamera: Kutschblick)
                 // seit W3: eine Kamera-Quelle bestimmt den Blick dieses Bilds; die Steuerung folgt ihr
                 final Blick bk = kameraBlick(bk0, dt, ts);
@@ -1094,6 +1097,13 @@ public final class Buehne implements AutoCloseable {
         // seit S7b-3: die Schwimmer nach Häusern und Bewuchs (zeichnen sich in die Karte des Schattens), vor dem Wasser
         com.dan.render.schwimmer.Schwimmerbild sb = schwimmerbild;
         if (sb != null) l.add(sb);
+        // seit Sylt 2 U8c: die fallenden Stücke des Kliffs wie die Schwimmer (nur, solange ein Abbruch spielt)
+        com.dan.render.schwimmer.Schwimmerbild kb = kliffbild;
+        Kliffspiel ks = kliffspiel;
+        if (kb != null && ks != null && ks.spielt()) {
+            kb.lagen(ks.lagen(kliffJetzt));
+            l.add(kb);
+        }
         // seit K3 (Werkbuch HalligHooge 181): die Pferdebusse wie die Schwimmer (zeichnen sich in die Karte des Schattens)
         com.dan.render.gespann.Gespannbild gsb = gespannbild;
         if (gsb != null && gespannAn) l.add(gsb);                            // seit L8m: abschaltbar zum Messen
@@ -1767,6 +1777,78 @@ public final class Buehne implements AutoCloseable {
     /** Seit U9d: die Möwen (null: keine) und ihr Bildteil. */
     private volatile com.dan.core.szene.Moewen moewen;
     private volatile com.dan.render.schwimmer.Schwimmerbild moewenbild;
+
+    // ------------------------------------------------------------------ seit Sylt 2 U8c: die Kliffgeschichte
+
+    private volatile Kliffspiel kliffspiel;
+    private volatile com.dan.render.schwimmer.Schwimmerbild kliffbild;
+    private double kliffTVor = Double.NaN, kliffTakt = Double.NEGATIVE_INFINITY;
+    private volatile double kliffJetzt;
+    private boolean kliffWandGeaendert;
+    /** Schalter: die Kliffgeschichte abspielen ({@code -Dlauf.kliffspiel=aus}: nicht). */
+    /** Seit U8c (Lauf U8i), zur Probe: welche Teile der Kliffgeschichte das Bild nimmt (gelaende, wand). */
+    static final String KLIFF_TEILE = System.getProperty("lauf.kliffspiel.teile", "gelaende,wand");
+    public static final boolean KLIFFSPIEL = !"aus".equalsIgnoreCase(System.getProperty("lauf.kliffspiel", "an"));
+
+    /** Die Kliffgeschichte des Szenarios lesen (aus {@code <Archiv>/kliff/}); ohne sie wie bisher. */
+    private void kliffNeu(Szenario s) {
+        kliffWeg();
+        if (!KLIFFSPIEL || s.live() || s.archiv == null) return;
+        Kliffspiel k = Kliffspiel.lies(s.archiv);
+        if (k == null) return;
+        if (k.koerper > 0) {
+            com.dan.render.schwimmer.Schwimmerbild b = new com.dan.render.schwimmer.Schwimmerbild(g, konto, k.netz, Kliffspiel.material(), k.koerper);
+            b.kruemmung = gelaendebild.hoehe.curvatureRadius;
+            kliffbild = b;
+        }
+        kliffspiel = k;
+        kliffTVor = Double.NaN;
+        kliffTakt = Double.NEGATIVE_INFINITY;
+        System.out.println(k.bericht);
+    }
+
+    /** Die Kliffgeschichte weg: Gelände und Wand wie gemessen (die Bildschleife ruht, siehe quelleWeg). */
+    private void kliffWeg() {
+        if (kliffspiel != null || kliffWandGeaendert) gelaendebild.korrektur(null);
+        if (kliffWandGeaendert && haeuser != null) {
+            int[] gr = haeuser.gruppe("Kliff");
+            if (gr != null) haeuser.scheitelErsetzen(gr[0], java.util.Arrays.copyOfRange(haeuser.bauten.scheitel, gr[0] * 12, (gr[0] + gr[1]) * 12));
+            kliffWandGeaendert = false;
+        }
+        kliffspiel = null;
+        com.dan.render.schwimmer.Schwimmerbild b = kliffbild;
+        kliffbild = null;
+        if (b != null) {
+            g.ruhe();                                                       // wie flotteWeg: erst die Karte ruhen lassen
+            b.close();
+        }
+    }
+
+    /**
+     * Je Bild: die Uhr der Szene steht bei ts (Zeitraffer zr), die Uhr der Wand (s) bei jetztS. Startet einen Abbruch,
+     * über dessen Zeit die Szene lief; höchstens alle {@link Kliffspiel#TAKT_S} s neue Änderung für Gelände und Wand.
+     */
+    private void kliffBild(double ts, double zr, double jetztS) {
+        Kliffspiel k = kliffspiel;
+        if (k == null) return;
+        kliffJetzt = jetztS;
+        k.uhr(kliffTVor, ts, zr, jetztS);
+        kliffTVor = ts;
+        if (jetztS - kliffTakt < Kliffspiel.TAKT_S && jetztS >= kliffTakt) return;
+        kliffTakt = jetztS;
+        boolean r = k.rasterBis(ts), kv = k.kehleBis(ts);
+        if (r && KLIFF_TEILE.contains("gelaende")) gelaendebild.korrektur(k.korrektur());
+        if ((r || kv) && haeuser != null && KLIFF_TEILE.contains("wand")) {
+            int[] gr = haeuser.gruppe("Kliff");
+            if (gr != null) {
+                haeuser.scheitelErsetzen(gr[0], k.wand(haeuser.bauten.scheitel, gr[0], gr[1], haeuser.bauten.e0, haeuser.bauten.n0));
+                kliffWandGeaendert = true;
+            }
+        }
+    }
+
+    /** Seit Sylt 2 U8c: die Kliffgeschichte des Szenarios (null: keine). */
+    public Kliffspiel kliffspiel() { return kliffspiel; }
 
     /** Seit U9d: die Möwen (null: das Gebiet hat keine, {@code bau/moewen.txt}); {@code an} schaltet sie. */
     public com.dan.core.szene.Moewen moewen() { return moewen; }
@@ -2776,6 +2858,7 @@ public final class Buehne implements AutoCloseable {
         filmUhrNs += Math.round(dt * 1e9);
         // seit S8e2 (Befund L6c2): die Schwimmer vor der Kamera, wie in der Bildschleife (eine Bordkamera sitzt am Rumpf)
         flotteBild(ts, uhr.zeitraffer, dt);
+        kliffBild(ts, uhr.zeitraffer, filmZeit);                            // seit Sylt 2 U8c: im Film nach der Uhr des Films
         kutschenBild(ts, uhr.zeitraffer, dt);                               // seit K3
         Blick bk = kameraBlick(bk0, dt, ts);
         bk.groesse(breite, hoehe);
