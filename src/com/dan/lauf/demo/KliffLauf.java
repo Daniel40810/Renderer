@@ -87,6 +87,8 @@ public final class KliffLauf {
 
         Path aus = Path.of(archiv, "kliff");
         Files.createDirectories(aus);
+        // seit U8c: die Kante neben die Geschichte (die App liest beides aus dem Archiv)
+        Files.copy(Path.of(kanteCsv), aus.resolve("kante.csv"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         try (Archivquelle quelle = new Archivquelle(Path.of(archiv));
              DataOutputStream kehleAus = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(aus.resolve("kehle.f32").toFile())));
              DataOutputStream aendAus = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(aus.resolve("aenderung.bin").toFile())));

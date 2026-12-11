@@ -56,6 +56,13 @@ public final class Kliffabbruch {
     public static final double ABTRAG = 0.5;
     /** Böschung der Kegel (Schüttwinkel 34°). */
     public static final double BOESCHUNG = Math.tan(Math.toRadians(34));
+    /**
+     * Seit U8c: kleinster Halbmesser eines Kegels (m) [G]. Ein Kubikmeter lag vorher als spitzer Kegel von 1,1 m Halbmesser
+     * und 0,8 m Höhe; viele davon standen am Fuß wie Zähne (Bild U8h). Mit 3 m und weichem Rand (Kosinus) eine Schürze.
+     */
+    public static final double KEGEL_R_MIN = 3.0;
+    /** Seit U8c: Streckung des Kegels längs der Kante [G]; der Schutt fließt am Fuß entlang auseinander. */
+    public static final double KEGEL_LAENGS = 2.5;
     /** Physik: Schritt (s), Ruhe nach einem Bruch (s), längste Rechnung ohne Bruch (s), längste überhaupt (s). */
     public static final double DT = 1.0 / 120, RUHE = 8, OHNE_BRUCH = 20, LAENGSTENS = 90;
     /** Wand, die gerechnet wird (m) [G, wie v1.0]. */
@@ -223,8 +230,9 @@ public final class Kliffabbruch {
     double kegel(double x, double z, double locker) {
         if (locker <= 0) return 0;
         double r = Math.cbrt(3 * locker / (Math.PI * BOESCHUNG));
-        r = Math.max(r, 0.8);
-        int ri = (int) Math.ceil(r) + 1;
+        r = Math.max(r, KEGEL_R_MIN);
+        double rz = KEGEL_LAENGS * r;                                   // seit U8c: längs der Kante gestreckt, eine Schürze
+        int ri = (int) Math.ceil(rz) + 1;
         int ci = aenderung.i(x), cj = aenderung.j(z);
         double sum = 0;
         double[] w = new double[(2 * ri + 1) * (2 * ri + 1)];
@@ -232,8 +240,8 @@ public final class Kliffabbruch {
             for (int di = -ri; di <= ri; di++) {
                 int i = ci + di, j = cj + dj;
                 if (i < 0 || j < 0 || i >= aenderung.nx || j >= aenderung.nz) continue;
-                double dd = Math.hypot(aenderung.cx(i) - x, aenderung.cz(j) - z);
-                double v = Math.max(0, 1 - dd / r);
+                double dd = r * Math.hypot((aenderung.cx(i) - x) / r, (aenderung.cz(j) - z) / rz);
+                double v = dd >= r ? 0 : 0.5 * (1 + Math.cos(Math.PI * dd / r));   // seit U8c: weich statt spitz
                 w[(dj + ri) * (2 * ri + 1) + di + ri] = v;
                 sum += v;
             }

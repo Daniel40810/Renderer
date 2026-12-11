@@ -73,6 +73,8 @@ public final class Clipmap {
     private Thread worker;
     private volatile boolean running;
     private volatile double lastRoundMs, lastRoundSamples;
+    /** Seit Sylt 2 U8c: zählt {@link #neuLaden}; jede Stufe, die ihn noch nicht gesehen hat, lädt ganz neu. */
+    private volatile long neuStand;
     private long rounds;
 
     static final class Level {
@@ -81,6 +83,8 @@ public final class Clipmap {
         final float[] h;
         int ci, cj;
         boolean loaded;
+        /** Seit Sylt 2 U8c: bis zu welchem {@link #neuStand} diese Stufe neu geladen ist. */
+        long neuGesehen;
         float min = Float.MAX_VALUE, max = -Float.MAX_VALUE;
         final List<int[]> dirty = new ArrayList<>();
 
@@ -157,6 +161,17 @@ public final class Clipmap {
         if (w != null) java.util.concurrent.locks.LockSupport.unpark(w);
     }
 
+    /**
+     * Seit Sylt 2 U8c (Kliffabbruch): die Quelle hat sich geändert – alle Stufen in der nächsten Runde ganz neu laden. Bis
+     * dahin bleibt das Bisherige stehen (kein Loch im Bild). Blockiert nicht.
+     */
+    public void neuLaden() {
+        neuStand++;
+        wanted++;
+        Thread w = worker;
+        if (w != null) java.util.concurrent.locks.LockSupport.unpark(w);
+    }
+
     /** Wartet, bis die Stufen für das zuletzt gesetzte Auge geladen und freigegeben sind (für Prüfungen und Standbilder). */
     public boolean await(long timeoutMs) {
         long end = System.currentTimeMillis() + timeoutMs;
@@ -192,7 +207,7 @@ public final class Clipmap {
 
     /** Eine Runde: alle Stufen für das gesetzte Auge nachladen und gemeinsam freigeben (auch ohne Faden nutzbar). */
     public void refreshNow() {
-        long ver = wanted;
+        long ver = wanted, nv = neuStand;
         double x = tx, z = tz;
         long t0 = System.nanoTime();
         int half = half(), m = grid;
@@ -206,7 +221,7 @@ public final class Clipmap {
             centers[L][1] = cj;
             int oci, ocj;
             boolean loaded;
-            synchronized (lock) { oci = l.ci; ocj = l.cj; loaded = l.loaded; }
+            synchronized (lock) { oci = l.ci; ocj = l.cj; loaded = l.loaded && l.neuGesehen >= nv; }
             if (loaded && oci == ci && ocj == cj) continue;
             int a = ci - half, b = cj - half;
             List<int[]> rects = new ArrayList<>();
@@ -254,6 +269,7 @@ public final class Clipmap {
                 lv[L].ci = centers[L][0];
                 lv[L].cj = centers[L][1];
                 lv[L].loaded = true;
+                lv[L].neuGesehen = nv;
             }
             rounds++;
         }
