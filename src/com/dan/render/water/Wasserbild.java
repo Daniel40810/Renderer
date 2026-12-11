@@ -155,8 +155,10 @@ public final class Wasserbild implements Bildteil {
      * Seit S9a (Seegang Werkbuch 106, SF168 A): Messschalter je Teil der Schattierung des Netzes (Bits wie MESS_* in wasser.glsl:
      * 1 Clipmap, 2 Weißwasser, 4 Schaumköpfe, 8 Schaumfeld, 16 Muster des Schaums, 32 Auflauf, 64 Werte des Seegangs, 128 Suche
      * B47, 256 Säule, 512 Schatten der Häuser). Ein Bit lässt den Teil weg; nur für die Messung, das Bild ändert sich. 0: wie bisher.
+     * Seit Sylt 2 U5b-3 vorbelegt aus {@code -Dwasser.mess=<Bits>} (Vorgabe 0), damit die App für Vergleichsbilder schalten kann;
+     * Bit 524288 (MESS_FLANKE_ALT) zeichnet die Spiegelung wie bis U5b-2 gegen die Senkrechte (seit F71 A gilt sie je Flanke).
      */
-    public volatile int mess;
+    public volatile int mess = Integer.getInteger("wasser.mess", 0);
     /**
      * Seit S9b-1 (Seegang Werkbuch 107, SF171 A): die Spiegelung des Geländes mit der groben Tiefe je Kachel und der
      * Höhenschranke (tiefe_grob.comp); dieselben Treffer, weniger Lesen. Aus: der alte Weg (zum Vergleich).

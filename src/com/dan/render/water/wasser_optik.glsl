@@ -168,6 +168,13 @@ vec4 flaeche(float mu, float s2) { return flaecheTeil(mu, s2, 0); }
 //   schaumT    seit S4b-2: Durchlass der Schaumschicht für das Wasser darunter (0: deckend wie bisher; alter, dünner
 //              Schaum lässt Spiegelung und Säule durch, statt sie durch sein mattes Lambert zu ersetzen)
 float schaumAlb = -1.0, blasen = 0.0, glatt = 0.0, schaumT = 0.0;
+// Seit Sylt 2 U5b-3 (F71 A; MESS_FLANKE_ALT zeichnet wie bis U5b-2): nur das Netz setzt optikNetz. Dort trägt die
+// Geometrie die Wellen, deren Normale es zeichnet (netz_rumpf.glsl: nicht feiner als die Stufe des Scheitels), und verdeckt
+// die abgewandten Flanken selbst. Dann gehören Stärke der Spiegelung und Durchlass zur Flanke: die Tafel der wirksamen
+// Fläche (Flaeche) mit cos zur Normalen der langen Wellen und nur der Varianz, die das Bild nicht auflöst (Rest und
+// Kräuselung). Bis dahin (P10d, F103 A) galt sie gegen die Senkrechte mit der ganzen Varianz – beide Flanken einer
+// gezeichneten Welle spiegelten gleich stark, die Sturmsee hatte keinen Kontrast (Befund U5b-2).
+bool optikNetz = false;
 
 // Die Leuchtdichte (mal Vorbelichtung) am Treffer P (relativ zum Auge) für den Blick d: Lot senk, Größe des Bildpunkts
 // fuss, η_Bild eta, Tiefe des Geländes im Bild darunter tg und der Weg dorthin wegG, Bildpunkt px; lang: Neigung der
@@ -207,7 +214,12 @@ vec3 wasserOptik(vec3 d, vec3 P, vec3 senk, float fuss, float eta, float tg, flo
         }
         // seit P10d (F103 A): Stärke der Spiegelung und Durchlass aus der Tafel mit der ganzen Neigungsvarianz um die mittlere
         // Normale; die gezeichnete Normale bestimmt nur, welcher Himmel gespiegelt wird (oben) und das Glitzern
-        vec4 flG = flaeche(max(dot(v, senk), 0.0), s2Ganz);
+        vec4 flG;
+        if (optikNetz && !messAus(MESS_FLANKE_ALT)) {
+            vec3 ostF = normalize(vec3(1.0, 0.0, 0.0) - senk * senk.x), suedF = normalize(vec3(0.0, 0.0, 1.0) - senk * senk.z);
+            vec3 nL = normalize(senk - ostF * lang.x + suedF * lang.y);   // wie kraeuselungMit, nur die langen Wellen
+            flG = flaeche(max(dot(v, nL), 0.0), rest + aufgK);
+        } else flG = flaeche(max(dot(v, senk), 0.0), s2Ganz);
         F = flG.x;
         durchlass = flG.w;
     }
