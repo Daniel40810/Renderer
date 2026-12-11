@@ -78,7 +78,43 @@ public final class Kliffspiel {
 
     record Stueck(int koerper, float[] bilder, double ende) { }
 
-    public record Abbruch(int nummer, double t, double dauer, List<Stueck> stuecke) { }
+    public record Abbruch(int nummer, double t, double dauer, List<Stueck> stuecke, double volumen) { }
+
+    /** Seit U8d: ein Abbruch für die Chronik (aus {@code kliff.txt}): Zeit, Ort (Nord, Fuß in Ost), Menge, Pegel und Auflauf. */
+    public record Eintrag(int nummer, java.time.Instant zeit, double nord, double ostFuss, double hoeheFuss, double volumen, int stuecke,
+                          double pegel, double auflauf) { }
+
+    /**
+     * Seit U8d: die Abbrüche der Geschichte eines Archivs (nur die, die brechen), ohne Kehle, Raster und Stücke zu laden; leer, wenn
+     * das Archiv keine Geschichte hat.
+     */
+    public static List<Eintrag> chronik(File archiv) {
+        File o = new File(archiv, "kliff");
+        List<Eintrag> r = new ArrayList<>();
+        if (!new File(o, "kliff.txt").isFile() || !new File(o, "kante.csv").isFile()) return r;
+        try {
+            List<double[]> rows = new ArrayList<>();
+            for (String l : Files.readAllLines(new File(o, "kante.csv").toPath())) {
+                if (l.startsWith("#") || l.startsWith("nord") || l.isBlank()) continue;
+                String[] p = l.split(";", -1);
+                if (p.length < 8 || p[1].isEmpty() || p[3].isEmpty()) continue;
+                rows.add(new double[] {Double.parseDouble(p[0]), Double.parseDouble(p[1]), Double.parseDouble(p[2])});
+            }
+            for (String l : Files.readAllLines(new File(o, "kliff.txt").toPath())) {
+                String[] p = l.split("\t");
+                if (p.length < 19 || !p[0].equals("stueck") || !p[7].equals("bricht")) continue;
+                double nord = Double.parseDouble(p[4]);
+                double[] best = null;
+                for (double[] w : rows) if (best == null || Math.abs(w[0] - nord) < Math.abs(best[0] - nord)) best = w;
+                r.add(new Eintrag(Integer.parseInt(p[1]), java.time.Instant.parse(p[3]), nord, best == null ? Double.NaN : best[1],
+                        best == null ? Double.NaN : best[2], Double.parseDouble(p[8]), Integer.parseInt(p[18]), Double.parseDouble(p[15]),
+                        Double.parseDouble(p[16])));
+            }
+        } catch (IOException | RuntimeException e) {
+            System.out.println("Kliff: Chronik nicht lesbar (" + e + ")");
+        }
+        return r;
+    }
 
     /** Liest die Geschichte; null, wenn der Ordner fehlt oder unvollständig ist (dann ohne Kliff wie bisher). */
     public static Kliffspiel lies(File archiv) {
@@ -162,9 +198,10 @@ public final class Kliffspiel {
                 double t = in.readDouble(), dauer = in.readDouble();
                 int ns = in.readInt();
                 List<Stueck> st = new ArrayList<>();
+                double vsum = 0;
                 for (int s = 0; s < ns; s++) {
                     in.readInt();                       // id im Bruch
-                    in.readFloat();                     // Volumen
+                    vsum += in.readFloat();             // Volumen (seit U10 für den Klang)
                     float ende = in.readFloat();
                     in.readBoolean();                   // zerfallen
                     int tri = in.readInt();
@@ -180,7 +217,7 @@ public final class Kliffspiel {
                     scheitel += 3L * tri;
                     st.add(new Stueck(kz++, bilder, ende));
                 }
-                abbrueche.add(new Abbruch(nummer, t, dauer, st));
+                abbrueche.add(new Abbruch(nummer, t, dauer, st, vsum));
             }
         }
         float[] alle = new float[(int) scheitel * 12];
@@ -374,6 +411,19 @@ public final class Kliffspiel {
 
     /** Spielt gerade ein Abbruch? */
     public boolean spielt() { return spielt != null; }
+
+    /** Seit U10: Nummer des Abbruchs, der spielt (−1: keiner). */
+    public int spieltNummer() { Abbruch a = spielt; return a == null ? -1 : a.nummer; }
+
+    /** Seit U10: wo der Abbruch beginnt, der spielt (Ost, Nord, Höhe, Volumen m³; Mittel der ersten Lagen), oder null. */
+    public double[] spieltOrt() {
+        Abbruch a = spielt;
+        if (a == null || a.stuecke.isEmpty()) return null;
+        double o = 0, n = 0, h = 0;
+        for (Stueck st : a.stuecke) { o += st.bilder[1] + e0; n += n0 - st.bilder[3]; h += st.bilder[2]; }
+        int z = a.stuecke.size();
+        return new double[] {o / z, n / z, h / z, a.volumen};
+    }
 
     /** Lagen aller Körper (je 16 double, Spalten, Körper → Welt in Ost, Nord, oben); NaN, wo keins fällt. */
     public double[] lagen(double jetztS) {

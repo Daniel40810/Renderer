@@ -1785,6 +1785,7 @@ public final class Buehne implements AutoCloseable {
     private double kliffTVor = Double.NaN, kliffTakt = Double.NEGATIVE_INFINITY;
     private volatile double kliffJetzt;
     private boolean kliffWandGeaendert;
+    private int kliffKlang = -1;
     /** Schalter: die Kliffgeschichte abspielen ({@code -Dlauf.kliffspiel=aus}: nicht). */
     /** Seit U8c (Lauf U8i), zur Probe: welche Teile der Kliffgeschichte das Bild nimmt (gelaende, wand). */
     static final String KLIFF_TEILE = System.getProperty("lauf.kliffspiel.teile", "gelaende,wand");
@@ -1834,6 +1835,13 @@ public final class Buehne implements AutoCloseable {
         kliffJetzt = jetztS;
         k.uhr(kliffTVor, ts, zr, jetztS);
         kliffTVor = ts;
+        int sn = k.spieltNummer();                  // seit U10: der Abbruch klingt (Steuerhaus: Ereignisklang „Abbruch“)
+        if (sn >= 0 && sn != kliffKlang) {
+            kliffKlang = sn;
+            double[] o = k.spieltOrt();
+            // Stärke: Volumen auf 0 … 1 (1 000 m³ = 1); der Klang (soundscape.Coast ABBRUCH) nimmt das Volumen daraus zurück
+            if (o != null) tonEreignisse.melde("Abbruch", o[0], o[1], o[2], Math.max(0.001, Math.min(1, o[3] / 1000)), ts);
+        }
         if (jetztS - kliffTakt < Kliffspiel.TAKT_S && jetztS >= kliffTakt) return;
         kliffTakt = jetztS;
         boolean r = k.rasterBis(ts), kv = k.kehleBis(ts);
