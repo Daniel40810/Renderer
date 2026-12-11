@@ -90,7 +90,10 @@ const int MESS_CLIPMAP = 1, MESS_WEISS = 2, MESS_KOEPFE = 4, MESS_FELD = 8, MESS
           MESS_RAND_ALT = 131072,
           // seit WSF52 (Werkbuch Wellenstudio 18, B61): der Schaum der App endet im Fenster 8 m nach dem seeseitigen Rand; gesetzt
           // wie bis WSF26e
-          MESS_ZONE_ALT = 262144;
+          MESS_ZONE_ALT = 262144,
+          // seit Sylt 2 U5b-3 (F71 A): im Netz Spiegelung und Durchlass je aufgelöster Flanke (wasser_optik.glsl, optikNetz);
+          // gesetzt wie bis U5b-2 (gegen die Senkrechte)
+          MESS_FLANKE_ALT = 524288;
 bool messAus(int bit) { return (int(boeMehr.w + 0.5) & bit) != 0; }
 // Seit S10c-0 (Seegang Werkbuch 120): Film im Tal (netz_fuss.glsl, wasser.frag) zwischen FILM_MIN und FILM_MAX unter dem
 // Spiegel (m) [G]; im Film zählt die Neigung der Welle zu FILM_NEIGUNG [G].

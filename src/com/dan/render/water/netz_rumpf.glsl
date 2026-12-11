@@ -265,6 +265,7 @@ void main() {
     }
     foam = max(foam, schaumStreifen(P.xz, fuss));                       // seit S10d: Schaumstreifen ab Bft 7
     if (film) { foam = 0.0; blasen = 0.0; glatt = 0.0; schaumT = 0.0; }   // seit S10c-0: im Film kein Schaum (h₀ = 0 hieße überall Brechen)
+    optikNetz = true;                                                   // seit Sylt 2 U5b-3 (F71 A): Spiegelung je Flanke
     vec3 o = wasserOptik(d, P, senk, fuss, eta, tg, wegG, px, lang, au.x, foam);
     farbe = vec4(min(o, vec3(HDR_MAX)), 1.0);
     // seit S3c-8: hier zeichnet das Netz, im inneren Bereich (imNetz wie der alte Weg); im äußersten Ring zeichnen beide,
