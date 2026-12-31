@@ -104,6 +104,12 @@ public final class Hausbild implements Bildteil {
     public static final int KOERPER_KASKADEN = 2;
     public volatile boolean koerperAn = !"aus".equals(System.getProperty("lauf.gestalt"));
     private volatile double[] letzte;
+    /**
+     * Seit Amrum K1: in jede Karte des Schattens nur die Körper zeichnen, deren Schatten im Bild zu sehen sein kann ({@link Schattenwahl};
+     * {@code haeuser.schatten = sparsam} in der Szenendatei, {@code -Dlauf.haeuser.schatten=sparsam}). Das Bild bleibt gleich. Vorgabe aus.
+     */
+    public volatile boolean schattenSparsam = "sparsam".equals(System.getProperty("lauf.haeuser.schatten"));
+    private final Schattenwahl wahl;
 
     /**
      * Aus einem Gebiet ({@code bau/gebaeude.bin}, seit P12b dazu {@code bau/koerper.bin} mit den Körpern der Gestalt);
@@ -141,6 +147,7 @@ public final class Hausbild implements Bildteil {
         this.pfahlGruppen = pg.toArray(new float[0][]);
         for (Bauten.Gebaeude b : bauten.gebaeude)
             if ("Strandkörbe".equals(b.kennung) && b.erster + b.scheitel <= nHaeuser) { korbVon = b.erster; korbBis = b.erster + b.scheitel; }
+        wahl = new Schattenwahl(bauten, KASKADEN);
         scheitel = Puffer.speicher(g, konto, "Häuser, Scheitel", 4L * bauten.scheitel.length);
         scheitel.schreibe(bauten.scheitel);
         float[] h = new float[12 * bauten.gebaeude.size()];
@@ -191,6 +198,7 @@ public final class Hausbild implements Bildteil {
         java.nio.ByteBuffer b = java.nio.ByteBuffer.allocateDirect(4 * werte.length).order(java.nio.ByteOrder.nativeOrder());
         b.asFloatBuffer().put(werte);
         scheitel.schreibe(b, 4L * erster * Bauten.FLOATS);
+        wahl.ersetzt(erster, werte.length / Bauten.FLOATS);
     }
 
     /** Seit Sylt 2 U8c: die Gruppe mit dieser Kennung {erster Scheitel, Zahl} oder null. */
@@ -209,6 +217,9 @@ public final class Hausbild implements Bildteil {
 
     /** Seit P12b: Gibt es Körper der Gestalt? */
     public boolean hatKoerper() { return zahl > zahlHaeuser; }
+
+    /** Seit Amrum K1: je Karte {Scheitel, Aufrufe} im letzten Bild mit {@link #schattenSparsam}; Zahl der Stücke. */
+    public int[][] schattenScheitel() { return new int[][] {wahl.scheitelJeKarte.clone(), wahl.aufrufeJeKarte.clone(), {wahl.erster.length}}; }
 
     public float[] matrix(int k) { return matrix[k] == null ? null : matrix[k].clone(); }
 
@@ -326,6 +337,18 @@ public final class Hausbild implements Bildteil {
             long satzS = zSchatten.satz(scheitel, haeuser, kopf);
             ByteBuffer push = ByteBuffer.allocateDirect(64 * KASKADEN).order(ByteOrder.nativeOrder());
             for (int k = 0; k < KASKADEN; k++) for (float v : matrix[k]) push.putFloat(v);
+            // seit Amrum K1: je Karte die Bereiche der Scheitel (vorher in der Aufzeichnung); sparsam nur die nötigen
+            List<List<int[]>> jeKarte = new ArrayList<>(KASKADEN);
+            boolean sparsam = schattenSparsam;
+            double[] tiefen = new double[KASKADEN];
+            for (int k = 0; k < KASKADEN; k++) tiefen[k] = kaskaden[k] + 300;
+            for (int k = 0; k < KASKADEN; k++) {
+                // seit P12b: die Körper der Gestalt nur in den Kaskaden 0 und 1 – in der weiten (Texel rund 2,4 m) sind
+                // Pfähle von 12 cm und ihre Schatten nicht aufzulösen
+                List<int[]> r = new ArrayList<>(ohneKoerbe(von, k < KOERPER_KASKADEN ? Math.min(bis, pfahlErster) : Math.min(bis, zahlHaeuser)));
+                if (k == 0) r.addAll(nah);                                  // Pfähle nur in der nächsten Kaskade
+                jeKarte.add(sparsam ? wahl.waehle(r, b, auge, l, matrix, kaskaden, tiefen, k, n, R > 0 ? 1 / (2 * R) : 0) : r);
+            }
             a.zeichne("Häuser, Schatten", new Bild[0], null, schatten, 1f, Ablauf.liest(Ablauf.ZEICHNEN, scheitel, kopf), c -> {
                 try (MemoryStack s = stackPush()) {
                     for (int k = 0; k < KASKADEN; k++) {
@@ -334,12 +357,13 @@ public final class Hausbild implements Bildteil {
                         sc.get(0).offset().set(k * n, 0);
                         sc.get(0).extent().set(n, n);
                         vkCmdSetScissor(c, 0, sc);
-                        // seit P12b: die Körper der Gestalt nur in den Kaskaden 0 und 1 – in der weiten (Texel rund 2,4 m) sind
-                        // Pfähle von 12 cm und ihre Schatten nicht aufzulösen
                         ByteBuffer pk = push.slice(64 * k, 64).order(ByteOrder.nativeOrder());
-                        int ende = k < KOERPER_KASKADEN ? Math.min(bis, pfahlErster) : Math.min(bis, zahlHaeuser);
-                        for (int[] r : ohneKoerbe(von, ende)) zSchatten.zeichne(c, satzS, pk, r[1], 1, r[0]);
-                        if (k == 0) for (int[] r : nah) zSchatten.zeichne(c, satzS, pk, r[1], 1, r[0]);   // Pfähle nur in der nächsten Kaskade
+                        boolean gebunden = false;
+                        for (int[] r : jeKarte.get(k)) {
+                            if (gebunden) vkCmdDraw(c, r[1], 1, r[0], 0);     // gleiche Leitung, gleicher Satz, gleiche Karte
+                            else zSchatten.zeichne(c, satzS, pk, r[1], 1, r[0]);
+                            gebunden = true;
+                        }
                     }
                 }
             });

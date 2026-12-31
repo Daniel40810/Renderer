@@ -47,6 +47,29 @@ public final class Szenario {
      * Wetter live oder Szenen ohne Archiv {@code regie}, sonst {@code szene}.
      */
     public String wetterWind;
+    /**
+     * Seit Amrum E1: Belichtung nach dem Licht ({@code Belichtung.nachLicht}) aus {@code belichtung = licht} der Szenendatei oder
+     * {@code szenario.<name>.belichtung}; Vorgabe {@code mittel} (wie bisher).
+     */
+    public boolean belichtungLicht;
+    /** Seit Amrum E1: dabei die Albedo der gedachten Fläche ({@code belichtung.albedo}); NaN: die Vorgabe der Belichtung. */
+    public double belichtungAlbedo = Double.NaN;
+    /** Seit Amrum E1: Bewuchs sparsam zeichnen ({@code Bewuchsbild.sparsam}) aus {@code bewuchs.sparsam = an}; Vorgabe aus. */
+    public boolean bewuchsSparsam;
+    /** Seit Amrum K1: Schatten nur von Häusern, Wegen und Laternen, deren Schatten im Bild zu sehen sein kann ({@code Hausbild.schattenSparsam}) aus {@code haeuser.schatten = sparsam}; Vorgabe aus. */
+    public boolean schattenSparsam;
+    /** Seit Amrum L1: die Wellen ruhen, solange im Bild kein Wasser zu sehen ist ({@link Wellenruhe}) aus {@code seegang.ruht = unsichtbar}; Vorgabe aus. */
+    public boolean wellenRuhen;
+    /** Seit Amrum L1: der Schaum im Zeitraffer in einem Teilschritt je Bild ({@code Schaumfeld.sparsam}) aus {@code seegang.schaum = sparsam}; Vorgabe aus. */
+    public boolean schaumSparsam;
+    /** Seit Amrum I1: die Himmelsansicht im Zeitraffer seltener rechnen und überblenden ({@code Himmel.weich}) aus {@code himmel.uebergang = weich}; Vorgabe aus. */
+    public boolean himmelWeich;
+    /** Seit Amrum H1: feine Gehölze ({@code Bewuchsbild.fein}) aus {@code bewuchs.baeume = fein}; Vorgabe die bisherigen. */
+    public boolean bewuchsFein;
+    /** Seit Amrum F1: der bedeckte Himmel aus der Sonne nach der Luft ({@code Himmel.wolkenLuft}) aus {@code wolken.luft = an}; Vorgabe aus. */
+    public boolean wolkenLuft;
+    /** Seit Amrum F1: die Schwimmer erst setzen, wenn das Wasser da ist ({@code Flotte.startMitPegel}) aus {@code schwimmer.start = pegel}; Vorgabe {@code sofort}. */
+    public boolean schwimmerMitPegel;
 
     public Szenario(String schluessel, String name, File archiv, Instant start, String stufen, int[] fenster3, Instant beginn, double zeitraffer, String ansicht) {
         this.schluessel = schluessel;

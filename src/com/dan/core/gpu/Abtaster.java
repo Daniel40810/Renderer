@@ -22,14 +22,19 @@ public final class Abtaster implements AutoCloseable {
     public final boolean linear, wiederholen;
 
     /** {@code linear}: bilinear, sonst der nächste Bildpunkt; {@code wiederholen}: Kachel, sonst am Rand festgehalten. */
-    public Abtaster(Geraet g, boolean linear, boolean wiederholen) {
+    public Abtaster(Geraet g, boolean linear, boolean wiederholen) { this(g, linear, wiederholen, 0); }
+
+    /** Seit Amrum H1: bilinear und zwischen den Stufen eines Bilds ({@link Bild#feld}) gemischt. */
+    public static Abtaster stufen(Geraet g, boolean wiederholen) { return new Abtaster(g, true, wiederholen, 16); }
+
+    private Abtaster(Geraet g, boolean linear, boolean wiederholen, float stufen) {
         this.g = g;
         this.linear = linear;
         this.wiederholen = wiederholen;
         int f = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST, r = wiederholen ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         try (MemoryStack s = stackPush()) {
-            VkSamplerCreateInfo ci = VkSamplerCreateInfo.calloc(s).sType$Default().magFilter(f).minFilter(f).mipmapMode(VK_SAMPLER_MIPMAP_MODE_NEAREST)
-                    .addressModeU(r).addressModeV(r).addressModeW(r).maxLod(0).unnormalizedCoordinates(false);
+            VkSamplerCreateInfo ci = VkSamplerCreateInfo.calloc(s).sType$Default().magFilter(f).minFilter(f).mipmapMode(stufen > 0 ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST)
+                    .addressModeU(r).addressModeV(r).addressModeW(r).maxLod(stufen).unnormalizedCoordinates(false);
             LongBuffer lb = s.mallocLong(1);
             Geraet.ok(vkCreateSampler(g.device, ci, null, lb), "vkCreateSampler");
             handle = lb.get(0);

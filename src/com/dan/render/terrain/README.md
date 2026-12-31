@@ -210,3 +210,9 @@ Grunds in die Säule, Befunde L8b2 und L8b5). `uferAn` = false oder kein Puffer:
 ## Seit L8p (Seegang Werkbuch 131)
 
 `gelaende_rumpf.glsl` `naesseAmOrt`: im Band vor der Reichweite von S10 (core/gpu `naReich`) blenden Sättigung, Glanz, Pfütze, Teek und Schlickfilm aus; jenseits wie vor S10. K7 (`gelaende_aussen.frag`) ist zurückgebaut.
+
+## Seit Amrum, Lauf H1: Waldboden
+
+Legt `render.bewuchs` die Karte `Bewuchs/Wald` ab (nur mit feinen Gehölzen), zeichnet das Gelände mit `gelaende_wald.frag` (derselbe Rumpf mit
+`MIT_WALD`): unter Kronen Streu, Moos und Gras statt der Kronen aus dem Luftbild, und vom Himmel nur, was durch die Kronen kommt [G].
+Ohne Karte läuft `gelaende.frag` wie bisher, bitgleich.

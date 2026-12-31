@@ -89,6 +89,17 @@ public final class Schaumfeld implements AutoCloseable {
     public volatile int schalter = QUELLE | ZERFALL | TRANSPORT | WINDSEE;
     /** Prüfdrift u = (−a (x − x_p), 0): a (1/s) und x_p (Ost, absolut). */
     public volatile double pruefA, pruefOst;
+    /**
+     * Seit Amrum L1: im Zeitraffer (ab {@link #SPARSAM_AB_S} Modellzeit je Bild) nur einen Teilschritt je Bild statt bis zu
+     * {@link #TEILSCHRITTE}, dafür mit bis zu {@link #COURANT_SPARSAM} Zellen. Quelle und Zerfall sind dieselben (die Quelle hängt am
+     * Bild, exp(−dt/τ) teilt sich beliebig auf); der Schaum treibt weniger weit, was schon bisher gekappt war ({@link #zuletzt}).
+     * In Echtzeit ändert sich nichts. Vorgabe aus.
+     */
+    public volatile boolean sparsam;
+    /** Ab so viel Modellzeit je Bild (s) gilt {@link #sparsam} [G]: in Echtzeit nie erreicht (die Bildschleife kappt bei 0,25 s). */
+    public static final double SPARSAM_AB_S = 0.5;
+    /** Zellen je Teilschritt mit {@link #sparsam}: der Schritt bleibt stabil bis |u| + |v| = 1 Zelle, also bis 0,707 schräg. */
+    public static final double COURANT_SPARSAM = 0.7;
     /** Lebensdauern (s) und Grenze des Watts (m), Vorgaben wie oben; Prüfungen dürfen sie ändern. */
     public volatile double tauOffen = TAU_OFFEN, tauWatt = TAU_WATT, wattBis = WATT_BIS;
 
@@ -146,11 +157,13 @@ public final class Schaumfeld implements AutoCloseable {
                 else if (k.hatDrift()) um[r] = k.driftMax();
             }
         int teile = 1;
+        boolean spar = sparsam && dt >= SPARSAM_AB_S;                         // seit Amrum L1
+        double courant = spar ? COURANT_SPARSAM : COURANT;
         for (int r = 0; r < 2; r++)
-            if (dt > 0 && um[r] > 0) teile = (int) Math.max(teile, Math.min(TEILSCHRITTE, Math.ceil(um[r] * dt / (COURANT * D[r]))));
+            if (!spar && dt > 0 && um[r] > 0) teile = (int) Math.max(teile, Math.min(TEILSCHRITTE, Math.ceil(um[r] * dt / (COURANT * D[r]))));
         double dtZ = dt / teile;
         double[] dtT = new double[2];
-        for (int r = 0; r < 2; r++) dtT[r] = um[r] > 0 ? Math.min(dtZ, COURANT * D[r] / um[r]) : dtZ;
+        for (int r = 0; r < 2; r++) dtT[r] = um[r] > 0 ? Math.min(dtZ, courant * D[r] / um[r]) : dtZ;
         teileZuletzt = teile;
         dtZuletzt = dt;
         dtTransportZuletzt = dtT[0] * teile;

@@ -34,12 +34,16 @@ public final class Gehoelz {
 
     /** Arten der Hallig (F137 A). */
     public static final int ESCHE = 0, SCHWARZERLE = 1, EBERESCHE = 2, SALWEIDE = 3, HOLUNDER = 4, HUNDSROSE = 5;
-    public static final int ARTEN = 6;
+    /** Seit Amrum E1: Nadelbäume der Inselwälder. Die Aufbereitung vergibt sie nicht; ein Gebiet setzt sie selbst (Amrum: Schritt {@code nadelwald}). */
+    public static final int KIEFER = 6, FICHTE = 7;
+    /** Zahl der Arten (seit Amrum E1 acht), davon {@link #ARTEN_HALLIG} aus der Aufbereitung. */
+    public static final int ARTEN = 8, ARTEN_HALLIG = 6;
 
     public static String name(int art) {
         return switch (art) {
             case ESCHE -> "Esche"; case SCHWARZERLE -> "Schwarzerle"; case EBERESCHE -> "Eberesche"; case SALWEIDE -> "Salweide";
             case HOLUNDER -> "Holunder"; case HUNDSROSE -> "Hundsrose";
+            case KIEFER -> "Kiefer"; case FICHTE -> "Fichte";
             default -> "?";
         };
     }

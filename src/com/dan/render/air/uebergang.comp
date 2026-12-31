@@ -1,0 +1,15 @@
+#version 460
+// uebergang.comp – render.air (seit Amrum I1): die Himmelsansicht zwischen zwei gerechneten Zeitpunkten, linear gemischt (Himmel.weich).
+// Mit f = 0 eine Kopie von „von“.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba32f) uniform writeonly image2D ziel;
+layout(set = 0, binding = 1) uniform sampler2D von;
+layout(set = 0, binding = 2) uniform sampler2D nach;
+layout(push_constant) uniform Push { float f; };
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 g = textureSize(von, 0);
+    if (p.x >= g.x || p.y >= g.y) return;
+    vec4 a = texelFetch(von, p, 0);
+    imageStore(ziel, p, f <= 0.0 ? a : mix(a, texelFetch(nach, p, 0), f));
+}

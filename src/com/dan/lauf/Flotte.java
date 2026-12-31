@@ -313,6 +313,20 @@ public final class Flotte implements AutoCloseable {
     private double[] pegelJe, stromJe, tiefeJe = new double[0];
     private double windU, windV;
     private boolean auftrag, neuSetzen = true, ende;
+    /**
+     * Seit Amrum F1: erst setzen, wenn das Wasser da ist. Die Bühne ruft {@link #vorBild} vor dem ersten Stand des Wassers; ohne
+     * Pegel gilt {@link #TROCKEN}, die Schiffe standen damit 5 m tief im Grund, und der Grund warf sie über 100 m hoch (Kutter
+     * gekentert, Fähre am Anleger). An: Solange kein Schwimmer Wasser hat, wartet die Flotte, höchstens {@link #WARTEN_S}; in den
+     * ersten {@link #NACH_S} danach setzt sie neu, wenn ein Schwimmer zum ersten Mal Wasser bekommt. Seit F2 steht dabei, wer im
+     * Flachen liegt (Tonnen bei Niedrigwasser), auf dem Grund statt darin. Vorgabe aus: wie bisher
+     * ({@code schwimmer.start = pegel} in der Szenendatei).
+     */
+    public volatile boolean startMitPegel;
+    /** Längste Zeit ohne Wasser am Anfang und Zeit danach, in der die Flotte noch neu setzt (s der Uhr) [G]. */
+    public static final double WARTEN_S = 10, NACH_S = 2;
+    private double wartetS, laeuftS;
+    /** Wer im vorigen Bild kein Wasser hatte; null: die Flotte wartet noch. */
+    private boolean[] ohneWasser;
     private final Thread faden;
     private long anfrageNr;
     /** Zuletzt: Zeit des Fadens je Bild (ms), Art des Schritts (0 steht, 1 Szene, 2 Uhr, 3 neu gesetzt). */
@@ -499,6 +513,24 @@ public final class Flotte implements AutoCloseable {
                 pg[k] = Double.isNaN(p) ? TROCKEN : p;
                 double[] sv = u.strom(x, y);
                 if (sv != null && !Double.isNaN(sv[0]) && !Double.isNaN(sv[1])) { st[2 * k] = sv[0]; st[2 * k + 1] = sv[1]; }
+            }
+            if (startMitPegel && laeuftS < NACH_S) {                         // seit Amrum F1
+                boolean wasser = false, erstes = false;
+                boolean[] ohne = new boolean[n];
+                for (int k = 0; k < n; k++) {
+                    ohne[k] = !(pg[k] > TROCKEN);
+                    wasser |= !ohne[k];
+                    erstes |= !ohne[k] && ohneWasser != null && ohneWasser[k] && !schwimmer.get(k).steht;
+                }
+                double d = Math.max(0, Math.min(0.5, dtUhr));
+                if (!wasser && ohneWasser == null && wartetS < WARTEN_S) {      // noch nirgends Wasser: warten, die Lagen bleiben leer
+                    wartetS += d;
+                    bildLagen = aus;
+                    return aus;
+                }
+                if (erstes) neuSetzen = true;
+                ohneWasser = ohne;
+                laeuftS += d;
             }
             // seit S7e2: Hs in der Mitte der Plätze der Enten, einmal je Bild
             if (entenMitte == null) {
@@ -894,6 +926,10 @@ public final class Flotte implements AutoCloseable {
             umwelt(s, pg, wu, wv);
             double kr0 = Vorgaben.ruheKraengung(k.form.name());              // seit S7e2: der Balken auf der Kante
             k.einschwimmen(s.wasser, a.ost, a.nord, a.kurs, kr0, 0, t);
+            if (startMitPegel) {                                               // seit Amrum F2: der Grund am neuen Ort; umwelt() oben nahm ihn am alten,
+                s.grundX = Double.NaN;                                         // beim ersten Setzen bei (0, 0), und eine Tonne im Flachen stand im Grund
+                umwelt(s, pg, wu, wv);
+            }
             // auf dem Grund: so hoch, dass die tiefste Säule ihn berührt
             double hoch = 0;
             double[] gr = s.grund;

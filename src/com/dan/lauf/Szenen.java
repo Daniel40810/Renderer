@@ -47,6 +47,17 @@ import java.util.Set;
  * szenario.sediment.schwebstoff = 20                     # g/m³, wo kein Netz des Sediments die Trübung gibt (seit P9b; sonst die Vorgabe 30)
  * szenario.sturm.wetter         = lage Sturm             # seit Wetter W4: live | aus | lage &lt;Lage&gt; | Name eines Regiebuchs
  * szenario.sturm.wetter.wind    = szene                  # seit Wetter W4: szene (Regie folgt dem Wind des Archivs) | regie
+ *
+ * belichtung                    = licht                  # seit Amrum E1: mittel (Vorgabe) | licht (nach dem Licht der Szene, heller Sand bleibt hell); auch je Szenario
+ * belichtung.albedo             = 0.10                   # dabei: Albedo der gedachten Fläche (kleiner: heller)
+ * haeuser.schatten              = sparsam                # seit Amrum K1: nur Häuser, Wege und Laternen in die Schattenkarten, deren Schatten im Bild zu sehen sein kann (Vorgabe alle; dasselbe Bild)
+ * seegang.ruht                  = unsichtbar             # seit Amrum L1: Wellen, Schaum und Netz des Wassers ruhen, solange im Bild kein Wasser zu sehen ist (Vorgabe nie)
+ * seegang.schaum                = sparsam                # seit Amrum L1: im Zeitraffer der Schaum in einem Teilschritt je Bild statt bis zu vier (Vorgabe genau)
+ * himmel.uebergang              = weich                  # seit Amrum I1: die Himmelsansicht im Zeitraffer seltener rechnen und überblenden (Vorgabe sofort)
+ * bewuchs.baeume                = fein                   # seit Amrum H1: Gehölze aus gemalten Zweigen, gebackene Ansichten in der Ferne (Vorgabe einfach)
+ * bewuchs.sparsam               = an                     # seit Amrum E1: nur Gehölze im Bild und ihre Schatten zeichnen, die Ferne gröber (Vorgabe aus)
+ * wolken.luft                   = an                     # seit Amrum F1: der bedeckte Himmel aus der Sonne nach der Luft, nicht aus der darüber (Vorgabe aus: zu hell)
+ * schwimmer.start               = pegel                  # seit Amrum F1: sofort (Vorgabe) | pegel (Schiffe erst setzen, wenn das Wasser da ist)
  * </pre>
  * Ansichten und Szenarien stehen in der Reihenfolge der Datei.
  */
@@ -180,6 +191,32 @@ public final class Szenen {
         if (km == null) km = zahlen("seegang.koerper");
         if (km != null && km.length != 2) throw new IOException(datei + ": seegang.koerper = Ost Nord erwartet");
         sz.koerper = km;
+        // seit Amrum E1: Belichtung nach dem Licht und sparsamer Bewuchs, für alle Szenarien oder je Szenario
+        String be = text(v + "belichtung", text("belichtung", "mittel")).strip().toLowerCase(java.util.Locale.ROOT);
+        if (!be.equals("mittel") && !be.equals("licht")) throw new IOException(datei + ": belichtung = mittel oder licht erwartet, nicht " + be);
+        sz.belichtungLicht = be.equals("licht");
+        sz.belichtungAlbedo = zahl(v + "belichtung.albedo", zahl("belichtung.albedo", Double.NaN));
+        if (sz.belichtungAlbedo <= 0 || sz.belichtungAlbedo > 1) throw new IOException(datei + ": belichtung.albedo = Zahl über 0 bis 1 erwartet");
+        sz.wolkenLuft = List.of("an", "ja", "true").contains(text(v + "wolken.luft", text("wolken.luft", "aus")).strip().toLowerCase(java.util.Locale.ROOT));   // seit Amrum F1
+        String ss = text(v + "schwimmer.start", text("schwimmer.start", "sofort")).strip().toLowerCase(java.util.Locale.ROOT);
+        if (!ss.equals("sofort") && !ss.equals("pegel")) throw new IOException(datei + ": schwimmer.start = sofort oder pegel erwartet, nicht " + ss);
+        sz.schwimmerMitPegel = ss.equals("pegel");
+        String hs = text(v + "haeuser.schatten", text("haeuser.schatten", "alle")).strip().toLowerCase(java.util.Locale.ROOT);           // seit Amrum K1
+        if (!hs.equals("alle") && !hs.equals("sparsam")) throw new IOException(datei + ": haeuser.schatten = alle oder sparsam erwartet, nicht " + hs);
+        sz.schattenSparsam = hs.equals("sparsam");
+        String sr = text(v + "seegang.ruht", text("seegang.ruht", "nie")).strip().toLowerCase(java.util.Locale.ROOT);                    // seit Amrum L1
+        if (!sr.equals("nie") && !sr.equals("unsichtbar")) throw new IOException(datei + ": seegang.ruht = nie oder unsichtbar erwartet, nicht " + sr);
+        sz.wellenRuhen = sr.equals("unsichtbar");
+        String sf = text(v + "seegang.schaum", text("seegang.schaum", "genau")).strip().toLowerCase(java.util.Locale.ROOT);              // seit Amrum L1
+        if (!sf.equals("genau") && !sf.equals("sparsam")) throw new IOException(datei + ": seegang.schaum = genau oder sparsam erwartet, nicht " + sf);
+        sz.schaumSparsam = sf.equals("sparsam");
+        String hu = text(v + "himmel.uebergang", text("himmel.uebergang", "sofort")).strip().toLowerCase(java.util.Locale.ROOT);         // seit Amrum I1
+        if (!hu.equals("sofort") && !hu.equals("weich")) throw new IOException(datei + ": himmel.uebergang = sofort oder weich erwartet, nicht " + hu);
+        sz.himmelWeich = hu.equals("weich");
+        String bb = text(v + "bewuchs.baeume", text("bewuchs.baeume", "einfach")).strip().toLowerCase(java.util.Locale.ROOT);          // seit Amrum H1
+        if (!bb.equals("einfach") && !bb.equals("fein")) throw new IOException(datei + ": bewuchs.baeume = einfach oder fein erwartet, nicht " + bb);
+        sz.bewuchsFein = bb.equals("fein");
+        sz.bewuchsSparsam = List.of("an", "ja", "true").contains(text(v + "bewuchs.sparsam", text("bewuchs.sparsam", "aus")).strip().toLowerCase(java.util.Locale.ROOT));
         return sz;
     }
 

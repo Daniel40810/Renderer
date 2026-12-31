@@ -358,6 +358,18 @@ public final class Flaechenwart implements AutoCloseable {
     /** Hat das Szenario Seegang aus einem Archiv (sonst ruht der Wart)? */
     public synchronized boolean moeglich() { return archiv != null && !netze.isEmpty(); }
 
+    private volatile boolean ruht;
+
+    /**
+     * Seit Amrum L1 ({@link Wellenruhe}): vor {@link #vorBild}, je Bild – im Bild ist kein Wasser zu sehen. Die gezeigte Fläche rechnet
+     * dann nur noch für die Schiffe ({@code Seegangbild.ruht}), und kein neuer Bau fängt an, nur weil sie alt wird oder das Auge
+     * wandert; ein laufender rechnet zu Ende. Ist das Wasser wieder da, gilt der gewöhnliche Anlass: Die alte Fläche bleibt, bis die
+     * neue steht. Die erste Fläche und die nach einem Sprung der Zeit baut der Wart auch in der Ruhe.
+     */
+    public void ruht(boolean r) { ruht = r; }
+
+    public boolean ruht() { return ruht; }
+
     /** Steht eine Fläche (mit Nahfeld) im Bild? */
     public synchronized boolean bereit() { return aktiv != null; }
 
@@ -458,8 +470,12 @@ public final class Flaechenwart implements AutoCloseable {
 
     public synchronized Schaumfeld schaumfeld() {
         if (schaum == null) schaum = new Schaumfeld(g, konto);
+        schaum.sparsam = schaumSparsam;
         return schaum;
     }
+
+    /** Seit Amrum L1: {@code Schaumfeld.sparsam} für das Schaumfeld der Anwendung (vor dem ersten Bild des Szenarios setzen). */
+    public volatile boolean schaumSparsam;
 
     /** Bericht des letzten Baus (Seegangsflaeche.bericht). */
     public String bericht() { return bericht; }
@@ -523,6 +539,7 @@ public final class Flaechenwart implements AutoCloseable {
         if (aktiv != null) {
             aktiv.karte.fernOst = b.ost;
             aktiv.karte.fernNord = b.nord;
+            aktiv.bild.ruht = ruht;                                       // seit Amrum L1
             Auflauf au = auflauf;                                          // seit S6b-2: Anlass zum Setzen, Zeitraffer
             if (au != null) au.vorBild(b, ts, gewollt, netze);
         }
@@ -530,6 +547,7 @@ public final class Flaechenwart implements AutoCloseable {
         if (bau == null || !bau.isAlive()) {
             bau = null;
             if (fehler != null) gescheitert = true;                       // erst ein neuer Anlass von außen baut wieder
+            if (ruht && aktiv != null && !sprung && (koerperMitte == null || kAktiv != null || kGescheitert)) return;   // seit Amrum L1
             if (neu == null && !gescheitert && anlass(b, ts, jetztNs)) starte(b, ts, jetztNs, true);
             else if (neu == null && !gescheitert && aktiv != null && koerperAnlass(ts + (dauerMit + BLENDE_S) * raffer)) starte(b, ts, jetztNs, false);   // seit S7d4
         }

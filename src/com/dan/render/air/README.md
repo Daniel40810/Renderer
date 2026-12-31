@@ -91,3 +91,37 @@ In der Normalatmosphäre (k = 0,13, mit der Gelände und Wasser gesenkt sind) is
 **Albedo aus der Szene (seit P10d, Messung d):** `Himmel.wasserAnteil` (Vorgabe NaN: wie bisher `albedo`) setzt die Anwendung je Bild (`lauf.Bild`: Anteil der Zellen mit Wasser im Umkreis von 15 km). Die Albedo der Luft ist dann 0,06 + 0,17 · (1 − Anteil). J wird nicht neu gerechnet, sondern auf der Karte zwischen den Tabellen für Wasser (0,06) und Land (0,23) gemischt (`jmisch.comp`; beide Sätze beim ersten Mal gerechnet und unter `~/.hallighooge/luft/` abgelegt, 12 Bilder zu 15,7 MB). Neu gemischt, wenn sich die Albedo um mehr als 0,003 ändert; die Ansicht folgt dann verteilt über fünf Bilder. Linear in der Albedo auf 1,2 · 10⁻³ (bezogen auf den größten Wert, gemessen bei 0,145). Prüfung: `AirCheck` Teil 6. Gemessen (Datei 44): mit 0,23 über Wasser ist die Luft auf dem Weg nach unten 2- bis 3,5-mal zu hell.
 
 **Albedo des Wassers (seit P10d, F105 A):** Die 0,06 über Wasser zählten nur die Spiegelung für Licht von überall; Lauf C zeigte den Himmel über viel Wasser dann 10 % zu dunkel (Datei 46). Mit `Himmel.wasserOptik` und `Himmel.wind` (setzt `lauf.Bild` je Bild) ist die Albedo über Wasser je Kanal die von `core.szene.Wasseralbedo`: Fläche (gebacken mit der Referenz: Himmel über einer rauen Wasserkugel ohne Säule gegen Kugeln nach Lambert, je Höhe der Sonne – bei Nacht des Monds – und Wind) plus Säule (aus der Tafel, Licht des Himmels von überall, 3 m tief), höchstens 0,6 [G]. Die Albedo der Szene ist Anteil · Wasser + (1 − Anteil) · 0,23 je Kanal; J wird je Kanal gemischt (in den Gruppen der Himmelsansicht je Wellenlänge, linear zwischen 440, 550 und 680 nm), auch über 0,23 hinaus. Die Luft der Werte (`luft()`, eine Zahl) trägt das Mittel nach Y. Neu gemischt, wenn sich ein Kanal um mehr als 0,003 ändert. Prüfung: `AirCheck` Teil 6 (je Kanal), `render.reference.demo.WasseralbedoCheck`, `lauf.demo.ReferenzCheck` Prüfstein 19. **Seit F106 B ist die Mischung in der Anwendung aus** (`lauf.Bild.ALBEDO_AUS_ANTEIL = false`): Wasser ist für den Himmel kein Boden nach Lambert – die gleichwertige Albedo reicht je nach Sonne, Wind und Richtung von 0,02 bis über 1, nach unten wirkt es dunkel, zur Kimm hell (Datei 47). Der Himmel rechnet wieder mit 0,23 fest; die Mischung bleibt im Code und in `AirCheck` geprüft. J mit spiegelndem Wasser geht nach P11.
+
+## Seit Amrum, Lauf F1: der bedeckte Himmel aus der Sonne nach der Luft
+
+`Himmel.wolkenLuft` (in der Szenendatei `wolken.luft = an`, sonst `-Dlauf.wolken.luft=an`; Vorgabe aus). `bedeckt.comp` rechnet den
+Himmel unter der Decke aus allem, was oben ankommt. Seit W2 ging die direkte Sonne dort so hinein, wie sie über der Luft steht: Die
+Farbe in den Werten trägt die Durchlässigkeit nicht, die übrigen Shader nehmen sie selbst dazu, dieser nicht. Bei 30 km Sicht ist das
+bei 55° Sonnenhöhe das 1,4-Fache, bei 17° das 2,4-Fache und bei 5° das 15-Fache des direkten Lichts. Himmel, Umgebungslicht und
+Spiegelung unter Wolken waren darum zu hell, je tiefer die Sonne, desto mehr. An geht sie mit der Durchlässigkeit bis zum Boden
+hinein (`Scattering.durchWieTabelle`), der Mond ebenso. Aus: bitgleich zu vorher.
+
+## Seit Amrum, Lauf H1: Luft im Wald
+
+Steht das Auge unter Kronen (`Bewuchs/Waldluft`, nur mit feinen Gehölzen), liegt die Luft davor im Schatten: `himmel.comp` nimmt das
+gestreute Licht auf den ersten 80 bis 600 m um diesen Anteil zurück (`farbeM.w`) [G]. Sonst 0, bitgleich.
+
+## Seit Amrum, Lauf I1: weicher Übergang der Himmelsansicht
+
+`Himmel.weich` (in der Szenendatei `himmel.uebergang = weich`, sonst `-Dlauf.himmel.uebergang=weich`; Vorgabe `sofort`, dann bitgleich
+zu vorher). Im Zeitraffer 60 wandert die Sonne je Bild um 1,5 · 10⁻⁴ rad und damit in jedem zweiten Bild über die Schwelle von
+2 · 10⁻⁴: Die Ansicht rechnete ununterbrochen (eine Gruppe je Bild) und sprang alle sechs Bilder. Weich rechnet sie je Runde von 6 bis
+24 Bildern einmal, die fünf Gruppen und die Abbildung je in einem eigenen Bild mit denselben Werten (`werteRunde`), und
+`uebergang.comp` blendet über die nächste Runde linear hinein. Die Werte gelten für den Augenblick, in dem die Blende fertig ist: Sonne
+und Mond um ihren mittleren Weg je Bild voraus. Ein Sprung (Zeit, Ort, Luft) rechnet wie bisher in einem Zug, ein Standbild
+(`Buehne.standbild`) immer genau.
+
+Gemessen gegen die in jedem Bild genau gerechnete Ansicht (obere Halbkugel, lavapipe, 30.12.2026), Abweichung im Mittel und größter
+Schritt eines Bildpunkts der Ansicht von einem Bild zum nächsten:
+
+| Zeit (UTC), Zeitraffer, Sonnenhöhe | sofort | weich |
+|---|---|---|
+| 12:00, 60, 55° | 0,02 %, 0,71 % | 0,07 %, 0,24 % |
+| 19:20, 60, 2° | 0,20 %, 2,31 % | 0,64 %, 0,79 % |
+| 12:00, 300, 55° | 0,32 %, 2,98 % | 0,05 %, 0,69 % |
+| 18:30, 300, 6° | 1,24 %, 4,28 % | 0,19 %, 1,04 % |

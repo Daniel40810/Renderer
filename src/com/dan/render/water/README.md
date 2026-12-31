@@ -298,3 +298,10 @@ Film im Tal (A46): Liegt das Gelände im Bild vor der Fläche der Welle, aber un
 ## Seit L8p (Seegang Werkbuch 131)
 
 K7 (`netz_aussen.frag`, `netz_halb_aussen.frag`, `Wasserbild.aussenAb`) ist zurückgebaut – kein messbarer Gewinn (Werkbuch 130, B44). Die Reichweite von S10 wirkt über `core/gpu/uferband.glsl`.
+
+## Seit Amrum, Lauf L1: Ist Wasser im Bild?
+
+`Wassersicht` legt eine Verdeckungsabfrage um die Durchgänge „Wasser, Netz“ und „Wasser“ (`Wasserbild.sichtZaehlen`, Vorgabe aus). Sie
+zählt die Bildpunkte, die das Wasser wirklich zeichnet: Was hinter Häusern, Gehölzen, Schiffen oder dem Gelände liegt, fällt durch die
+Prüfung der Tiefe. `sichtLies` gibt die Zahl von vor drei Bildern, ohne auf die Karte zu warten. Am Bild ändert das Zählen nichts. Wer die
+Zahl nutzt, steht in `lauf` (`Wellenruhe`).

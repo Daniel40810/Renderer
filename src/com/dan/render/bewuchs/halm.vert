@@ -37,6 +37,8 @@ void main() {
     if (art == 9) { hoch = mix(0.04, 0.08, s) * 1.5; breit = 0.005; }
     // seit Sylt 2 U6a: Strandhafer der Weißdüne (Art 14), Horste 0,6–1 m, schmale eingerollte Blätter [G]
     if (art == 14) { hoch = 0.85; breit = 0.004; }
+    // seit Amrum H1: Gras im Wald (Drahtschmiele), feine Blätter, 20 bis 40 cm [G]
+    if (art == 40) { hoch = 0.30; breit = max(0.0028, 0.0009 * length(rel(b.p.xyz))); }
     hoch *= 0.6 + 0.8 * h1(sd + 1.0);
     // Übergang: weit weg kürzer, bis 0
     vec3 r0 = rel(b.p.xyz);

@@ -77,6 +77,10 @@ public final class Gelaendebild implements Bildteil {
     private final Zeichner zeichner;
     /** Seit K6 der Kosten (Seegang Werkbuch 129): gelaende.frag ohne den Code von S10 – nur geladen mit {@code -Dkosten.ohne10=an}. */
     private final Zeichner zeichnerOhne10;
+    /** Seit Amrum H1: der Zeichner mit Waldboden, geladen mit dem ersten Bild, für das {@code render.bewuchs} die Karte {@link #WALD} ablegt. */
+    private Zeichner zeichnerWald;
+    private Abtaster waldAb;
+    static final String WALD = "Bewuchs/Wald";
     public static final boolean OHNE10_LADEN = "an".equalsIgnoreCase(System.getProperty("kosten.ohne10"));
     /** Seit K6: mit dem Shader ohne S10 zeichnen (nur, wenn er geladen ist; zum Messen). */
     public volatile boolean ohne10;
@@ -892,13 +896,24 @@ public final class Gelaendebild implements Bildteil {
         Puffer naP = naesseAn && z.werte.containsKey(nk) ? z.puffer.getOrDefault(nk, naesseLeer) : naesseLeer;          // seit S10c
         Puffer wetW = z.puffer.getOrDefault("Wetter/Werte", ohneWetter);       // seit Wetter W2
         Bild wetK = z.geteilt.getOrDefault("Wetter/Wolken", leer);
-        Zeichner zz = ohne10 && zeichnerOhne10 != null ? zeichnerOhne10 : zeichner;   // seit K6: zum Messen ohne S10 übersetzt
-        long satz = zz.satz(daten, sicht, stufenPuffer, werte, punkt.an(durch), licht, punkt.an(nb), punkt.an(bb), punkt.an(db), punkt.an(fb), punkt.an(bauB), bauW,
+        Bild wald = z.geteilt.get(WALD);                                       // seit Amrum H1: Waldboden unter feinen Gehölzen
+        Puffer waldL = z.puffer.get(WALD);
+        boolean mitWald = wald != null && waldL != null;
+        if (mitWald && zeichnerWald == null) {
+            Kernel.Bindung P = Kernel.Bindung.PUFFER, X = Kernel.Bindung.TEXTUR;
+            String p = "/com/dan/render/terrain/";
+            zeichnerWald = Zeichner.lade(g, p + "gelaende.vert", p + "gelaende_wald.frag", 16, null, zeichner.art, P, P, P, P, X, P, X, X, X, X, X, P, X, P, X, P, P, X, P, P, X, P);
+            waldAb = new Abtaster(g, true, false);
+        }
+        Zeichner zz = mitWald ? zeichnerWald : ohne10 && zeichnerOhne10 != null ? zeichnerOhne10 : zeichner;   // seit K6: zum Messen ohne S10 übersetzt
+        long satz = mitWald ? zz.satz(daten, sicht, stufenPuffer, werte, punkt.an(durch), licht, punkt.an(nb), punkt.an(bb), punkt.an(db), punkt.an(fb), punkt.an(bauB), bauW,
+                punkt.an(gb), gp, punkt.an(ansicht), swP, wetW, wiederholt.an(wetK), ufP, naP, waldAb.an(wald), waldL) : zz.satz(daten, sicht, stufenPuffer, werte, punkt.an(durch), licht, punkt.an(nb), punkt.an(bb), punkt.an(db), punkt.an(fb), punkt.an(bauB), bauW,
                 punkt.an(gb), gp, punkt.an(ansicht), swP, wetW, wiederholt.an(wetK), ufP, naP);
         List<int[]> wahl = waehle(z.blick);
         ByteBuffer push = ByteBuffer.allocateDirect(16 * Math.max(1, wahl.size())).order(ByteOrder.nativeOrder());
         a.zeichne("Gelände", new Bild[] {z.hdr}, null, z.tiefe, null,
                 Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, daten, sicht, stufenPuffer, werte, licht, bauW, gp, swP, wetW, ufP, naP),
+                        mitWald ? Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, waldL), Ablauf.textur(Ablauf.ZEICHNEN, wald)) : new Ablauf.Zugriff[0],
                         Ablauf.textur(Ablauf.ZEICHNEN, verschieden(durch, nb, bb, db, fb, bauB, gb, ansicht, wetK))), c -> {
                     int i = 0;
                     for (int[] w : wahl) {
@@ -961,6 +976,8 @@ public final class Gelaendebild implements Bildteil {
         stop();
         zeichner.close();
         if (zeichnerOhne10 != null) zeichnerOhne10.close();
+        if (zeichnerWald != null) zeichnerWald.close();
+        if (waldAb != null) waldAb.close();
         kSicht.close();
         kLicht.close();
         daten.close();

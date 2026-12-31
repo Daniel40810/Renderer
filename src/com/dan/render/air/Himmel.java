@@ -84,6 +84,14 @@ public final class Himmel implements Bildteil {
      * streut (Luftperspektive unter der Decke). Mit 0, 1, 1, 1 ist das Bild wie vorher (bitgleich).
      */
     public volatile double wolken = 0, wolkenDiffus = 1, wolkenSonne = 1, wolkenStreu = 1;
+    /**
+     * Seit Amrum F1: der bedeckte Himmel aus der Sonne nach der Luft. Seit W2 ging sie so hinein, wie sie oben ankommt (die Farbe
+     * in den Werten trägt die Durchlässigkeit nicht, jeder Shader nimmt sie selbst dazu, bedeckt.comp nicht): Bei 30 km Sicht ist das
+     * bei 55° Sonnenhöhe das 1,4-Fache, bei 17° das 2,4-Fache und bei 5° das 15-Fache des direkten Lichts, und der Himmel unter der
+     * Decke, das Umgebungslicht und die Spiegelung wurden zu hell. Vorgabe aus: wie bisher ({@code wolken.luft = an} in der
+     * Szenendatei, {@code -Dlauf.wolken.luft=an}).
+     */
+    public volatile boolean wolkenLuft = "an".equals(System.getProperty("lauf.wolken.luft"));
     /** Seit P10d (Messung d): Bodenalbedo über Wasser und über trockenem Land (Watt) [G]. */
     public static final double ALB_WASSER = 0.06, ALB_LAND = 0.23;
     /**
@@ -130,6 +138,34 @@ public final class Himmel implements Bildteil {
     private final Bild durch, mehr, ansicht, ansichtW;
     /** Seit Wetter W2: Bestrahlung einer waagerechten Fläche durch Sonne und Mond ohne Wolken (lx), aus {@link #werte}. */
     private final double[] direktH = new double[3];
+    /** Seit Amrum E1: dieselbe Bestrahlung ohne Luft und die nach der Durchlässigkeit der Luft (lx, nach Y gewichtet; seit F1 je Kanal). */
+    private double obenH, untenH;
+    private final double[] nachLuftH = new double[3];
+    private final double[] durchBei = {Double.NaN, Double.NaN};
+    private final double[][] durchWert = new double[2][];
+
+    /** Seit Amrum E1: Durchlässigkeit der Luft bis zum Boden in Richtung mu wie in der Tabelle der Karte (Sonne 0, Mond 1); neu nur, wenn sich mu um mehr als 1e-4 ändert. */
+    private double[] durchBoden(Atmosphere at, double mu, int i) {
+        if (mu <= 0) return new double[3];
+        if (durchWert[i] == null || !(Math.abs(durchBei[i] - mu) <= 1e-4)) {
+            durchWert[i] = Scattering.durchWieTabelle(at, Atmosphere.BOTTOM + 2, mu);
+            durchBei[i] = mu;
+        }
+        return durchWert[i];
+    }
+
+    /**
+     * Seit Amrum E1: Beleuchtung einer waagerechten Fläche im letzten Bild (lx), Sonne und Mond nach Luft und Wolken und der
+     * Himmel. Der klare Himmel gibt rund die Hälfte dessen, was die Luft der Sonne nimmt (Rayleigh und Dunst streuen fast ohne
+     * zu schlucken, die Hälfte davon nach unten) [G]; unter der Decke das Licht des bedeckten Himmels, wie bedeckt.comp es rechnet.
+     * {@code sonneHier}: Anteil der Sonne am Ort gegen das Mittel unter den Wolken (1 im Mittel, im Schatten einer Wolke kleiner).
+     * Nach Sonnenuntergang zu klein (die Dämmerung fehlt). Für {@code render.frame.Belichtung.nachLicht}.
+     */
+    public double beleuchtung(double sonneHier) {
+        double direkt = wolkenLuft ? untenH : Y[0] * direktH[0] + Y[1] * direktH[1] + Y[2] * direktH[2], klar = 0.5 * Math.max(0, obenH - untenH);
+        double w = Math.max(0, Math.min(1, wolken));
+        return untenH * Math.max(0, Math.min(1, wolkenSonne * sonneHier)) + (1 - w) * klar + w * Math.max(0, Math.min(1, wolkenDiffus)) * (direkt + klar);
+    }
     /** Spektral: Durchlässigkeit und J je Gruppe. */
     private final Bild[] spD = new Bild[GRUPPEN], spJ = new Bild[GRUPPEN];
     /** F62 A: je Gruppe ein Kernel und ihr Bild (drei Wellenlängen der Sonne je Einheit Bestrahlung). */
@@ -155,6 +191,26 @@ public final class Himmel implements Bildteil {
     public static final double HOEHE_SPRUNG = 100;
     /** Seit S9d-1: Schalter für die Grenzen der Höhe; {@code -Dlauf.himmel.hoehe=alt} rechnet wie bis S9c (nur relativ). */
     public volatile boolean hoeheGrenze = !"alt".equals(System.getProperty("lauf.himmel.hoehe"));
+    /**
+     * Seit Amrum I1: die Himmelsansicht seltener rechnen und dazwischen überblenden ({@code himmel.uebergang = weich} in der Szenendatei,
+     * {@code -Dlauf.himmel.uebergang=weich}; Vorgabe aus, dann bitgleich zu vorher). Im Zeitraffer wandert die Sonne in jedem zweiten Bild
+     * über die Schwelle, und die Ansicht rechnete ununterbrochen, mit einem kleinen Sprung alle sechs Bilder. Weich rechnet sie je Runde
+     * von {@link #RUNDE_MIN} bis {@link #RUNDE_MAX} Bildern einmal: fünf Gruppen und die Ansicht je in einem eigenen Bild, alle mit denselben
+     * Werten, und blendet sie über die nächste Runde linear hinein. Die Werte gelten für den Augenblick, in dem die Blende fertig ist (Sonne und
+     * Mond um ihren mittleren Weg je Bild voraus), darum hinkt der Himmel nicht nach. Sonnenscheibe, Licht und Schatten bleiben am Augenblick.
+     */
+    public volatile boolean weich = "weich".equals(System.getProperty("lauf.himmel.uebergang"));
+    /** Länge einer Runde (Bilder) und Weg der Sonne je Runde (rad, rund 0,3°) [G]. */
+    public static final int RUNDE_MIN = 6, RUNDE_MAX = 24;
+    public static final double RUNDE_WINKEL = 5.2e-3;
+    private Bild ansichtVon, ansichtNach;
+    private Puffer werteRunde;
+    private Kernel kUebergang;
+    private float[] rundeWerte;
+    /** Sonne und Mond im vorigen Bild und ihr mittlerer Weg je Bild (Szenenrichtungen, sechs Zahlen). */
+    private final float[] lichtVor = new float[6], lichtWeg = new float[6];
+    private boolean lichtVorDa, blendet;
+    private int bildNr, rundeBeginn = -1, rundeLang, rundeTeil, blendeBeginn, blendeLang;
     private int gruppeDran;
     private final Puffer werte, spektrum;
     private Streuordnungen kanaele, spektral;
@@ -380,9 +436,16 @@ public final class Himmel implements Bildteil {
         farbeNs = System.nanoTime() - n0;
         // seit Wetter W2: die Decke schwächt Sonne und Mond im Mittel (T̄), w die Schwächung des Gestreuten vor dem Gelände
         for (int c = 0; c < 3; c++) direktH[c] = eS * fS[c] * Math.max(0, sS[1]) + eM[c] * fM[c] * Math.max(0, mS[1]);
+        obenH = eS * Math.max(0, sS[1]) + (Y[0] * eM[0] + Y[1] * eM[1] + Y[2] * eM[2]) * Math.max(0, mS[1]);   // seit Amrum E1
+        double[] luftS = durchBoden(at, sS[1], 0), luftM = durchBoden(at, mS[1], 1);
+        untenH = 0;
+        for (int c = 0; c < 3; c++) {
+            nachLuftH[c] = eS * fS[c] * luftS[c] * Math.max(0, sS[1]) + eM[c] * fM[c] * luftM[c] * Math.max(0, mS[1]);
+            untenH += Y[c] * nachLuftH[c];
+        }
         double ts = Math.max(0, Math.min(1, wolkenSonne)), tstreu = Math.max(0, Math.min(1, wolkenStreu));
         set(w, 52, fS[0] * ts, fS[1] * ts, fS[2] * ts, 1 - tstreu);
-        set(w, 56, fM[0] * ts, fM[1] * ts, fM[2] * ts, 0);
+        set(w, 56, fM[0] * ts, fM[1] * ts, fM[2] * ts, z.werte.containsKey("Bewuchs/Waldluft") ? z.werte.get("Bewuchs/Waldluft")[0] : 0);   // w seit Amrum H1: das Auge im Wald
         double hsS = Math.toDegrees(Math.asin(Math.max(-1, Math.min(1, sS[1])))), hmS = Math.toDegrees(Math.asin(Math.max(-1, Math.min(1, mS[1]))));
         hoeheSonne = hsS;
         hoeheMond = hmS;
@@ -481,39 +544,30 @@ public final class Himmel implements Bildteil {
         // Seit F62 A über fünf Bilder verteilt: je Bild eine Gruppe, nach der fünften die Abbildung nach sRGB.
         // Seit S9d-1 (SF185 A): die Höhe erst ab HOEHE_MIN (verteilt) und HOEHE_SPRUNG (in einem Zug) dazu.
         double hMin = hoeheGrenze ? HOEHE_MIN : 0, hSprung = hoeheGrenze ? HOEHE_SPRUNG : 0;
-        boolean alles = ansichtWerte == null || neuGerechnet != gebautBei || abstand(w, 1e-2f, 5e-2f, hSprung)
-                || !verteilt && (gruppeDran > 0 || jNeu || abstand(w, 2e-4f, 1e-3f, hMin));
-        if (alles || gruppeDran > 0 || jNeu || abstand(w, 2e-4f, 1e-3f, hMin)) {
-            jNeu = false;
-            gebautBei = neuGerechnet;
-            boolean fertig;
-            if (alles) {
-                for (int i = 0; i < GRUPPEN; i++) gruppe(a, i);
-                gruppeDran = 0;
-                fertig = true;
-            } else {
-                gruppe(a, gruppeDran);
-                gruppeDran = (gruppeDran + 1) % GRUPPEN;
-                fertig = gruppeDran == 0;
-            }
-            if (fertig) {
-                ansichtWerte = w.clone();
-                ansichtGerechnet++;
-                Object[] sa = new Object[5 + GRUPPEN];
-                sa[0] = ansicht;
-                sa[1] = punkt.an(durch);
-                sa[2] = punkt.an(mehr);
-                sa[3] = werte;
-                sa[4] = spektrum;
-                Bild[] tex = new Bild[2 + GRUPPEN];
-                tex[0] = durch;
-                tex[1] = mehr;
-                for (int i = 0; i < GRUPPEN; i++) {
-                    sa[5 + i] = punkt.an(spL[i]);
-                    tex[2 + i] = spL[i];
+        if (weich && ansichtWerte != null && neuGerechnet == gebautBei && !sprung(w, hSprung)) weich(a, w, hMin);
+        else {
+            rundeBeginn = -1;                                                   // seit Amrum I1: ein Sprung bricht Runde und Blende ab
+            blendet = lichtVorDa = false;
+            boolean alles = ansichtWerte == null || neuGerechnet != gebautBei || abstand(w, 1e-2f, 5e-2f, hSprung)
+                    || !verteilt && (gruppeDran > 0 || jNeu || abstand(w, 2e-4f, 1e-3f, hMin));
+            if (alles || gruppeDran > 0 || jNeu || abstand(w, 2e-4f, 1e-3f, hMin)) {
+                jNeu = false;
+                gebautBei = neuGerechnet;
+                boolean fertig;
+                if (alles) {
+                    for (int i = 0; i < GRUPPEN; i++) gruppe(a, i);
+                    gruppeDran = 0;
+                    fertig = true;
+                } else {
+                    gruppe(a, gruppeDran);
+                    gruppeDran = (gruppeDran + 1) % GRUPPEN;
+                    fertig = gruppeDran == 0;
                 }
-                a.rechne("Himmel, Ansicht", kAnsicht, kAnsicht.satz(sa), null, Kernel.gruppen(ANSICHT_W, 8), Kernel.gruppen(ANSICHT_H, 8), 1,
-                        Ablauf.und(Ablauf.schreibt(ansicht), Ablauf.textur(Ablauf.RECHNEN, tex), Ablauf.liest(Ablauf.RECHNEN, werte, spektrum)));
+                if (fertig) {
+                    ansichtWerte = w.clone();
+                    ansichtGerechnet++;
+                    ansicht(a, ansicht, werte);
+                }
             }
         }
         z.geteilt.put(DURCH, durch);
@@ -524,7 +578,8 @@ public final class Himmel implements Bildteil {
         double gw = Math.max(0, Math.min(1, wolken));
         if (gw > 1e-4) {
             java.nio.ByteBuffer pc = java.nio.ByteBuffer.allocateDirect(32).order(java.nio.ByteOrder.nativeOrder());
-            pc.putFloat(0, (float) direktH[0]).putFloat(4, (float) direktH[1]).putFloat(8, (float) direktH[2]).putFloat(12, (float) gw);
+            double[] dH = wolkenLuft ? nachLuftH : direktH;                  // seit Amrum F1
+            pc.putFloat(0, (float) dH[0]).putFloat(4, (float) dH[1]).putFloat(8, (float) dH[2]).putFloat(12, (float) gw);
             pc.putFloat(16, (float) Math.max(0, Math.min(1, wolkenDiffus))).putFloat(20, (float) albedo).putFloat(24, 0).putFloat(28, 0);
             a.rechne("Himmel, bedeckt", kBedeckt, kBedeckt.satz(ansichtW, punkt.an(ansicht), werte), pc, 1, 1, 1,
                     Ablauf.und(Ablauf.schreibt(ansichtW), Ablauf.textur(Ablauf.RECHNEN, ansicht), Ablauf.liest(Ablauf.RECHNEN, werte)));
@@ -532,12 +587,122 @@ public final class Himmel implements Bildteil {
         } else z.geteilt.put(ANSICHT, ansicht);
     }
 
-    /** Eine Gruppe der Ansicht: drei Wellenlängen der Sonne mit den Werten dieses Bilds. */
-    private void gruppe(Ablauf a, int i) {
-        a.rechne("Himmel, Ansicht, Gruppe", kGruppe[i], kGruppe[i].satz(spL[i], punkt.an(spD[i]), punkt.an(spJ[i]), werte, spektrum), null,
-                Kernel.gruppen(ANSICHT_W, 8), Kernel.gruppen(ANSICHT_H, 8), 1,
-                Ablauf.und(Ablauf.schreibt(spL[i]), Ablauf.textur(Ablauf.RECHNEN, spD[i], spJ[i]), Ablauf.liest(Ablauf.RECHNEN, werte, spektrum)));
+    /** Seit Amrum I1: eine Runde der Ansicht, verteilt, und die Blende von der vorigen zur neuen ({@link #weich}). */
+    private void weich(Ablauf a, float[] w, double hMin) {
+        if (kUebergang == null) {
+            kUebergang = Kernel.lade(g, "/com/dan/render/air/uebergang.comp", 4, null, Kernel.Bindung.BILD, Kernel.Bindung.TEXTUR, Kernel.Bindung.TEXTUR);
+            ansichtVon = new Bild(g, konto, "Himmel/Ansicht, davor", ANSICHT_W, ANSICHT_H, Bild.RGBA32F);
+            ansichtNach = new Bild(g, konto, "Himmel/Ansicht, danach", ANSICHT_W, ANSICHT_H, Bild.RGBA32F);
+            werteRunde = Puffer.speicher(g, konto, "Himmel/Werte der Runde", WERTE_FLOATS * 4L);
+        }
+        bildNr++;
+        gruppeDran = 0;
+        boolean da = lichtVorDa;
+        double weg = licht(w);
+        if (da && rundeBeginn < 0 && (jNeu || abstand(w, 2e-4f, 1e-3f, hMin))) {
+            jNeu = false;
+            rundeBeginn = bildNr;
+            rundeTeil = 0;
+            rundeLang = (int) Math.max(RUNDE_MIN, Math.min(RUNDE_MAX, Math.round(RUNDE_WINKEL / Math.max(weg, 1e-9))));
+            rundeWerte = w.clone();
+            int vor = (GRUPPEN * rundeLang + GRUPPEN) / (GRUPPEN + 1) + GRUPPEN * rundeLang / (GRUPPEN + 1);   // Bilder bis zum Ende der Blende
+            for (int k = 0; k < 2; k++) {
+                int o = k == 0 ? 4 : 12;
+                double x = w[o] + vor * lichtWeg[3 * k], y = w[o + 1] + vor * lichtWeg[3 * k + 1], q = w[o + 2] + vor * lichtWeg[3 * k + 2], n = Math.sqrt(x * x + y * y + q * q);
+                rundeWerte[o] = (float) (x / n);
+                rundeWerte[o + 1] = (float) (y / n);
+                rundeWerte[o + 2] = (float) (q / n);
+            }
+            ByteBuffer d = ByteBuffer.allocateDirect(WERTE_FLOATS * 4).order(ByteOrder.nativeOrder());
+            for (float f : rundeWerte) d.putFloat(f);
+            d.flip();
+            a.durchgang("Himmel, Werte der Runde", new Ablauf.Zugriff[] {new Ablauf.Zugriff(werteRunde, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, 0)},
+                    c -> vkCmdUpdateBuffer(c, werteRunde.handle, 0, d));
+        }
+        if (rundeBeginn >= 0 && (bildNr - rundeBeginn) * (GRUPPEN + 1) >= rundeTeil * rundeLang) {
+            if (rundeTeil < GRUPPEN) gruppe(a, rundeTeil, werteRunde);
+            else {
+                uebergang(a, ansichtVon, ansicht, ansicht, 0);              // was gerade zu sehen ist, wird der Anfang der neuen Blende
+                ansicht(a, ansichtNach, werteRunde);
+                ansichtWerte = rundeWerte;
+                ansichtGerechnet++;
+                rundeBeginn = -1;
+                blendet = true;
+                blendeBeginn = bildNr;
+                blendeLang = GRUPPEN * rundeLang / (GRUPPEN + 1) + 1;       // so lange dauert es bis zur nächsten
+            }
+            rundeTeil++;
+        }
+        if (blendet) {
+            float f = Math.min(1, (bildNr - blendeBeginn + 1f) / blendeLang);
+            uebergang(a, ansicht, ansichtVon, ansichtNach, f);
+            blendet = f < 1;
+        }
     }
+
+    /** Merkt sich Sonne und Mond dieses Bilds, mittelt ihren Weg und gibt den mittleren Weg der Sonne je Bild zurück (rad). */
+    private double licht(float[] w) {
+        double r = 0;
+        for (int i = 0; i < 6; i++) {
+            float x = w[i < 3 ? 4 + i : 9 + i], d = lichtVorDa ? x - lichtVor[i] : 0;
+            lichtWeg[i] = !lichtVorDa || lichtWeg[i] == 0 || d == 0 ? d : lichtWeg[i] + 0.2f * (d - lichtWeg[i]);
+            lichtVor[i] = x;
+            if (i < 3) r += lichtWeg[i] * lichtWeg[i];
+        }
+        lichtVorDa = true;
+        return Math.sqrt(r);
+    }
+
+    /** Ein Sprung (Zeit, Ort, Luft), den die Blende nicht überbrücken soll: Dann rechnet die Ansicht wie sonst in einem Zug. */
+    private boolean sprung(float[] w, double hSprung) {
+        if (abstand(w, 0.15f, 2e-1f, hSprung)) return true;
+        double dh = Math.abs(ansichtWerte[7] - w[7]);
+        if (dh > hSprung && dh > 5e-2 * Math.max(Math.abs(ansichtWerte[7]), Math.abs(w[7]))) return true;
+        if (!lichtVorDa) return abstand(w, 1e-2f, 2e-1f, hSprung);
+        double d = 0, m = 0;
+        for (int i = 0; i < 3; i++) {
+            d += Math.pow(w[4 + i] - lichtVor[i], 2);
+            m += lichtWeg[i] * lichtWeg[i];
+        }
+        return Math.sqrt(d) > 5e-3 + 4 * Math.sqrt(m);
+    }
+
+    private void uebergang(Ablauf a, Bild ziel, Bild von, Bild nach, float f) {
+        ByteBuffer pc = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).putFloat(0, f);
+        a.rechne("Himmel, Ansicht, Übergang", kUebergang, kUebergang.satz(ziel, punkt.an(von), punkt.an(nach)), pc, Kernel.gruppen(ANSICHT_W, 8), Kernel.gruppen(ANSICHT_H, 8), 1,
+                Ablauf.und(Ablauf.schreibt(ziel), von == nach ? Ablauf.textur(Ablauf.RECHNEN, von) : Ablauf.textur(Ablauf.RECHNEN, von, nach)));
+    }
+
+    /** Die Ansicht aus den fünf Gruppen nach {@code ziel}, mit den Werten {@code wp}. */
+    private void ansicht(Ablauf a, Bild ziel, Puffer wp) {
+        Object[] sa = new Object[5 + GRUPPEN];
+        sa[0] = ziel;
+        sa[1] = punkt.an(durch);
+        sa[2] = punkt.an(mehr);
+        sa[3] = wp;
+        sa[4] = spektrum;
+        Bild[] tex = new Bild[2 + GRUPPEN];
+        tex[0] = durch;
+        tex[1] = mehr;
+        for (int i = 0; i < GRUPPEN; i++) {
+            sa[5 + i] = punkt.an(spL[i]);
+            tex[2 + i] = spL[i];
+        }
+        a.rechne("Himmel, Ansicht", kAnsicht, kAnsicht.satz(sa), null, Kernel.gruppen(ANSICHT_W, 8), Kernel.gruppen(ANSICHT_H, 8), 1,
+                Ablauf.und(Ablauf.schreibt(ziel), Ablauf.textur(Ablauf.RECHNEN, tex), Ablauf.liest(Ablauf.RECHNEN, wp, spektrum)));
+    }
+
+    /** Eine Gruppe der Ansicht: drei Wellenlängen der Sonne mit den Werten dieses Bilds. */
+    private void gruppe(Ablauf a, int i) { gruppe(a, i, werte); }
+
+    private void gruppe(Ablauf a, int i, Puffer wp) {
+        a.rechne("Himmel, Ansicht, Gruppe", kGruppe[i], kGruppe[i].satz(spL[i], punkt.an(spD[i]), punkt.an(spJ[i]), wp, spektrum), null,
+                Kernel.gruppen(ANSICHT_W, 8), Kernel.gruppen(ANSICHT_H, 8), 1,
+                Ablauf.und(Ablauf.schreibt(spL[i]), Ablauf.textur(Ablauf.RECHNEN, spD[i], spJ[i]), Ablauf.liest(Ablauf.RECHNEN, wp, spektrum)));
+    }
+
+    /** Seit Amrum E1: Richtung zur Sonne (Ost, oben, Süd) im letzten Bild; null vor dem ersten. */
+    public double[] richtungSonne() { float[] w = letzte; return w == null ? null : new double[] {w[4], w[5], w[6]}; }
 
     /** Seit Wetter W2b: Höhe der Sonne (Grad, mit der Hebung) im letzten Bild. */
     public double hoeheSonne() { return hoeheSonne; }
@@ -588,6 +753,12 @@ public final class Himmel implements Bildteil {
             if (jLand[i] != null) jLand[i].close();
         }
         kAnsicht.close();
+        if (kUebergang != null) {
+            kUebergang.close();
+            ansichtVon.close();
+            ansichtNach.close();
+            werteRunde.close();
+        }
         kHimmel.close();
         kBedeckt.close();
         ansichtW.close();

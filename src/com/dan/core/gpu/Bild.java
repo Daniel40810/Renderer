@@ -42,6 +42,8 @@ public final class Bild implements Mittel, AutoCloseable {
     public final long handle, ansicht;
     final long nummer = Kernel.NUMMER.incrementAndGet();
     public final int breite, hoehe, format, nutzung;
+    /** Seit Amrum H1: Schichten (Feld aus Bildern) und Stufen (Verkleinerungen); sonst je 1. */
+    public final int schichten, stufen;
     final long allocation;
     private final Konto konto;
     private final String name;
@@ -50,18 +52,30 @@ public final class Bild implements Mittel, AutoCloseable {
     private boolean zu;
 
     /** Ein Bild als Ziel von Kernels oder Zeichnern und Quelle für Texturen und Kopien. */
-    public Bild(Geraet g, Konto konto, String name, int breite, int hoehe, int format) {
+    public Bild(Geraet g, Konto konto, String name, int breite, int hoehe, int format) { this(g, konto, name, breite, hoehe, format, 1, 1, false); }
+
+    /**
+     * Seit Amrum H1: ein Feld aus {@code schichten} Bildern mit {@code stufen} Verkleinerungen, nur als Textur
+     * ({@code sampler2DArray}, {@link Abtaster#stufen}); gefüllt mit {@link #schreibeStufen}.
+     */
+    public static Bild feld(Geraet g, Konto konto, String name, int breite, int hoehe, int format, int schichten, int stufen) {
+        return new Bild(g, konto, name, breite, hoehe, format, schichten, stufen, true);
+    }
+
+    private Bild(Geraet g, Konto konto, String name, int breite, int hoehe, int format, int schichten, int stufen, boolean feld) {
         this.g = g;
+        this.schichten = schichten;
+        this.stufen = stufen;
         this.konto = konto;
         this.name = name;
         this.breite = breite;
         this.hoehe = hoehe;
         this.format = format;
-        bytes = (long) breite * hoehe * bytesJePunkt(format);
-        nutzung = nutzung(g, format);
+        bytes = schichten * bytesJeSchicht(breite, hoehe, format, stufen);
+        nutzung = feld ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT : nutzung(g, format);
         if (konto != null) konto.buche(bytes, name);
         try (MemoryStack s = stackPush()) {
-            VkImageCreateInfo ci = VkImageCreateInfo.calloc(s).sType$Default().imageType(VK_IMAGE_TYPE_2D).format(format).mipLevels(1).arrayLayers(1).samples(VK_SAMPLE_COUNT_1_BIT)
+            VkImageCreateInfo ci = VkImageCreateInfo.calloc(s).sType$Default().imageType(VK_IMAGE_TYPE_2D).format(format).mipLevels(stufen).arrayLayers(schichten).samples(VK_SAMPLE_COUNT_1_BIT)
                     .tiling(VK_IMAGE_TILING_OPTIMAL).initialLayout(VK_IMAGE_LAYOUT_UNDEFINED).usage(nutzung);
             ci.extent().set(breite, hoehe, 1);
             if (g.familien.length > 1) ci.sharingMode(VK_SHARING_MODE_CONCURRENT).pQueueFamilyIndices(s.ints(g.familien));
@@ -76,7 +90,7 @@ public final class Bild implements Mittel, AutoCloseable {
             }
             handle = lb.get(0);
             allocation = pa.get(0);
-            ansicht = ansicht(g, handle, format, name);
+            ansicht = ansicht(g, handle, format, name, schichten, stufen, feld);
         }
     }
 
@@ -92,7 +106,8 @@ public final class Bild implements Mittel, AutoCloseable {
         this.allocation = 0;
         this.bytes = 0;
         this.nutzung = nutzung;
-        this.ansicht = ansicht(g, handle, format, name);
+        this.schichten = this.stufen = 1;
+        this.ansicht = ansicht(g, handle, format, name, 1, 1, false);
     }
 
     /** Ein Bild der Swapchain als {@link Mittel}; {@link #close} gibt nur die Ansicht frei. */
@@ -105,10 +120,10 @@ public final class Bild implements Mittel, AutoCloseable {
         return new Bild(g, name, handle, breite, hoehe, format, nutzung);
     }
 
-    private static long ansicht(Geraet g, long handle, int format, String name) {
+    private static long ansicht(Geraet g, long handle, int format, String name, int schichten, int stufen, boolean feld) {
         try (MemoryStack s = stackPush()) {
-            VkImageViewCreateInfo vi = VkImageViewCreateInfo.calloc(s).sType$Default().image(handle).viewType(VK_IMAGE_VIEW_TYPE_2D).format(format);
-            vi.subresourceRange().aspectMask(aspekt(format)).levelCount(1).layerCount(1);
+            VkImageViewCreateInfo vi = VkImageViewCreateInfo.calloc(s).sType$Default().image(handle).viewType(feld ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D).format(format);
+            vi.subresourceRange().aspectMask(aspekt(format)).levelCount(stufen).layerCount(schichten);
             LongBuffer lb = s.mallocLong(1);
             Geraet.ok(vkCreateImageView(g.device, vi, null, lb), "vkCreateImageView " + name);
             return lb.get(0);
@@ -226,6 +241,45 @@ public final class Bild implements Mittel, AutoCloseable {
             });
             g.grafik.einmal(c -> a.aufnehmen(c, null));
         }
+    }
+
+    /** Seit Amrum H1: Byte einer Schicht mit allen Stufen. */
+    public static long bytesJeSchicht(int breite, int hoehe, int format, int stufen) {
+        long n = 0;
+        for (int s = 0; s < stufen; s++) n += (long) Math.max(1, breite >> s) * Math.max(1, hoehe >> s) * bytesJePunkt(format);
+        return n;
+    }
+
+    /**
+     * Seit Amrum H1: lädt die Schichten {@code erste} bis {@code erste + zahl − 1} mit allen Stufen hoch (je Stufe alle
+     * Schichten hintereinander; wartet). Wie {@link #schreibe(ByteBuffer)}: kein Bild darf sie gerade lesen.
+     */
+    public void schreibeStufen(ByteBuffer daten, int erste, int zahl) {
+        try (Puffer z = Puffer.neu(g, null, name + " (hin)", daten.remaining(), 0, Puffer.Art.WIRT)) {
+            z.schreibe(daten, 0);
+            Ablauf a = new Ablauf(g, g.grafik);
+            hochladen(a, z, erste, zahl);
+            g.grafik.einmal(c -> a.aufnehmen(c, null));
+        }
+    }
+
+    /** Seit Amrum H1: wie {@link #schreibeStufen}, als Durchgang im laufenden Bild; {@code von} muss leben, bis es fertig ist. */
+    public void hochladen(Ablauf a, Puffer von, int erste, int zahl) {
+        if (erste < 0 || erste + zahl > schichten || von.groesse < zahl * bytesJeSchicht(breite, hoehe, format, stufen))
+            throw new IllegalArgumentException(name + ": Schichten " + erste + " + " + zahl + " von " + schichten + ", " + von.groesse + " Byte");
+        a.durchgang(name + ", hochladen", new Ablauf.Zugriff[] {new Ablauf.Zugriff(this, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)}, c -> {
+            try (MemoryStack s = stackPush()) {
+                VkBufferImageCopy.Buffer k = VkBufferImageCopy.calloc(stufen, s);
+                long o = 0;
+                for (int i = 0; i < stufen; i++) {
+                    int b = Math.max(1, breite >> i), h = Math.max(1, hoehe >> i);
+                    k.get(i).bufferOffset(o).imageSubresource().aspectMask(aspekt()).mipLevel(i).baseArrayLayer(erste).layerCount(zahl);
+                    k.get(i).imageExtent().set(b, h, 1);
+                    o += (long) b * h * bytesJePunkt(format) * zahl;
+                }
+                vkCmdCopyBufferToImage(c, von.handle, handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, k);
+            }
+        });
     }
 
     /** Lädt floats hoch: R32F, RGBA32F, D32F direkt; R16F, RG16F, RGBA16F als float16 gepackt. */
