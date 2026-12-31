@@ -43,6 +43,10 @@ layout(set = 0, binding = 15, std430) readonly buffer SwashBild { vec4 swb[]; };
 // Kapillarsaum, Trocknen nach dem Wetter, Pfützen in Senken, Albedo nass nach Lekner und Dorf
 #define NAESSE_BINDUNG 19
 #include "/com/dan/core/gpu/naesse.glsl"
+#ifdef MIT_WALD
+layout(set = 0, binding = 20) uniform sampler2D waldT;                       // seit Amrum H1: Deckung, Licht am Boden, Anteil Nadelbäume
+layout(set = 0, binding = 21, std430) readonly buffer WaldLage { vec4 waldLage; };   // Nordwestecke relativ zum Auge (Ost, Süd), Zelle (m), 1
+#endif
 layout(push_constant) uniform Push { ivec4 p; };
 layout(location = 0) in vec3 vRel;
 layout(location = 1) in vec3 vN;
@@ -598,6 +602,26 @@ void main() {
         E = sonneHier * max(0.0, dot(n, hw.sonne.xyz)) * vSicht * wsS
           + sonne(hw.mond.xyz, hw.mondE.rgb * hw.farbeM.rgb, h) * max(0.0, dot(n, hw.mond.xyz)) * wsM
           + himmel.rgb * (0.5 + 0.5 * n.y) + boden.rgb * (0.5 - 0.5 * n.y);
+#ifdef MIT_WALD
+    // seit Amrum H1: unter den Kronen kommt nur ein Teil des Himmels an, grünlich; ein Boden aus Streu, Moos und Gras [G]
+    {
+        vec4 w = texture(waldT, (vRel.xz - waldLage.xy) / (waldLage.z * vec2(textureSize(waldT, 0))));
+        if (w.r > 0.01) {
+            vec3 hi = himmel.rgb * (0.5 + 0.5 * n.y) + boden.rgb * (0.5 - 0.5 * n.y);
+            E = max(E - hi, vec3(0.0)) + hi * w.g * mix(vec3(0.82, 1.0, 0.74), vec3(1.0), w.g)
+              + sonneHier * wsS * vec3(0.040, 0.050, 0.026) * max(0.2, hw.sonne.y) * w.r;     // im Laub gestreute Sonne
+            vec2 sp = sandOrt();
+            float d1 = clamp(2.0 - fuss / 0.5, 0.0, 1.0), d2 = clamp(2.0 - fuss / 0.08, 0.0, 1.0), d3 = clamp(2.0 - fuss / 0.02, 0.0, 1.0);
+            float g1 = rauschG(sp * 0.25 + 3.0), g2 = rauschG(sp * 1.0 + 19.0), g3 = rauschG(sp * 5.0 + 7.0), g4 = rauschG(sp * vec2(38.0, 21.0) + 2.0), g5 = rauschG(sp * vec2(17.0, 44.0) + 9.0);
+            float moos = smoothstep(0.42, 0.62, 0.6 * g1 + 0.4 * mix(0.5, g2, d1) + 0.12 * (g3 - 0.5) * d2);
+            vec3 streu = mix(vec3(0.105, 0.082, 0.056), vec3(0.068, 0.051, 0.035), mix(0.5, g3, d2)) * (1.0 + 0.7 * (max(g4, g5) - 0.62) * d3);
+            vec3 gruen = mix(vec3(0.050, 0.066, 0.022), vec3(0.082, 0.092, 0.036), mix(0.5, g2, d1)) * (1.0 + 0.5 * (g4 - 0.5) * d3 + 0.4 * (g3 - 0.5) * d2);
+            vec3 laub = mix(vec3(0.105, 0.078, 0.046), vec3(0.055, 0.075, 0.028), smoothstep(0.35, 0.6, 0.5 * g1 + 0.5 * mix(0.5, g2, d1)));
+            vec3 waldboden = mix(laub * (1.0 + 0.5 * (g3 - 0.5) * d2), mix(streu, gruen, moos), smoothstep(0.2, 0.7, w.b));
+            a = mix(a, waldboden * (1.0 - 0.3 * wn), smoothstep(0.15, 0.75, w.r) * (1.0 - watt));
+        }
+    }
+#endif
     vec3 L = a / L_PI * E;
     // ---- seit P12b: Gestalt des Geländes (ohne Karte oder ausgeschaltet bleibt L, wie es ist)
     gFuss = fuss;

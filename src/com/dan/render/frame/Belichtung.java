@@ -55,6 +55,28 @@ public final class Belichtung {
     public boolean spitzlicht = false;
     public double spitzePerzentil = 97, spitzeImBild = 0.65, spitzeSpanne = 2;
     /**
+     * Seit Amrum E1: messen wie ein Fotograf mit dem Handbelichtungsmesser, nach dem Licht statt nach dem Motiv. Die Messung
+     * nach dem Mittel macht jedes Motiv gleich hell, auch weißen Sand (grau) und dunklen Wald (fahl). Hier gilt als mittlere
+     * Leuchtdichte die einer waagerechten Fläche der Albedo {@link #lichtAlbedo} im Licht der Szene ({@link #lichtLux}, von der
+     * Anwendung je Bild gesetzt): Ein heller Strand wird hell, wie das Auge ihn kennt. Höchstens {@link #lichtHell} Blenden
+     * heller und {@link #lichtDunkel} dunkler als die Messung nach dem Mittel; unter {@link #lichtAb} lx (Dämmerung, Nacht) geht
+     * es weich in sie über [G]. Aus (Vorgabe): wie bisher.
+     */
+    public boolean nachLicht = false;
+    public double lichtAlbedo = 0.10, lichtHell = 1.5, lichtDunkel = 0.3, lichtAb = 6000;
+    /** Beleuchtung einer waagerechten Fläche (lx); NaN: unbekannt, es gilt das Mittel. */
+    public volatile double lichtLux = Double.NaN;
+
+    /** Seit Amrum E1: das Ziel (log₂ E) nach dem Licht, um das Ziel {@code ziel} nach dem Mittel begrenzt; ohne Licht dieses. */
+    double nachLicht(double ziel) {
+        double e = lichtLux;
+        if (!nachLicht || !(e > 0)) return ziel;
+        double y = lichtAlbedo * e / Math.PI, z = Math.log(bezug(y) / y) / Math.log(2);
+        double t = Math.max(0, Math.min(1, (e - 0.1 * lichtAb) / (0.9 * lichtAb))), g = t * t * (3 - 2 * t);
+        return ziel + g * (Math.max(-lichtDunkel, Math.min(lichtHell, z - ziel)));
+    }
+
+    /**
      * Seit Wellenstudio WS4f2: die Belichtung halten – keine Messung und kein Lauf, ev bleibt (Vergleich zweier Bilder mit einer
      * Schicht aus, etwa schwarzer Schaum: sonst hellt die Messung das zweite Bild auf und der Vergleich misst die Belichtung).
      */
@@ -205,6 +227,7 @@ public final class Belichtung {
             if (!Double.isNaN(m)) {
                 mittel = m / vorbelichtung;
                 ziel = Math.max(evMin, Math.min(evMax, Math.log(bezug(mittel) / mittel) / Math.log(2)));
+                ziel = Math.max(evMin, Math.min(evMax, nachLicht(ziel)));     // seit Amrum E1, aus: unverändert
                 // seit WS5a: wie ein Fotograf, das helle Perzentil knapp unter Weiß, in der Spanne um die Messung nach dem Mittel
                 double p = spitzlicht && letzteAlle != null ? perzentil(letzteAlle, spitzePerzentil) : Double.NaN;
                 if (!Double.isNaN(p)) {

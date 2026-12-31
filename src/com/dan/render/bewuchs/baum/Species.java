@@ -46,6 +46,8 @@ public final class Species {
     /** Je Ordnung 1..levels: Anzahl Kinder je Eltern, Abgangswinkel (Grad), Streuung, Längenverhältnis, Ansatz ab (0..1). */
     public float[] count = {0, 24, 7, 5}, angle = {0, 70, 45, 40}, angleVar = {0, 12, 15, 15}, lengthRatio = {0, 0.45f, 0.45f, 0.5f},
             start = {0, 0, 0.2f, 0.25f};
+    /** Seit Amrum H1: Abgangswinkel der Äste erster Ordnung am Fuß der Krone (Grad), nach oben hin {@link #angle}[1]; 0: überall gleich. */
+    public float angleUnten = 0;
     /** Je Ordnung: Richtung nach oben (+) oder hängend (−) je Meter Länge. */
     public float[] tropism = {0, 0.02f, 0.0f, 0.05f};
     /** Je Ordnung: Dicke des Kindes zum Elternteil an der Ansatzstelle. */
@@ -766,6 +768,36 @@ public final class Species {
         s.autumn = new float[][]{{0.25f, 0.16f, 0.04f}, {0.35f, 0.10f, 0.04f}, {0.15f, 0.12f, 0.04f}};
         s.leafOut = 110; s.colorStart = 280; s.colorFull = 300; s.bare = 318;
         s.cones = 2.5f; s.coneSize = 0.025f; s.coneColor = new float[]{0.55f, 0.04f, 0.02f}; s.coneZone = 1f;   // Hagebutten
+        s.flagging = 0.25f; s.flagFromDeg = 250;
+        return s;
+    }
+
+    // ------------------------------------------------------------ seit Amrum E1: Nadelbäume der Inselwälder
+    // Der Wald auf der Geest von Amrum ist seit rund 1950 auf Heide gepflanzt: Kiefern und Sitka-Fichten, niedrig, bis weit
+    // unten beastet, am Westrand vom Wind geschoren [G].
+
+    /**
+     * Kiefer der Inselwälder: wie die Waldkiefer, aber niedriger, tiefer beastet und mit runder, dichter Krone; vom
+     * Westwind geformt (flagging, Wind aus 250°) [G].
+     */
+    public static Species coastPine() {
+        Species s = scotsPine().copy("Kiefer, Inselwald", "Pinus sylvestris");
+        s.heightMin = 6; s.heightMax = 16; s.trunkRatio = 0.024f; s.crownBase = 0.30f; s.crown = Crown.OVOID; s.trunkWobble = 0.06f;
+        s.count = new float[]{0, 56, 7}; s.angle = new float[]{0, 64, 45}; s.lengthRatio = new float[]{0, 0.27f, 0.45f};
+        s.leafDensity = 7; s.leafSize = 0.42f;
+        s.summer = new float[]{0.040f, 0.074f, 0.032f}; s.spring = s.summer;
+        s.barkTopFrom = 0.4f; s.lichen = 0.2f;
+        s.flagging = 0.25f; s.flagFromDeg = 250;
+        return s;
+    }
+
+    /** Sitka-Fichte der Inselwälder: niedriger Kegel, fast bis zum Boden beastet, Windseite kürzer [G]. */
+    public static Species coastSpruce() {
+        Species s = sitkaSpruce().copy("Sitka-Fichte, Inselwald", "Picea sitchensis");
+        s.heightMin = 8; s.heightMax = 20; s.crownBase = 0.10f;
+        s.count = new float[]{0, 120, 7}; s.lengthRatio = new float[]{0, 0.21f, 0.38f};
+        s.summer = new float[]{0.027f, 0.062f, 0.036f}; s.spring = s.summer;
+        s.lichen = 0.3f; s.moss = 0.2f; s.beard = 0.1f;
         s.flagging = 0.25f; s.flagFromDeg = 250;
         return s;
     }

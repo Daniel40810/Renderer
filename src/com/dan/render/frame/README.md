@@ -73,3 +73,13 @@ war. In double: `Belichtung.farbtreu` (`FrameCheck` Teil 6, `lauf.Foto`, `Refere
 1 unten) um `verlaufBlenden` dunkler, darunter weich (smoothstep über `verlaufBreite` der Bildhöhe) auf 0. `histogramm.comp` misst
 durch den Filter, `ausgabe.frag` gibt ihn aus; das HDR-Bild (Szene) bleibt ohne. 0 Blenden: kein Filter (Vorgabe).
 `Rahmen.verlauf(yRel)` gibt den Durchlass einer Zeile (für Messungen wie `AbendlichtMessung.kette`).
+
+## Seit Amrum, Lauf E1: Belichtung nach dem Licht
+
+`Belichtung.nachLicht` (in der Szenendatei `belichtung = licht`, Vorgabe `mittel`): messen wie mit dem Handbelichtungsmesser. Die
+Messung nach dem Mittel macht jedes Motiv gleich hell, auch weißen Sand; auf dem Kniepsand (Albedo 0,33) kam er mit sRGB 93
+heraus. Nach dem Licht gilt als mittlere Leuchtdichte die einer waagerechten Fläche der Albedo `lichtAlbedo` = 0,10 [G] im Licht der
+Szene (`lichtLux`, je Bild aus `render.air.Himmel.beleuchtung`: Sonne und Mond nach Luft und Wolken, dazu der Himmel; ob vor der Kamera gerade eine Wolke
+Schatten wirft, sagt `render.wetter.Wetterbild.sonneAn`), höchstens
+1,5 Blenden heller und 0,3 dunkler als das Mittel [G]. Unter 6000 lx geht es weich in das Mittel über, bei Nacht gilt es allein.
+Aus: bitgleich zu vorher.

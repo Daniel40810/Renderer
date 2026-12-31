@@ -217,6 +217,9 @@ public final class Auflauf implements Seegangbild.Anhang, AutoCloseable {
     /** Seit 0.11: Zelle des jetzigen Rechtecks (m). */
     public double dx() { return dx; }
 
+    /** Seit Amrum L1: rechnet der Auflauf in diesen Bildern (gesetzt, an, Zeitraffer 1)? */
+    public boolean rechnet() { return an && !pause && aktiv() && Math.abs(zeitraffer - 1) < 1e-9; }
+
     /** Lage: {Wasserlinie Ost, Nord, Richtung landwärts Ost, Nord, Ruhewasser, tan β, Auflauf geschätzt, landwärts}. */
     public double[] lage() { return new double[] {pOst, pNord, xOst, xNord, bezug, neigung, rSchaetzung, land}; }
 

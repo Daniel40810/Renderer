@@ -76,6 +76,9 @@ public final class Gischtsuche implements AutoCloseable {
         return o;
     }
 
+    /** Seit Amrum L1: vergisst die Suchen im Ring; die nächsten {@link #lies} geben nichts. */
+    public void leeren() { java.util.Arrays.fill(gesetzt, false); }
+
     @Override public void close() {
         g.ruhe();
         for (Puffer p : ring) if (p != null) p.close();

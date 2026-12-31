@@ -88,6 +88,13 @@ public final class Seegangbild implements Bildteil {
 
     /** Seit S6b-2: der Anhang dieser Fläche (null: keiner). */
     public volatile Anhang anhang;
+    /**
+     * Seit Amrum L1: Die Fläche ruht, weil im Bild kein Wasser zu sehen ist ({@code lauf.Wellenruhe}). Es rechnet nur noch, was die
+     * Schiffe brauchen (Zeit, Kielwasser, Körper); Clipmap, Schaum und die Suchen der Brandung stehen, und das Bild bekommt kein Netz:
+     * Das Wasser zeichnet seinen Weg ohne Wellen. Im ersten Bild danach rechnen alle Stufen.
+     */
+    public volatile boolean ruht;
+    private boolean ruhte;
     /** Zuletzt: Auge (Ost, Nord) und ob die fernen Stufen gerechnet wurden. */
     private double ex = Double.NaN, ey = Double.NaN;
 
@@ -121,6 +128,21 @@ public final class Seegangbild implements Bildteil {
         com.dan.core.szene.Kielwasser kw = kielwasser;
         if (kk != null && kw != null) kk.rechne(a, kw, karte.bx, karte.by, ex, ey, b.richtung);   // seit S7d5 die nahe Kachel vor dem Auge
         karte.kiel = kk != null && kw != null && kk.an() ? kk : null;
+        if (ruht) {                                                             // seit Amrum L1
+            ruhte = true;
+            koerperSuche(a);
+            Anhang anh = anhang;
+            if (anh != null) anh.vorbereiten(a, z, karte, zeit);
+            return;
+        }
+        if (ruhte) {
+            ruhte = false;
+            karte.neuerLauf();                                                 // die Mitten und Werte aller Stufen sind alt
+            Fusssuche f0 = fuss;
+            if (f0 != null) f0.leeren();                                       // was im Ring liegt, ist von vorher
+            Gischtsuche g0 = suche;
+            if (g0 != null) g0.leeren();
+        }
         karte.bild(a, ex, ey);
         // seit S4a: das Schaumfeld nach der Clipmap (es liest Versatz, Normale und Kamm dieses Bilds)
         Schaumfeld sf = schaum;
@@ -144,12 +166,7 @@ public final class Seegangbild implements Bildteil {
             fs.lies(fw);
             fs.suche(a, karte, zeit, fw.anfrage());
         }
-        Koerpersuche ks = koerper;                                              // seit S7b-1: das Wasser unter den Körpern
-        com.dan.core.szene.Wasserpunkte wp = wasserpunkte;
-        if (ks != null && wp != null) {
-            ks.lies(wp);
-            ks.suche(a, karte, zeit, wp.anfrage(), karte.kiel, true);
-        }
+        koerperSuche(a);
         Anhang anh = anhang;                                                    // seit S6b-2: der Auflauf
         if (anh != null) anh.vorbereiten(a, z, karte, zeit);
         ByteBuffer k = kopfBytes(ex, ey);
@@ -160,6 +177,16 @@ public final class Seegangbild implements Bildteil {
         z.puffer.put(VERSATZ, karte.versatzPuffer());
         z.puffer.put(NORMALE, karte.normalePuffer());
         z.puffer.put(AUFGELOEST, karte.aufgeloestPuffer());
+    }
+
+    /** Seit S7b-1: das Wasser unter den Körpern; seit Amrum L1 auch, wenn die Fläche ruht. */
+    private void koerperSuche(Ablauf a) {
+        Koerpersuche ks = koerper;
+        com.dan.core.szene.Wasserpunkte wp = wasserpunkte;
+        if (ks != null && wp != null) {
+            ks.lies(wp);
+            ks.suche(a, karte, zeit, wp.anfrage(), karte.kiel, true);
+        }
     }
 
     /**

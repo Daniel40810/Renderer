@@ -79,3 +79,21 @@ Ferne bleibt so das Buschwerk jeder Lahnung als dunkle Linie.
 ## Seit K1 der Kosten (Seegang Werkbuch 129)
 
 `Hausbild` legt die Abbildungen der Schattenkarten auch als Werte ab (`Bau/Kaskaden`, je Karte 16 double, Spalten, Raum relativ zum Auge), damit Teile vor dem Zeichnen prüfen können, ob sie in einer Karte liegen (render.gespann).
+
+## Seit Amrum, Lauf K1: sparsame Schattenkarten
+
+`Hausbild.schattenSparsam` (in der Szenendatei `haeuser.schatten = sparsam`, sonst `-Dlauf.haeuser.schatten=sparsam`; Vorgabe `alle`)
+zeichnet in jede der drei Schattenkarten nur, was einen Schatten ins Bild werfen kann. `Schattenwahl` teilt die Dreiecke beim Anlegen in
+Stücke von höchstens 48 m und 1536 Scheiteln (Amrum: 5337) und lässt ein Stück aus einer Karte weg,
+
+1. wenn seine Hülle neben der Karte liegt,
+2. wenn seine Hülle samt Schatten (von der Quelle weg bis −60 m NHN oder ans Ende der Karte, dazu der Rand der Proben) den Sichtkegel
+   nicht trifft,
+3. wenn sein ganzer Schatten in der nächstfeineren Karte liegt, weil dort niemand die gröbere liest.
+
+Alle Leser von `bauSchatten` fragen an Orten im Sichtkegel. Die fernen Gehölze (`fern.frag`) verschieben den Ort nur längs der Quelle, das
+ändert den Platz in der Karte nicht. Wer den Schatten künftig an einem Ort außerhalb des Bilds liest (Spiegel mit eigener Ansicht, Licht in
+der Luft), muss den Sichtkegel in `Schattenwahl.waehle` erweitern. Ersetzte Scheitel (`scheitelErsetzen`) gelten immer als nötig.
+
+Amrum hat vorn 857 295 Scheitel: Häuser 303 975, Bohlenwege 366 606, Laternen 64 164, Strandkörbe 47 256, Anleger, Türme und Mühle. Drei
+Karten zeichneten rund 2,7 Millionen je Bild, sparsam sind es im Mittel der 20 Ansichten 157 000 in höchstens 286 Aufrufen.

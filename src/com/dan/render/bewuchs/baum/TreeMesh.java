@@ -396,6 +396,17 @@ public final class TreeMesh {
         return t;
     }
 
+    /** Seit Amrum E1: die Silhouette ohne Stamm für den fernen Wald ({@code Bewuchsbild.sparsam}), 2 · sides · (rings + 1) Dreiecke. */
+    public static TreeMesh silhouetteFern(TreeModel model, int sides, int rings) {
+        TreeMesh t = new TreeMesh(model, 3);
+        t.ohneStamm = true;
+        t.silhouetteGeom(sides, rings);
+        t.ambient();
+        return t;
+    }
+
+    private boolean ohneStamm;
+
     private void silhouetteGeom(int sides, int rings) {
         TreeModel m = model;
         if (m.leaves.isEmpty()) { skeleton(Math.max(3, Math.min(4, sides - 2)), rings >= 4 ? 14 : 5); return; }
@@ -424,14 +435,14 @@ public final class TreeMesh {
         TreeModel.Branch tr = m.branches.get(0);
         float r0 = tr.r[0];
         float[] c = sp.bark;
-        int tb = nv;
-        for (int j = 0; j < 4; j++) {
+        int tb = nv, stamm = ohneStamm ? 0 : 4;
+        for (int j = 0; j < stamm; j++) {
             double an = Math.PI / 2 * j;
             float cx = (float) Math.cos(an), cz = (float) Math.sin(an);
             vertex(cx * r0, 0, cz * r0, cx, 0, cz, c[0], c[1], c[2], 0, 0, -1, BARK);
             vertex(cx * r0 * 0.6f, lo + (hi - lo) * 0.3f, cz * r0 * 0.6f, cx, 0, cz, c[0], c[1], c[2], 0, (lo + (hi - lo) * 0.3f) / m.height, -1, BARK);
         }
-        for (int j = 0; j < 4; j++) {
+        for (int j = 0; j < stamm; j++) {
             int a = tb + 2 * j, b = tb + 2 * ((j + 1) % 4);
             triangle(a, b + 1, b, false);
             triangle(a, a + 1, b + 1, false);

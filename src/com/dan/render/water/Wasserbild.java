@@ -220,6 +220,29 @@ public final class Wasserbild implements Bildteil {
     private boolean maskeGilt;
     /** Seit S3c-6 (N6): Zähler der Aufrufe je Bildpunkt im Netz ({@link #zaehlung}); nur für den Befund. */
     public volatile boolean zaehlen;
+    /**
+     * Seit Amrum L1: zählen, ob im Bild Wasser zu sehen ist ({@link Wassersicht}), für {@code lauf.Wellenruhe}. Vorgabe aus: keine
+     * Abfrage. Am Bild ändert der Schalter nichts.
+     */
+    public volatile boolean sichtZaehlen;
+    private Wassersicht sicht;
+
+    /** Seit Amrum L1: Bildpunkte mit Wasser vor {@link Wassersicht#RING} Bildern, {@link Wassersicht#UNBEKANNT} ohne Zählung. */
+    public synchronized long sichtLies() { return sicht == null || !sichtZaehlen ? Wassersicht.UNBEKANNT : sicht.lies(); }
+
+    /** Seit Amrum L1: zählt die Karte die Bildpunkte genau (sonst nur 0 oder mehr)? */
+    public synchronized boolean sichtGenau() { return sicht != null && sicht.genau; }
+
+    /** Seit Amrum L1: Zeichenbefehle, wenn gezählt wird, in ihrer Abfrage nr. */
+    private static java.util.function.Consumer<org.lwjgl.vulkan.VkCommandBuffer> gezaehlt(Wassersicht w, int platz, int nr, java.util.function.Consumer<org.lwjgl.vulkan.VkCommandBuffer> befehle) {
+        if (w == null) return befehle;
+        w.stellt(platz, nr);
+        return c -> {
+            w.von(c, platz, nr);
+            befehle.accept(c);
+            w.bis(c, platz, nr);
+        };
+    }
     private final Zeichner netzVorlauf, netzSchatten;
     /**
      * Seit S9c-1 (Seegang Werkbuch 108, SF175 A): die Spiegelung des Geländes im Netz in halber Auflösung – netz_halb.frag
@@ -852,10 +875,15 @@ public final class Wasserbild implements Bildteil {
 
     @Override public synchronized void zeichnen(Ablauf a, Bildziel z) {
         z.werte.remove(NETZ_GEZEICHNET);
+        // seit Amrum L1: die Bildpunkte mit Wasser zählen
+        if (sichtZaehlen && sicht == null) sicht = new Wassersicht(g);
+        final Wassersicht si = sichtZaehlen ? sicht : null;
+        if (sicht != null && (si == null || netze.isEmpty() || staende == null)) sicht.vergiss();
         if (netze.isEmpty() || staende == null) return;
         boolean irgend = false;
         for (Spiegel s : netze) irgend |= s.gesetzt();
-        if (!irgend) return;
+        if (!irgend) { if (si != null) si.vergiss(); return; }
+        final int sp = si != null ? si.bild() : 0;
         if (unten == null || unten.breite != z.breite || unten.hoehe != z.hoehe) {
             if (unten != null) {
                 g.ruhe();
@@ -871,6 +899,7 @@ public final class Wasserbild implements Bildteil {
                 new Ablauf.Zugriff(tiefe, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),
                 new Ablauf.Zugriff(u, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL),
                 new Ablauf.Zugriff(tu, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)}, c -> {
+            if (si != null) si.leeren(c, sp);
             try (MemoryStack st = MemoryStack.stackPush()) {
                 VkImageCopy.Buffer k = VkImageCopy.calloc(1, st);
                 k.get(0).srcSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
@@ -973,7 +1002,7 @@ public final class Wasserbild implements Bildteil {
                 Puffer shp = shPuffer;
                 a.zeichne("Wasser, Netz", new Bild[] {hdr, nm, sa, sb}, new float[][] {null, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}}, tiefe, null,
                         Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, liestN), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, u, tu, bauB, sg), zz),
-                        c -> zn.zeichne(c, satzN, schub, scheitelZahl, st));
+                        gezaehlt(si, sp, 0, c -> zn.zeichne(c, satzN, schub, scheitelZahl, st)));
                 int hx = (z.breite + 1) / 2, hy = (z.hoehe + 1) / 2;
                 a.rechne("Wasser, Spiegelung halb", kHalb, kHalb.satz(kopfPuffer, staende, arten, werte, punkt.an(durch), punkt.an(ansicht), punkt.an(u), punkt.an(tu), sgP, punkt.an(sb), shp),
                         null, Kernel.gruppen(hx, 8), Kernel.gruppen(hy, 8), 1,
@@ -987,7 +1016,7 @@ public final class Wasserbild implements Bildteil {
             } else
                 a.zeichne("Wasser, Netz", new Bild[] {hdr, nm}, new float[][] {null, {0, 0, 0, 0}}, tiefe, null,
                         Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, liestN), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, u, tu, bauB, sg), zz),
-                        c -> zn.zeichne(c, satzN, schub, scheitelZahl, st));
+                        gezaehlt(si, sp, 0, c -> zn.zeichne(c, satzN, schub, scheitelZahl, st)));
         } else sn = netzLeer;
         Puffer snF = sn;
         // seit S3c-8 (SF34 A): die Maske des Netzes, wenn es in diesem Bild gezeichnet hat und der Schalter an ist
@@ -997,7 +1026,7 @@ public final class Wasserbild implements Bildteil {
         long satz = zeichner.satz(kopfPuffer, staende, arten, werte, punkt.an(durch), punkt.an(ansicht), punkt.an(u), punkt.an(tu), saeulePuffer, lichtPuffer, see, trueb, punkt.an(bauB), bauW, snF, zp, punkt.an(nmA), swP, sgP, ufP);
         a.zeichne("Wasser", new Bild[] {hdr}, null, tiefe, null,
                 Ablauf.und(Ablauf.liest(Ablauf.ZEICHNEN, new Mittel[] {kopfPuffer, staende, arten, werte, saeulePuffer, lichtPuffer, see, trueb, bauW, snF, swP, sgP, ufP}), Ablauf.textur(Ablauf.ZEICHNEN, durch, ansicht, u, tu, bauB, nmA), zz),
-                c -> zeichner.zeichne(c, satz, schubAlt, 3, 1));
+                gezaehlt(si, sp, 1, c -> zeichner.zeichne(c, satz, schubAlt, 3, 1)));
     }
 
     /**
@@ -1113,6 +1142,7 @@ public final class Wasserbild implements Bildteil {
 
     @Override public synchronized void close() {
         g.ruhe();
+        if (sicht != null) sicht.close();
         zeichner.close();
         netzZeichner.close();
         netzVorlauf.close();

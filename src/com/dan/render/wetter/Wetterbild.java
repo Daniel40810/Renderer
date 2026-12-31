@@ -68,6 +68,8 @@ public final class Wetterbild implements Bildteil {
     private final Puffer werteP;
     private final ByteBuffer werteB = ByteBuffer.allocateDirect(4 * Wetterwerte.FLOATS).order(ByteOrder.nativeOrder());
     private final Bild karte;
+    /** Seit Amrum E1: dieselbe Karte im Prozessor, für {@link #sonneAn}. */
+    private final float[] karteWerte;
     private final Abtaster punkt, linear, wiederholt;
     private final Kernel kWolken, kWetter;
     private Bild wolkenB, wolkenAlt;
@@ -88,7 +90,8 @@ public final class Wetterbild implements Bildteil {
         vorherP = Puffer.speicher(g, konto, "Wetter, Himmel vorher", 128);
         vorherP.schreibe(new float[32]);
         karte = new Bild(g, konto, "Wetter, Wolkenkarte", Wolkenkarte.N, Wolkenkarte.N, Bild.RGBA16F);
-        karte.schreibe(Wolkenkarte.rechnen(werte.saat));
+        karteWerte = Wolkenkarte.rechnen(werte.saat);
+        karte.schreibe(karteWerte);
         punkt = new Abtaster(g, false, false);
         linear = new Abtaster(g, true, false);
         wiederholt = new Abtaster(g, true, true);
@@ -99,6 +102,35 @@ public final class Wetterbild implements Bildteil {
     }
 
     @Override public String name() { return "Wetter"; }
+
+    /**
+     * Seit Amrum E1: Anteil der Sonne an einem Ort gegen das Mittel unter den Wolken, wie {@code wetterSonne} in wetter.glsl (1 ohne
+     * Wetter, im Schatten einer Wolke kleiner, in der Lücke 1 / T̄). l: Richtung zur Sonne (Ost, oben, Süd). Für die Belichtung
+     * nach dem Licht.
+     */
+    public double sonneAn(double ost, double nord, double hoehe, double[] l) {
+        Wetterwerte w = werte;
+        double cov = Math.max(0, Math.min(1, w.bedeckung)), oben = Math.max(w.basis + 50, w.obergrenze), mitte = 0.5 * (w.basis + oben);
+        if (!an || !w.an || cov <= 0.002 || l[1] <= 0.02 || hoehe >= mitte) return 1;
+        double k = (mitte - hoehe) / l[1], s = Wetterwerte.KACHEL;
+        double u = (ost + l[0] * k - w.zugOst) / s * Wolkenkarte.N - 0.5, v = (nord - l[2] * k - w.zugNord) / s * Wolkenkarte.N - 0.5;
+        double hauf = w.haufen(), ueber = (1 - hauf) * karte(u, v, 0) + hauf * karte(u, v, 1) - (1 - cov), tm = Math.max(w.sonne(), 0.02);
+        if (ueber <= 0) return 1 / tm;
+        double kuppel = Math.pow(Math.max(0, Math.min(1, ueber / Math.max(0.12, 0.55 * cov))), 0.6) * (w.art == 4 ? 1 : 0.55);
+        double wellig = 0.82 + 0.18 * karte(u, v, 2), schicht = Math.max(weich(0, 0.06, ueber), weich(0.85, 0.97, cov)) * wellig;
+        double tau = w.beta() * ((1 - hauf) * schicht + hauf * kuppel) * (oben - w.basis) * 0.6 / Math.max(l[1], 0.15);
+        return Math.max(0, Math.min(1 / tm, Math.exp(-Math.min(tau, 30)) / tm));
+    }
+
+    private static double weich(double a, double b, double x) { double t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+
+    /** Kanal k der Karte an der Stelle (u, v) in Bildpunkten, linear und wiederholt. */
+    private double karte(double u, double v, int k) {
+        int n = Wolkenkarte.N, i = (int) Math.floor(u), j = (int) Math.floor(v), i0 = Math.floorMod(i, n), i1 = Math.floorMod(i + 1, n), j0 = Math.floorMod(j, n), j1 = Math.floorMod(j + 1, n);
+        double a = u - i, b = v - j;
+        return (karteWerte[4 * (j0 * n + i0) + k] * (1 - a) + karteWerte[4 * (j0 * n + i1) + k] * a) * (1 - b)
+                + (karteWerte[4 * (j1 * n + i0) + k] * (1 - a) + karteWerte[4 * (j1 * n + i1) + k] * a) * b;
+    }
 
     /** Führt den Zug der Wolken um dt Sekunden weiter (Wind in 10 m mal 1,6 unten, 3 oben) [G]. */
     public void zug(double dt) {

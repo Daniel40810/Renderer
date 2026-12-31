@@ -292,3 +292,12 @@ gegen dieselbe Rechnung in Java, Kosten für 129 Punkte ≤ 0,25 ms auf der 680M
 - SF134 A: `see_kiel` rechnet die Kacheln im Wechsel, je Bild eine (Push-Konstante `erste`); nach einer Pause ohne Schiff
   in Fahrt und in `Kielwasserkarte.sofort` beide. `see_kiel_dazu` schreibt nur, wo die Kacheln Höhe oder Schaum haben.
 - SF132 A: die Fähre im Raster 4 m längs × 2 m quer (`Koerper.kartenRaster(längs, quer)`), der Kutter wieder je Säule.
+
+**Seit Amrum, Lauf L1: Ruhe und sparsamer Schaum**
+
+- `Seegangbild.ruht` (setzt `lauf.Flaechenwart`): Es rechnet nur, was die Schiffe brauchen (Zeit, Kielwasser, `see_koerper`), und das Bild
+  bekommt kein Netz. Im ersten Bild danach rechnen alle Stufen, und die Ringe der Gischt- und der Fußsuche fangen leer an.
+- `Schaumfeld.sparsam` (Vorgabe aus): ab 0,5 s Modellzeit je Bild, also nur im Zeitraffer, ein Teilschritt statt bis zu vier, dafür mit bis
+  zu 0,7 statt 0,4 Zellen. Quelle und Zerfall bleiben gleich (die Quelle hängt am Bild; exp(−Δt/τ) lässt sich beliebig teilen). Der Weg des
+  Schaums mit der Strömung war im Zeitraffer schon vorher gekappt: bei 60-fach und 30 Bildern je Sekunde (Δt 2 s) im feinen Raster auf
+  höchstens 0,4 m je Bild, jetzt auf 0,18 m; im groben auf 3,2 m, jetzt 1,4 m.

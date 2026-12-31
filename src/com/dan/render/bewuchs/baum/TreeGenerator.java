@@ -132,7 +132,9 @@ public final class TreeGenerator {
         if (ul < 1e-3f) { ux = 1; uz = 0; ul = 1; }
         ux /= ul; uz /= ul;
         float vx = ty * uz - tz * uy, vy = tz * ux - tx * uz, vz = tx * uy - ty * ux;
-        float ang = (float) Math.toRadians(sp.angle[level] + (rnd.nextFloat() * 2 - 1) * sp.angleVar[level]);
+        float mittel = sp.angle[level];
+        if (level == 1 && sp.angleUnten > 0) mittel += (sp.angleUnten - mittel) * (1 - Math.max(0, Math.min(1, (q[1] - sp.crownBase * H) / Math.max(0.5f, H * (1 - sp.crownBase)))));   // seit Amrum H1
+        float ang = (float) Math.toRadians(mittel + (rnd.nextFloat() * 2 - 1) * sp.angleVar[level]);
         float sa = (float) Math.sin(ang), ca = (float) Math.cos(ang);
         float cz = (float) Math.cos(azi), sz = (float) Math.sin(azi);
         if (sp.conifer && level == 2) { cz = rnd.nextBoolean() ? 1 : -1; sz = (rnd.nextFloat() - 0.5f) * 0.4f; }   // flache Fächer

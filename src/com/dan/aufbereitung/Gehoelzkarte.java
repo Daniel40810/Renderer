@@ -78,7 +78,7 @@ public final class Gehoelzkarte {
         int[] z = new int[Gehoelz.ARTEN];
         for (Gehoelz.Pflanze p : pflanzen) z[p.art]++;
         StringBuilder a = new StringBuilder();
-        for (int i = 0; i < Gehoelz.ARTEN; i++) a.append(i > 0 ? ", " : "").append(Gehoelz.name(i)).append(' ').append(z[i]);
+        for (int i = 0; i < Gehoelz.ARTEN_HALLIG; i++) a.append(i > 0 ? ", " : "").append(Gehoelz.name(i)).append(' ').append(z[i]);
         bericht.append(String.format(Locale.ROOT, "%d Kacheln, %d Gehölze (%s); Prüfstein 17 (Daten): Pflanzen ≥ 2 m unter einer Krone %.1f %%, "
                         + "Krone ohne Pflanze %.1f %%", kacheln, pflanzen.size(), a, 100.0 * bedeckt(), 100.0 * leer()));
     }

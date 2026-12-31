@@ -891,3 +891,46 @@ Nacharbeit nach den Läufen (WH1b–WH1d):
 - **Schaumkronen (WH1b, WH1d–WH1g):** Anteil W nach Monahan und O'Muircheartaigh (1980); `Studiofeld` macht daraus die Schwelle der Flecken (0,3 W der Werte über ihr, nach der ausgezählten Verteilung `KAPPE_UEBER`; frischer Schaum deckt rund 3- bis 4-mal die Fläche der Flecken), Flecken rund 3,5 × 9 m, Lebensdauer 0,4 Tp (1,5–3 s). Aus Schaumkronen wird alter Schaum nur bis rund 0,2 (Streifen, kein Teppich). Die Kämme des Lösers ziehen die Flecken nur vor (Lage auf der Welle), denn die Schaumkronen brechen auf der Windsee, die das Gitter kaum trägt. Keine Schaumkronen und kein Brechen in der Erzeugungszone (`zoneRand`, WH1c).
 - **Seit WH4 (0.2, Werkbuch Wellenstudio 13, WSF34–WSF36 A):** Das Wasser der Bühne zeichnet die Fläche des Lösers im Fenster mit seiner Optik (das Bild trägt das Wasser über dem Grund, Wert 12 die Art: Übergänge wie die Schwämme, im offenen Wasser auch landwärts, kein Weißwasser der Front); das Studio legt danach Lippe, Durchscheinen, Schaum und Walze darüber (Bildteil `wasser` jetzt nach dem Wasser der Bühne). Seit WH4b: der Seegang von Anfang an im ganzen Rechteck (`Loeser.anfangWellen`, ohne Anlauf der Zone); Übergang und Schwamm landwärts auch, wo dort Wasser ist (Landunter). `StudioFensterCheck` hat einen vierten Fall, den Rand des Japsands (`japsand_rand`; fehlt die Ansicht, sucht die Prüfung sie aus dem Abfall von Hs seewärts der Ansicht `brandung` und schreibt sie als Vorschlag ins Attest), und misst Hs je Abstand vom seeseitigen Rand.
 - **`StudioFensterCheck`:** zählt seit WH1b Schaumkronen als Brechen (frischer Schaum über 0,5) und misst seit WH1d den Sprung der Farbe über den Rand im Bild (`randSprung`: je Rand neun Paare von Flecken 14 m innen und 6 m außen, Mittel in CIELAB, ΔE76).
+
+## Seit Amrum, Lauf F1: Schiffe erst setzen, wenn das Wasser da ist
+
+Die Bildschleife ruft `flotteBild` vor `bild.zu`; im ersten Bild eines Szenarios kennt die Bühne darum noch keinen Wasserstand. Die
+Flotte nahm dafür `TROCKEN` (−10 m NHN), setzte die Schiffe in den Grund, und der Grund warf sie hoch: Der Krabbenkutter vor Anker
+kenterte in der ersten Sekunde (Amrum D1 und E1, Hooge L5d7 bis WetterW6a: „kutter gekentert … v 246 m/s“), die Fähre am Anleger
+flog über 100 m hoch und fiel zurück. Mit `Flotte.startMitPegel` (Szenendatei `schwimmer.start = pegel`, Vorgabe `sofort`) wartet
+die Flotte höchstens 10 s auf das erste Wasser und setzt in den 2 s danach neu, wenn ein Schwimmer zum ersten Mal Wasser bekommt.
+Seit Lauf F2 nimmt sie beim Setzen auch den Grund am neuen Ort. Vorher kam er beim ersten Setzen von (0, 0): Eine Tonne im Flachen
+stand bei Niedrigwasser im Grund und sprang bis 20 m hoch, jetzt liegt sie auf. Seit F2 ist der Schalter auch auf Hooge an.
+
+## Seit Amrum, Lauf H1: feine Gehölze
+
+`bewuchs.baeume = fein` in der Szenendatei (für alle Szenarien oder je Szenario, `Szenario.bewuchsFein`; Vorgabe `einfach`): Gehölze aus
+gemalten Zweigen, Rinde, gebackene Ansichten in der Ferne, Waldboden (`render.bewuchs`, README). Die Netze entstehen beim Öffnen des
+Szenarios (einige Sekunden, rund 400 MB auf der Karte bei Amrum mit 93 000 Gehölzen). Die Stoppuhr der Anwendung fasst jetzt 64 Durchgänge.
+
+## Seit Amrum, Lauf I1: weicher Himmel
+
+`himmel.uebergang = weich` (allgemein oder je Szenario; Vorgabe `sofort`) setzt `Himmel.weich` beim Öffnen des Szenarios; siehe
+`render/air/README.md`. `Buehne.standbild` schaltet ihn für das Bild aus.
+
+## Seit Amrum, Lauf K1: sparsame Hausschatten
+
+`haeuser.schatten = sparsam` (allgemein oder je Szenario; Vorgabe `alle`) setzt `Hausbild.schattenSparsam` beim Öffnen des Szenarios; siehe
+`render/bau/README.md`.
+
+## Seit Amrum, Lauf L1: ruhende Wellen, sparsamer Schaum
+
+Zwei Schalter der Szenendatei, allgemein oder je Szenario, beide in der Vorgabe aus:
+
+- `seegang.ruht = unsichtbar` (Vorgabe `nie`, zum Prüfen `-Dlauf.seegang.ruht=unsichtbar`) setzt `Wellenruhe.an` beim Öffnen des
+  Szenarios. Die Karte zählt die Bildpunkte mit Wasser (`render.water.Wassersicht`). Sind es 6 s lang höchstens 1 von 10 000, ruht die
+  Fläche des Seegangs (`Seegangbild.ruht`): keine Clipmap, kein Schaum, keine Suchen der Brandung, kein Netz des Wassers, und der
+  Flächenwart fängt keinen neuen Bau an. Zeit, Kielwasser und das Wasser unter den Schiffen rechnen weiter.
+- **Wecken:** ab dem Doppelten der Grenze, drei Bilder nachdem das Wasser ins Bild kam; bei schneller Drehung (20 °/s), beim Sprung des
+  Auges (25 m von Bild zu Bild) und beim Öffnen eines Szenarios sofort. Ist die Fläche inzwischen zu alt oder das Auge weit weg, gilt der
+  gewöhnliche Anlass des Flächenwarts: Die alte bleibt, bis die neue steht. Der Schaum fängt nach mehr als 60 s Modellzeit leer an.
+- **Nie** ruht sie, solange die erste Fläche fehlt, ein Auflauf rechnet, das Wellenstudio ein Fenster hat oder die Kamera an Bord ist,
+  dazu im Standbild und im Film.
+- `Buehne.wellenruheVorBild` gehört vor `Flaechenwart.vorBild`; die Bildschleife ruft es, eigene Schleifen (Prüfungen, Messungen) auch.
+- `seegang.schaum = sparsam` (Vorgabe `genau`, zum Prüfen `-Dlauf.seegang.schaum=sparsam`) setzt `Schaumfeld.sparsam`, siehe
+  `render/seegang/README.md`.

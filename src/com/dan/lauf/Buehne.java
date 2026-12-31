@@ -325,7 +325,7 @@ public final class Buehne implements AutoCloseable {
             laden.schritt(SCHRITTE[10], ANTEILE[9]);
             kimmung = halte(new Kimmung(g, konto));
             // seit W2: 48 Abschnitte (die Einblendungen bringen zwei mit)
-            stoppuhr = leinwand != null ? halte(new Stoppuhr(g, g.grafik, 48)) : null;
+            stoppuhr = leinwand != null ? halte(new Stoppuhr(g, g.grafik, 64)) : null;
         } catch (Throwable e) {
             schliesseTeile();
             throw e;
@@ -521,6 +521,21 @@ public final class Buehne implements AutoCloseable {
         pause = false;
         sprung = Double.NaN;
         szenario = s;
+        // seit Amrum E1: Belichtung nach dem Licht, sparsamer Bewuchs (beide aus, wenn die Szenendatei nichts sagt)
+        rahmen.belichtung.nachLicht = s.belichtungLicht;
+        rahmen.belichtung.lichtAlbedo = Double.isNaN(s.belichtungAlbedo) ? new com.dan.render.frame.Belichtung().lichtAlbedo : s.belichtungAlbedo;
+        himmel.wolkenLuft = s.wolkenLuft || "an".equals(System.getProperty("lauf.wolken.luft"));   // seit Amrum F1
+        if (haeuser != null) haeuser.schattenSparsam = s.schattenSparsam || "sparsam".equals(System.getProperty("lauf.haeuser.schatten"));   // seit Amrum K1
+        himmel.weich = s.himmelWeich || "weich".equals(System.getProperty("lauf.himmel.uebergang"));   // seit Amrum I1
+        wellenruhe.an = s.wellenRuhen || "unsichtbar".equals(System.getProperty("lauf.seegang.ruht"));  // seit Amrum L1
+        wellenWach();
+        wart().schaumSparsam = s.schaumSparsam || "sparsam".equals(System.getProperty("lauf.seegang.schaum"));   // seit Amrum L1
+        if (bewuchs != null) {
+            bewuchs.sparsam = s.bewuchsSparsam || "an".equals(System.getProperty("lauf.bewuchs.sparsam"));
+            boolean fein = s.bewuchsFein || "fein".equals(System.getProperty("lauf.bewuchs.baeume"));      // seit Amrum H1; erst bauen, dann zeigen
+            if (fein) bewuchs.feinVorbereiten(bewuchs.tagFuer(s.beginn != null ? s.beginn : uhr.start));
+            bewuchs.fein = fein;
+        }
         if (wetterDerSzene) wetterAusSzene(s);                               // seit Wetter W4 (WF29 A)
         // seit S3d: die neue Fläche des Seegangs in der Anwendung (nur aus einem Archiv; die Bildschleife baut sie)
         wart().szenario(s.live() ? null : s.archiv.toPath(), bild.seegangAusQuelle(), raffer);   // seit S3d-2 mit dem Zeitraffer (SF39 A); seit S10a ohne die Windsee
@@ -683,6 +698,7 @@ public final class Buehne implements AutoCloseable {
                 if (brandung != null) brandung.kammgischt = wart().kammgischt();   // seit S5b-2: Gischt aus den Walzen
                 if (brandung != null) brandung.fuesse = wart().fusswellen();       // seit S5b-4: Kämme am Fuß der Kanten
                 long nWart = System.nanoTime();
+                wellenruheVorBild(bk, n);                                       // seit Amrum L1: ist Wasser zu sehen?
                 wart().vorBild(bk, ts, n);                                      // seit S3d: Bau, Anlass, Überblenden
                 studioVorBild(bk, ts, dt);                                      // seit WH1: das Fenster des Wellenstudios
                 uferTon(bk, ts, lauf != null ? gewollt : uhr.zeitraffer);        // seit S10d: der Ton am Ufer
@@ -836,9 +852,12 @@ public final class Buehne implements AutoCloseable {
         double flugZeit = gelaendebild.flugZeit;
         gelaendebild.flugZeit = 0;
         double windZeit = bewuchs != null ? bewuchs.windZeit : Double.NaN;
-        if (bewuchs != null) bewuchs.windZeit = 0;
+        if (bewuchs != null) { bewuchs.windZeit = 0; bewuchs.laubSofort = true; }
         boolean wellenSofort = bild.wellenSofort;
         bild.wellenSofort = true;                                                // seit S6d-1: die Wellenrippel gleich, nicht nebenher
+        boolean himmelWeich = himmel.weich;
+        himmel.weich = false;                                                   // seit Amrum I1: ein Standbild rechnet den Himmel des Augenblicks
+        wellenWach();                                                           // seit Amrum L1: und die Wellen, ob zu sehen oder nicht
         wetterImStandbild = true;                                               // seit Wetter W4: Tropfen und Blitze auf der Szenenzeit
         try {
             if (messblickAn && messblick != null) {
@@ -867,7 +886,8 @@ public final class Buehne implements AutoCloseable {
             }
         } finally {
             gelaendebild.flugZeit = flugZeit;
-            if (bewuchs != null) bewuchs.windZeit = windZeit;
+            if (bewuchs != null) { bewuchs.windZeit = windZeit; bewuchs.laubSofort = false; }
+            himmel.weich = himmelWeich;
             bild.wellenSofort = wellenSofort;
             wetterImStandbild = false;
         }
@@ -1072,8 +1092,28 @@ public final class Buehne implements AutoCloseable {
      * Seit P12a: die Teile des Bilds in ihrer Folge. Die Häuser stehen vor dem Gelände: Sie legen beim Zeichnen ihren
      * Schatten ab, den Gelände und Wasser lesen (render.bau).
      */
+    /**
+     * Seit Amrum E1: wie viel Sonne im Mittel vor dem Auge ankommt, gegen das Mittel unter den Wolken: 15 Stellen im Bild von 10
+     * bis 700 m, die nahen schwerer (sie füllen das Bild), aus der Höhe weiter weg [G]. So belichtet die Kamera im Schatten einer Wolke länger, wie das Auge.
+     */
+    private double sonneVorn(Blick b) {
+        com.dan.render.wetter.Wetterbild wb = wetterbild;
+        double[] l = himmel.richtungSonne();
+        if (wb == null || l == null || b == null) return 1;
+        double summe = 0, gewicht = 0, weit = 1 + Math.max(0, b.hoehe) / 50, halb = Math.toRadians(b.bildwinkel) * 0.6;
+        double[] ab = {10, 40, 120, 300, 700}, g = {3, 3, 2, 1, 1};
+        for (int i = 0; i < ab.length; i++)
+            for (int k = -1; k <= 1; k++) {
+                double a = Math.toRadians(b.richtung) + k * halb, d = ab[i] * weit;
+                summe += g[i] * wb.sonneAn(b.ost + d * Math.sin(a), b.nord + d * Math.cos(a), 5, l);
+                gewicht += g[i];
+            }
+        return summe / gewicht;
+    }
+
     private List<com.dan.core.gpu.Bildteil> bildteile(Instant zeit, Blick blick) {
         wetterStand(zeit, blick);                                           // seit Wetter W2: das Wetter zur Zeit des Bilds
+        if (rahmen.belichtung.nachLicht) rahmen.belichtung.lichtLux = himmel.beleuchtung(sonneVorn(blick));   // seit Amrum E1: das Licht des vorigen Bilds
         // seit P12c: der Bewuchs nach den Häusern (zeichnet sich in ihre Karte des Schattens) und vor dem Gelände
         List<com.dan.core.gpu.Bildteil> l = new ArrayList<>();
         if (haeuser != null) haeuser.koerbeAn = koerbeStehen(zeit);         // seit Sylt 2 U9c: Saison und Sturmwarnung
@@ -1304,7 +1344,7 @@ public final class Buehne implements AutoCloseable {
         Bild bi = bild;
         if (bi != null && bi.windsee() != null) return BRANDUNG_OHNE_BRECHER_M;
         Flaechenwart fw = flaechenwart;
-        return fw != null && wasser.seegang && fw.ersteFlaecheKommt() ? NETZ_ERWARTET_M : Double.NaN;
+        return fw != null && wasser.seegang && (fw.ersteFlaecheKommt() || fw.ruht()) ? NETZ_ERWARTET_M : Double.NaN;   // seit Amrum L1: auch, solange sie ruht
     }
 
     /**
@@ -1748,6 +1788,7 @@ public final class Buehne implements AutoCloseable {
         com.dan.render.schwimmer.Schwimmerbild b = at == null ? new com.dan.render.schwimmer.Schwimmerbild(g, konto, nz[0], nz[1], f.schwimmer.size())
                 : new com.dan.render.schwimmer.Schwimmerbild(g, konto, nz[0], nz[1], f.schwimmer.size(), at.atlas, at.atlasBreite, at.atlasHoehe);
         b.kruemmung = gelaendebild.hoehe.curvatureRadius;
+        f.startMitPegel = s.schwimmerMitPegel;                              // seit Amrum F1
         f.startMs = uhr != null ? uhr.start.toEpochMilli() : Double.NaN;     // seit S7d: der Fahrplan
         hwStand = -1;
         hochwasserFuer(f);                                                  // seit S7d2: Fahrplan nach der Tide
@@ -2596,6 +2637,41 @@ public final class Buehne implements AutoCloseable {
     }
     private volatile Flaechenwart flaechenwart;
 
+    private final Wellenruhe wellenruhe = new Wellenruhe();
+
+    /** Seit Amrum L1: wann die Wellen ruhen (Schalter und Auskunft). */
+    public Wellenruhe wellenruhe() { return wellenruhe; }
+
+    /**
+     * Seit Amrum L1: vor {@link Flaechenwart#vorBild}, im Faden der Bilder – ruhen die Wellen in diesem Bild ({@link Wellenruhe})? Nie,
+     * solange die erste Fläche fehlt, ein Auflauf rechnet, das Wellenstudio ein Fenster hat oder die Kamera an Bord ist.
+     */
+    public boolean wellenruheVorBild(Blick b, long jetztNs) {
+        Flaechenwart fw = wart();
+        boolean an = wellenruhe.an;
+        wasser.sichtZaehlen = an;
+        if (!an) {
+            if (fw.ruht()) wellenWach();
+            return false;
+        }
+        Auflauf au = fw.auflauf;
+        Kamera ka = bordKam;
+        boolean darf = fw.bereit() && (au == null || !au.rechnet()) && !studioAktiv() && (ka == null || ka instanceof Gehblick);
+        long grenze = wasser.sichtGenau() ? (long) (Wellenruhe.ANTEIL * breite() * hoehe()) : 0;
+        boolean r = wellenruhe.bild(b, jetztNs, wasser.sichtLies(), grenze, darf);
+        fw.ruht(r);
+        return r;
+    }
+
+    /** Seit Amrum L1: die Wellen rechnen im nächsten Bild auf jeden Fall. */
+    private void wellenWach() {
+        wellenruhe.wecke();
+        Flaechenwart fw = wart();
+        fw.ruht(false);
+        Seegangsflaeche f = fw.flaeche();
+        if (f != null) f.bild.ruht = false;
+    }
+
     /** Seit S3d: der Wart der neuen Fläche des Seegangs in der Anwendung (für Prüfungen auch von außen zu führen). */
     public synchronized Flaechenwart wart() {
         if (flaechenwart == null) {
@@ -2880,12 +2956,13 @@ public final class Buehne implements AutoCloseable {
             bild.blick(bk, (double) breite / Math.max(1, hoehe));
             windAnBewuchs(ts);
             gelaendebild.flugZeit = filmZeit;
-            if (bewuchs != null) bewuchs.windZeit = filmZeit;
+            if (bewuchs != null) { bewuchs.windZeit = filmZeit; bewuchs.laubSofort = true; }
             List<com.dan.core.gpu.Auflage> auf = auflagen(ts, filmMitEinblendung);
             // seit S8e2 (Befund L6c2): die Seegangsfläche wie in der Bildschleife, auf der Filmuhr; nach einem Schnitt erst,
             // wenn sie für diesen Blick steht (die Szenenzeit steht so lange, im Film ist das ein langes Bild)
             Flaechenwart fw = wart();
             fw.zeitraffer(uhr.zeitraffer);
+            wellenWach();                                                       // seit Amrum L1: im Film rechnen sie immer
             if (filmVorlauf) filmFlaecheVorlauf(fw, bk, ts);
             if (brandung != null) brandung.kammgischt = fw.kammgischt();
             if (brandung != null) brandung.fuesse = fw.fusswellen();
